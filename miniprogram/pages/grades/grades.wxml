@@ -1,0 +1,116 @@
+<!-- pages/grades/grades.wxml —— 成绩查询 -->
+<view class="container">
+  <!-- 数据来源提示（离线快照时显示） -->
+  <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
+  <!-- 学年 / 学期选择 -->
+  <view class="pick-bar">
+    <picker class="pick-wrap" mode="selector" range="{{yearDisplayOptions}}" value="{{yearIndex}}" bindchange="onYearPick">
+      <view class="pick-item">
+        <text class="pick-label">学年</text>
+        <text class="pick-value">{{selYear || '请选择学年'}}</text>
+        <text class="pick-arrow">▾</text>
+      </view>
+    </picker>
+    <picker class="pick-wrap" mode="selector" range="{{termOptions}}" value="{{termIndex}}" bindchange="onTermPick">
+      <view class="pick-item">
+        <text class="pick-label">学期</text>
+        <text class="pick-value">{{termLabel}}</text>
+        <text class="pick-arrow">▾</text>
+      </view>
+    </picker>
+  </view>
+  <!-- 独立一行，避免遮挡学年/学期选择器 -->
+  <view class="sync-btn" hover-class="hover-dim" bindtap="onSyncGrades">🔄 同步</view>
+
+  <!-- 加载 / 错误（含重试）：与 gxk / exams 共用 app.wxss 的 .state-box 布局（居中 + 大按钮） -->
+  <view class="state-box" wx:if="{{loading}}">
+    <view class="state-spinner"></view>
+    <view class="state-text">正在加载成绩…</view>
+  </view>
+  <view class="state-box" wx:elif="{{error}}">
+    <view class="state-text">{{error}}</view>
+    <button class="retry-btn" bindtap="loadGrades">点击重试</button>
+    <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+  </view>
+
+  <block wx:else>
+    <!-- 成绩表格（view/flex 实现） -->
+    <view class="g-table">
+      <view class="g-head">
+        <view class="col-name">课程名称</view>
+        <view class="col-gp">绩点</view>
+        <view class="col-op">查看详情</view>
+      </view>
+      <view class="g-row" wx:for="{{rows}}" wx:key="rowKey" wx:for-item="r" wx:for-index="ri">
+        <view class="col-name g-name">
+          <view class="g-title">{{r.courseName}}</view>
+          <view class="g-sub">
+            {{r.credit}}学分{{r.nature ? ' · ' + r.nature : ''}}
+            <text
+              wx:if="{{r.score}}"
+              class="g-badge {{r.scoreColor ? '' : 'g-badge-gray'}}"
+              style="{{r.scoreColor ? 'color:' + r.scoreColor : ''}}"
+            >{{r.score}}{{r.isNumScore ? '分' : ''}}</text>
+          </view>
+        </view>
+        <view class="col-gp g-gp">{{r.gp}}</view>
+        <view class="col-op">
+          <view class="btn-view" hover-class="hover-dim" data-idx="{{ri}}" bindtap="onShowDetail">查看</view>
+        </view>
+      </view>
+      <view class="g-empty" wx:if="{{!rows.length}}">该学期暂无成绩记录</view>
+    </view>
+
+    <!-- 小计 -->
+    <view class="g-subtotal" wx:if="{{rows.length && subtotal}}">
+      <view class="st-line">共 <text class="st-num">{{subtotal.count}}</text> 门 · 总学分 <text class="st-num">{{subtotal.totalCredit}}</text></view>
+      <view class="st-line">加权平均分 <text class="st-num">{{subtotal.avgScore}}</text> · 平均绩点 <text class="st-num">{{subtotal.avgGp}}</text></view>
+    </view>
+  </block>
+
+  <!-- 底部固定栏空间预留：避免固定 GPA 栏遮挡表格/小计最后一行 -->
+  <view class="footer-spacer" wx:if="{{gpaSummary && selYear}}"></view>
+
+  <!-- 底部固定栏：学年 GPA + 总 GPA 两大数字（参考 WakeUp 截图样式） -->
+  <view class="gpa-footer" wx:if="{{gpaSummary && selYear}}">
+    <view class="gpa-footer-item">
+      <view class="gpa-footer-num">{{yearGpa}}</view>
+      <view class="gpa-footer-label">{{selYear}} 平均绩点</view>
+    </view>
+    <view class="gpa-footer-divider"></view>
+    <view class="gpa-footer-item">
+      <view class="gpa-footer-num">{{gpaSummary.totalGpa}}</view>
+      <view class="gpa-footer-label">总平均绩点</view>
+    </view>
+  </view>
+
+  <!-- 详情弹层：遮罩（点击关闭） -->
+  <view class="mask" wx:if="{{showDetail}}" bindtap="onHideDetail"></view>
+  <!-- 详情弹层：底部滑出白卡片 -->
+  <view class="detail-panel" wx:if="{{showDetail}}">
+    <view class="detail-head">
+      <view class="detail-title">{{detail.courseName}}</view>
+      <view class="detail-close" hover-class="hover-dim" bindtap="onHideDetail">✕</view>
+    </view>
+    <scroll-view scroll-y class="detail-body">
+      <view class="detail-comp-card" wx:if="{{detail.detailItems && detail.detailItems.length}}">
+        <view class="detail-comp-title">成绩构成</view>
+        <view class="detail-comp-head">
+          <view class="comp-col comp-col-name">分项</view>
+          <view class="comp-col comp-col-ratio">占比</view>
+          <view class="comp-col comp-col-score">成绩</view>
+        </view>
+        <view class="detail-comp-row {{item.isTotal ? 'comp-row-total' : ''}}" wx:for="{{detail.detailItems}}" wx:key="index">
+          <view class="comp-col comp-col-name">{{item.name}}</view>
+          <view class="comp-col comp-col-ratio">{{item.ratio}}</view>
+          <view class="comp-col comp-col-score">{{item.score}}</view>
+        </view>
+      </view>
+      <view class="detail-comp-empty" wx:else>暂无平时/期末分项明细（重新同步后查看）</view>
+      <view class="dt-row" wx:for="{{detail.fields}}" wx:key="label">
+        <view class="dt-label">{{item.label}}</view>
+        <view class="dt-value" style="{{item.color ? 'color:' + item.color + ';font-weight:600' : ''}}">{{item.value}}</view>
+      </view>
+    </scroll-view>
+  </view>
+</view>

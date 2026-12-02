@@ -1,0 +1,86 @@
+/* app.wxss —— 全局样式 */
+page {
+  background: #f2f4f8; /* 与 app.json 全局 window.backgroundColor、各页 page{} 统一，修正原先 #f5f6f8 的不一致 */
+  font-size: 28rpx;
+  color: #222;
+  line-height: 1.6;
+}
+
+.container {
+  padding: 24rpx;
+}
+
+.card {
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
+}
+
+.empty {
+  text-align: center;
+  color: #999;
+  padding: 80rpx 0;
+}
+
+/* 通用点击态：小程序 WXSS 对 view 的 :active 不保证生效（官方选择器表不含伪类），
+   统一走 hover-class，保证真机上点按必有可见反馈 */
+.hover-dim {
+  opacity: 0.72;
+}
+
+/* ── 通用加载 / 空数据 / 错误状态块 ──
+   grades / gxk / exams 三页原本各写一份且互不一致（grades 只有一行灰字，
+   gxk/exams 用 emoji 图标），这里统一到全局：居中、文字 + 蓝色圆角按钮。
+   图标改为纯 CSS 加载圈，不再依赖 emoji 字体（不同机型字形/颜色不可控）。 */
+.state-box {
+  margin-top: 200rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.state-spinner {
+  width: 56rpx;
+  height: 56rpx;
+  margin-bottom: 24rpx;
+  border: 6rpx solid #e6eefb;
+  border-top-color: #5b8ff9;
+  border-radius: 50%;
+  animation: state-spin 0.8s linear infinite;
+}
+
+@keyframes state-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.state-text {
+  font-size: 26rpx;
+  color: #8892a0;
+  text-align: center;
+  padding: 0 60rpx;
+  line-height: 1.6;
+}
+
+.retry-btn {
+  margin-top: 36rpx;
+  width: 240rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  font-size: 28rpx;
+  color: #fff;
+  background: #5b8ff9;
+  border-radius: 36rpx;
+  padding: 0;
+}
+
+/* 原生 button 自带的 1px 描边（::after）会破坏纯色圆角按钮，统一去掉 */
+.retry-btn::after {
+  border: none;
+}

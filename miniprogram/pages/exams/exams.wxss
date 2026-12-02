@@ -1,0 +1,189 @@
+/* pages/exams/exams.wxss — 考试安排页样式（WakeUp 风格） */
+page {
+  background: #f2f4f8; /* 与 index/login 页统一 */
+}
+
+.container {
+  padding: 20rpx 24rpx 40rpx;
+}
+
+/* —— 数据来源提示（离线快照） —— */
+.source-badge {
+  margin-bottom: 16rpx;
+  padding: 8rpx 16rpx;
+  font-size: 20rpx;
+  color: #8a6d1a;
+  background: #fdf3d7;
+  border-radius: 8rpx;
+}
+
+/* —— 加载 / 错误 / 空状态 ——
+   样式已上收到 app.wxss 的 .state-box / .state-spinner / .state-text / .retry-btn，
+   三页（grades / gxk / exams）共用一份，避免再出现「本页有图标、别页只有灰字」的不一致 */
+
+/* 未登录空态的「去登录」文字链，与 index 页保持一致 */
+.retry {
+  margin-top: 16rpx;
+  color: #2c6cb0;
+}
+
+/* 同步入口行（恒渲染，靠右对齐；不用 flex gap） */
+.sync-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16rpx;
+}
+
+/* —— 学期筛选条 —— */
+.filter-picker {
+  display: block;
+}
+
+.filter-inner {
+  background: #5b8ff9;
+  border-radius: 16rpx;
+  padding: 24rpx 28rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 4rpx 16rpx rgba(91, 143, 249, 0.25);
+}
+
+.filter-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.filter-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #fff;
+}
+
+.filter-arrow {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* 同步按钮（已移入顶部恒渲染 sync-row）
+   原 padding:6rpx 16rpx + 22rpx 字，整块仅约 40rpx 高，是最难点的控件；
+   这里与 grades 的 .sync-btn 对齐到 72rpx（36pt）并保持胶囊外观 */
+.exam-sync-btn {
+  flex-shrink: 0;
+  margin-left: 20rpx;
+  min-height: 72rpx;
+  padding: 0 32rpx;
+  display: flex;
+  align-items: center;
+  font-size: 24rpx;
+  line-height: 1.2;
+  color: #5b8ff9;
+  background: #fff;
+  border: 1rpx solid #5b8ff9;
+  border-radius: 36rpx;
+}
+
+.exam-sync-btn:active {
+  opacity: 0.8;
+}
+
+.filter-sub {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* —— 考试卡片 —— */
+.exam-card {
+  position: relative;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx 28rpx;
+  margin-bottom: 20rpx;
+  border-left: 6rpx solid transparent;
+  box-shadow: 0 2rpx 10rpx rgba(40, 60, 90, 0.05);
+}
+
+/* 即将到来：蓝色左边框高亮 */
+.exam-card.upcoming {
+  border-left-color: #5b8ff9;
+}
+
+/* 已过去：灰显 */
+.exam-card.past {
+  opacity: 0.6;
+}
+
+.exam-tag {
+  position: absolute;
+  top: 20rpx;
+  right: 24rpx;
+  padding: 4rpx 16rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  color: #fff;
+  background: #5b8ff9;
+  border-radius: 18rpx;
+}
+
+.exam-top {
+  display: flex;
+  align-items: baseline;
+  padding-right: 90rpx;
+}
+
+.exam-name {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #333;
+  line-height: 1.4;
+  flex: 1;
+  min-width: 0;
+}
+
+.exam-campus {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  font-size: 20rpx;
+  color: #5b8ff9;
+  background: #e6eefb;
+  padding: 4rpx 14rpx;
+  border-radius: 18rpx;
+}
+
+.exam-date-row {
+  display: flex;
+  align-items: baseline;
+  margin-top: 14rpx;
+}
+
+.exam-date {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #2c6cb0;
+}
+
+.exam-clock {
+  margin-left: 16rpx;
+  font-size: 24rpx;
+  color: #66788c;
+}
+
+.exam-info {
+  margin-top: 12rpx;
+}
+
+.exam-line {
+  font-size: 26rpx;
+  color: #4a5568;
+  line-height: 1.6;
+}
+
+.exam-sub {
+  margin-top: 12rpx;
+  font-size: 20rpx;
+  color: #9aa5b1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

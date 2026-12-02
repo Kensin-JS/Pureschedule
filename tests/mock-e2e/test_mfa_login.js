@@ -1,0 +1,436 @@
+'use strict'
+/**
+ * 测试 MFA：教务二次认证（reAuth）二段式登录
+ * 覆盖：prelogin 落 reAuth 页 → 发码 → 1001；mfaLogin 提交成功 → 三端点 → code 0；
+ *       票据篡改 → -1；票据不含密码；不支持的类型 → -1；真错误密码 → 账号或密码错误；
+ *       resendMfa 正常 → 1001。
+ *
+ * 桩策略：require 共享的 mock axios 桩后，包一层 axios.request：
+ *   - MFA 相关端点（登录 POST 落 reAuth 页 / 发码 / 提交）由本测试合成响应；
+ *   - 其余请求（登录页 GET、三数据端点）转交原桩，绝不联网。
+ */
+const fs = require('fs')
+const path = require('path')
+const kit = require('./lib/kit.js')
+const paths = require('./lib/paths.js')
+
+// 真实教务 reAuth 页 fixture（脱敏）：内联只有 var reAuthParams，不含外部 reAuth.js 里的 .do 字符串
+const REAUTH_FIXTURE = fs.readFileSync(path.join(__dirname, 'mockdata', 'reauth-page.html'), 'utf8')
+
+process.env.KB_MOCK_CHEERIO = 'off'
+process.env.KB_JW_RETRY_DELAY_MS = '10'
+
+const CF_DIR = paths.CF_DIR
+const axiosStub = require('axios')
+
+const FAKE_USER = '202600000000'
+const FAKE_PWD = 'MockPass!2026'
+
+// ── 合成响应 ──
+function mkRes(status, data, headers) {
+  return { status: status, statusText: '', data: data, headers: headers || {}, config: {} }
+}
+
+function reAuthHtml(type) {
+  return [
+    '<!DOCTYPE html><html><head><title>统一身份认证</title></head><body>',
+    '<div class="reauth">你本次登录为非可信浏览器登录，需完成多因子认证</div>',
+    '<script>',
+    'var reAuthParams = { "reAuthType":"' + type + '", "isMultifactor":"true", "isSleepAccount":"' + (state.isSleepAccount || '0') + '", "ipAnomaly":0, "service":null, "reAuthUserId":"' + FAKE_USER + '", "pwdEncryptSalt":"MOCKSALT12345678" };',
+    'var contextPath = "/authserver";',
+    '</script>',
+    '<script src="/authserver/reAuthCheck/reAuthSubmit.do"></script>',
+    '<script src="/authserver/dynamicCode/getDynamicCodeByReauth.do"></script>',
+    '</body></html>',
+  ].join('')
+}
+
+function loginErrorHtml() {
+  return [
+    '<!DOCTYPE html><html><body>',
+    '<div id="formErrorTip"><span id="showErrorTip">' + (process.env.KB_MOCK_LOGIN_TIP || '账号或密码错误') + '</span></div>',
+    '<form id="loginForm" action="/authserver/login" method="post">',
+    '<input type="hidden" id="pwdEncryptSalt" value="MOCKSALT12345678">',
+    '<input type="password" name="password">',
+    '</form></body></html>',
+  ].join('')
+}
+
+// ── 场景状态 ──
+const state = {
+  mode: 'normal',      // 'reauth4' | 'reauth8' | 'wrongpwd'
+  submitOk: true,
+  getCodeRes: 'success',
+  getCodeReturnMessage: '验证码已发送到企业微信',
+  getCodeCodeTime: 60,
+  isSleepAccount: '0',
+  loginPageTimeout: false,
+  jwBusyOnce: false,
+  casLandingPersonalInfoCookie: false,
+}
+
+const origRequest = axiosStub.request
+axiosStub.request = function (config) {
+  const cfg = config || {}
+  const url = String(cfg.url || '')
+  const method = String(cfg.method || 'GET').toUpperCase()
+
+  if (url.indexOf('/authserver/login') >= 0 && method === 'GET' && state.loginPageTimeout) {
+    return Promise.reject({ code: 'ECONNABORTED', message: 'timeout of 20000ms exceeded' })
+  }
+  if (url.indexOf('/authserver/login') >= 0 && method === 'GET' && state.casLandingPersonalInfoCookie && url.indexOf('type=userNameLogin') < 0) {
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: 200,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: '',
+    })
+    return Promise.resolve(mkRes(200, '<html><head><title>个人中心</title></head><body></body></html>', {
+      'content-type': 'text/html;charset=UTF-8',
+      'set-cookie': [
+        'JSESSIONID=PI_MOCK_JSESS; Path=/personalInfo; HttpOnly',
+        'route=PI_MOCK_ROUTE; Path=/personalInfo',
+      ],
+    }))
+  }
+  if (url.indexOf('/authserver/login') >= 0 && method === 'POST') {
+    if (state.mode === 'reauth4') {
+      // 端到端直接用真实页面 fixture，确保走的是真实页面形态（不靠合成 HTML 里的 .do 字符串）；
+      // isSleepAccount 场景只替换该字段为被测值，其余结构保持真实页面形态。
+      let reauth4Html = REAUTH_FIXTURE
+      if (state.isSleepAccount !== '0') {
+        reauth4Html = reauth4Html.replace('"isSleepAccount": "0"', '"isSleepAccount": "' + state.isSleepAccount + '"')
+      }
+      return Promise.resolve(mkRes(200, reauth4Html, {
+        'set-cookie': ['JSESSIONID=MOCKJSESSION123; Path=/authserver; HttpOnly'],
+      }))
+    }
+    if (state.mode === 'reauth8') {
+      return Promise.resolve(mkRes(200, reAuthHtml('8'), {
+        'set-cookie': ['JSESSIONID=MOCKJSESSION123; Path=/; HttpOnly'],
+      }))
+    }
+    if (state.mode === 'wrongpwd') {
+      return Promise.resolve(mkRes(200, loginErrorHtml(), {}))
+    }
+  }
+  if (url.indexOf('/dynamicCode/getDynamicCodeByReauth.do') >= 0) {
+    const body = JSON.stringify({
+      res: state.getCodeRes,
+      returnMessage: state.getCodeReturnMessage,
+      codeTime: state.getCodeCodeTime,
+    })
+    return Promise.resolve(mkRes(200, body, { 'content-type': 'application/json' }))
+  }
+  if (url.indexOf('/reAuthCheck/reAuthSubmit.do') >= 0) {
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: 200,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: typeof cfg.data === 'string' ? cfg.data : String(cfg.data || ''),
+    })
+    if (!state.submitOk) {
+      return Promise.resolve(mkRes(200, JSON.stringify({ data: { code: 'reAuth_failed', msg: '验证码错误' } }), { 'content-type': 'application/json' }))
+    }
+    return Promise.resolve(mkRes(200, JSON.stringify({ code: 'ok' }), {
+      'content-type': 'application/json',
+      'set-cookie': ['WFWSESSID=MOCKWFWSESS456; Path=/; HttpOnly'],
+    }))
+  }
+  if (method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(url) && state.jwBusyOnce) {
+    state.jwBusyOnce = false
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: 200,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: '',
+    })
+    return Promise.resolve(mkRes(200, '<html><head><title>无法访问目标服务器</title></head><body>教务或统一认证系统短暂繁忙</body></html>', {
+      'content-type': 'text/html;charset=UTF-8',
+    }))
+  }
+  return origRequest(cfg)
+}
+
+// 先 patch axios，再 require 云函数（云函数内部 require 到的是同一个 axios 模块对象）
+const cf = require(path.join(CF_DIR, 'index.js'))
+
+function reset() {
+  state.mode = 'normal'
+  state.submitOk = true
+  state.getCodeRes = 'success'
+  state.getCodeReturnMessage = '验证码已发送到企业微信'
+  state.getCodeCodeTime = 60
+  state.isSleepAccount = '0'
+  state.loginPageTimeout = false
+  state.jwBusyOnce = false
+  state.casLandingPersonalInfoCookie = false
+}
+
+async function run() {
+  kit.out('=== 测试 MFA：教务二次认证二段式登录 ===')
+  kit.info('axios 桩来源: ' + require.resolve('axios'))
+
+  // ── 配置断言：总护栏与 MFA 单请求超时常量 ──
+  kit.ok('C0.1 _internal.TOTAL_TIMEOUT===50000', cf._internal.TOTAL_TIMEOUT === 50000,
+    '实际=' + cf._internal.TOTAL_TIMEOUT)
+  kit.ok('C0.2 _internal.MFA_TIMEOUT===20000', cf._internal.MFA_TIMEOUT === 20000,
+    '实际=' + cf._internal.MFA_TIMEOUT)
+  kit.ok('C0.3 _internal.LOGIN_TIMEOUT===20000', cf._internal.LOGIN_TIMEOUT === 20000,
+    '实际=' + cf._internal.LOGIN_TIMEOUT)
+
+  // ── 场景 0：真实 reAuth 页 fixture 直连解析（不依赖外部 reAuth.js 的 .do 字符串） ──
+  const reAuthFixture = fs.readFileSync(path.join(__dirname, 'mockdata', 'reauth-page.html'), 'utf8')
+  const page0 = cf._internal.parseReAuthPage(reAuthFixture)
+  kit.ok('M0.1 parseReAuthPage 对真实页面 fixture 返回非 null', !!page0, '实际=' + JSON.stringify(page0))
+  kit.ok('M0.2 reAuthType===\'4\'', !!page0 && page0.reAuthType === '4', '实际=' + (page0 && page0.reAuthType))
+  kit.ok('M0.3 isMultifactor===\'true\'', !!page0 && page0.isMultifactor === 'true', '实际=' + (page0 && page0.isMultifactor))
+  kit.ok('M0.4 isSleepAccount===\'0\'', !!page0 && page0.isSleepAccount === '0', '实际=' + (page0 && page0.isSleepAccount))
+  kit.ok('M0.5 service===null', !!page0 && page0.service === null, '实际=' + JSON.stringify(page0 && page0.service))
+  kit.ok('M0.6 reAuthUserId 非空（脱敏占位学号）', !!page0 && typeof page0.reAuthUserId === 'string' && page0.reAuthUserId.length > 0,
+    '长度=' + (page0 && page0.reAuthUserId ? page0.reAuthUserId.length : 'n/a'))
+  kit.ok('M0.7 pwdEncryptSalt 长度 16', !!page0 && page0.pwdEncryptSalt.length === 16,
+    '实际长度=' + (page0 && page0.pwdEncryptSalt ? page0.pwdEncryptSalt.length : 'n/a'))
+  kit.ok('M0.8 extractLoginError 对真实 reAuth 页返回空串', cf._internal.extractLoginError(reAuthFixture) === '',
+    '实际=' + JSON.stringify(cf._internal.extractLoginError(reAuthFixture)))
+
+  // ── 场景 1：prelogin 落 reAuth 页（reAuthType 4）→ 发码 → 1001 ──
+  reset()
+  state.mode = 'reauth4'
+  const r1 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M1.1 prelogin 落 reAuth 页 -> code===1001', r1.code === 1001, '实际 code=' + r1.code + ' msg=' + JSON.stringify(r1.msg))
+  kit.ok('M1.2 msg 是发码 hint（企业微信）', /企业微信|验证码已发送/.test(r1.msg || ''), '实际 msg=' + JSON.stringify(r1.msg))
+  kit.ok('M1.3 data.mfa===true', !!(r1.data && r1.data.mfa === true), '实际=' + JSON.stringify(r1.data && r1.data.mfa))
+  kit.ok('M1.4 data.reAuthType===\'4\'', !!(r1.data && r1.data.reAuthType === '4'), '实际=' + JSON.stringify(r1.data && r1.data.reAuthType))
+  kit.ok('M1.5 data.isSleepAccount===\'0\'', !!(r1.data && r1.data.isSleepAccount === '0'), '实际=' + JSON.stringify(r1.data && r1.data.isSleepAccount))
+  kit.ok('M1.6 返回 mfaTicket（非空字符串）', !!(r1.data && typeof r1.data.mfaTicket === 'string' && r1.data.mfaTicket.length > 0), '实际=' + JSON.stringify(r1.data && r1.data.mfaTicket).slice(0, 40))
+  kit.ok('M1.7 prelogin 返回值不含明文密码', JSON.stringify(r1).indexOf(FAKE_PWD) < 0, '')
+  const ticket = r1.data && r1.data.mfaTicket
+  const decTicket = cf._internal.decryptMfaTicket(ticket)
+  kit.ok('M1.8 mfaTicket 解密后 cookies 非空且含桩 set-cookie 的 JSESSIONID',
+    !!(decTicket && decTicket.cookies && decTicket.cookies.JSESSIONID),
+    'cookies=' + JSON.stringify(decTicket && decTicket.cookies))
+
+  // ── 场景 2：mfaLogin 带正确票据 + 提交成功 → 三端点 → code 0 四类齐全 ──
+  const r2 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: ticket, trustDevice: false,
+  })
+  kit.ok('M2.1 mfaLogin 提交成功 -> code===0', r2.code === 0, '实际 code=' + r2.code + ' msg=' + JSON.stringify(r2.msg))
+  kit.ok('M2.2 data 含四类数据键 + degraded',
+    !!(r2.data && Object.keys(r2.data).sort().join(',') === 'degraded,exams,grades,gxk,schedule'),
+    '实际 keys=' + JSON.stringify(r2.data && Object.keys(r2.data).sort()))
+  kit.ok('M2.3 课表非空(4条)', !!(r2.data && r2.data.schedule && r2.data.schedule.courses.length === 4),
+    '实际=' + (r2.data && r2.data.schedule ? r2.data.schedule.courses.length : 'n/a'))
+  kit.ok('M2.4 成绩/公选/考试齐全',
+    !!(r2.data && r2.data.grades && r2.data.gxk && r2.data.exams),
+    '实际=' + JSON.stringify({ g: !!r2.data.grades, x: !!r2.data.gxk, e: !!r2.data.exams }))
+  kit.ok('M2.5 mfaLogin 返回值不含明文密码', JSON.stringify(r2).indexOf(FAKE_PWD) < 0, '')
+
+  // ── 断言：主提交表单不含 skipTmpReAuth；isSleepAccount=0 时另有一次 reAuthType=19 登记 ──
+  const submitLog = axiosStub.__reqLog.filter(function (e) { return /reAuthSubmit\.do/.test(e.url) })
+  const mainSubmit = submitLog.filter(function (e) {
+    const m = /reAuthType=([^&]*)/.exec(e.body)
+    return m && m[1] !== '19'
+  })
+  kit.ok('M2.6 reAuthSubmit 主提交表单不含 skipTmpReAuth',
+    mainSubmit.length > 0 && mainSubmit.every(function (e) { return e.body.indexOf('skipTmpReAuth') < 0 }),
+    '主提交条数=' + mainSubmit.length)
+  const doNotice = submitLog.filter(function (e) { return /reAuthType=19/.test(e.body) })
+  kit.ok('M2.7 isSleepAccount=0 时记录到一次 reAuthType=19 可信设备登记', doNotice.length === 1, '条数=' + doNotice.length)
+  kit.ok('M2.8 可信设备登记 skipTmpReAuth=false',
+    doNotice.length === 1 && /skipTmpReAuth=false/.test(doNotice[0].body),
+    'body=' + (doNotice[0] ? doNotice[0].body : ''))
+
+  // ── 场景 3：票据篡改 -> code -1（翻转最后一个密文字节，确定性破坏 padding） ──
+  const badRaw = Buffer.from(String(ticket), 'base64')
+  badRaw[badRaw.length - 1] ^= 0x01
+  const badTicket = badRaw.toString('base64')
+  const r3 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: badTicket, trustDevice: false,
+  })
+  kit.ok('M3.1 篡改票据 -> code===-1', r3.code === -1, '实际 code=' + r3.code)
+  kit.ok('M3.2 篡改票据 -> msg 提示会话过期', /过期|重新登录/.test(r3.msg || ''), '实际 msg=' + JSON.stringify(r3.msg))
+
+  // ── 场景 4：票据 base64 解码后不含密码字节 ──
+  const raw = Buffer.from(String(ticket), 'base64')
+  kit.ok('M4.1 票据 base64 解码后不含密码明文字节',
+    raw.indexOf(Buffer.from(FAKE_PWD, 'utf8')) < 0,
+    '解码长度=' + raw.length)
+  const dec = cf._internal.decryptMfaTicket(ticket)
+  kit.ok('M4.2 票据可解密且不含 password 键',
+    !!dec && !('password' in dec) && !('pwd' in dec),
+    '解密键=' + JSON.stringify(dec && Object.keys(dec)))
+
+  // ── 场景 5：reAuthType 8（微信扫码）→ prelogin code -1，msg 含「小程序暂不支持」 ──
+  reset()
+  state.mode = 'reauth8'
+  const r5 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M5.1 reAuthType 8 -> prelogin code===-1', r5.code === -1, '实际 code=' + r5.code)
+  kit.ok('M5.2 msg 含「小程序暂不支持」', /小程序暂不支持/.test(r5.msg || ''), '实际 msg=' + JSON.stringify(r5.msg))
+
+  // ── 场景 6：真错误密码（落地页是登录表单、无 reAuthParams）→ msg 含「账号或密码错误」 ──
+  reset()
+  state.mode = 'wrongpwd'
+  process.env.KB_MOCK_LOGIN_TIP = '账号或密码错误'
+  const r6 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: 'WrongPwd!9999' })
+  kit.ok('M6.1 真错误密码 -> code===-1', r6.code === -1, '实际 code=' + r6.code)
+  kit.ok('M6.2 msg 含「账号或密码错误」', /账号或密码错误/.test(r6.msg || ''), '实际 msg=' + JSON.stringify(r6.msg))
+  kit.ok('M6.3 错误密码返回值不含明文密码', JSON.stringify(r6).indexOf('WrongPwd!9999') < 0, '')
+  delete process.env.KB_MOCK_LOGIN_TIP
+
+  // ── 场景 7：resendMfa 正常 -> code 1001 ──
+  reset()
+  state.mode = 'reauth4'
+  const r1b = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  const ticket7 = r1b.data && r1b.data.mfaTicket
+  const r7 = await cf.main({ action: 'resendMfa', mfaTicket: ticket7 })
+  kit.ok('M7.1 resendMfa 正常 -> code===1001', r7.code === 1001, '实际 code=' + r7.code + ' msg=' + JSON.stringify(r7.msg))
+  kit.ok('M7.2 resendMfa data.mfa===true', !!(r7.data && r7.data.mfa === true), '实际=' + JSON.stringify(r7.data && r7.data.mfa))
+
+  // ── 场景 8：resendMfa 用篡改票据 -> -1 ──
+  const r8 = await cf.main({ action: 'resendMfa', mfaTicket: 'not-a-valid-ticket' })
+  kit.ok('M8.1 resendMfa 无效票据 -> code===-1', r8.code === -1, '实际 code=' + r8.code)
+  kit.ok('M8.2 resendMfa 无效票据 -> msg 提示会话过期', /过期|重新登录/.test(r8.msg || ''), '实际 msg=' + JSON.stringify(r8.msg))
+
+  // ── 场景 9：isSleepAccount!=0 时不做可信设备登记 ──
+  reset()
+  state.mode = 'reauth4'
+  state.isSleepAccount = '1'
+  const r9p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M9.1 isSleepAccount=1 时 prelogin 仍 1001', r9p.code === 1001, '实际 code=' + r9p.code)
+  const ticket9 = r9p.data && r9p.data.mfaTicket
+  const logBefore9 = axiosStub.__reqLog.length
+  const r9 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: ticket9, trustDevice: false,
+  })
+  kit.ok('M9.2 isSleepAccount=1 时 mfaLogin 成功', r9.code === 0, '实际 code=' + r9.code)
+  const slice9 = axiosStub.__reqLog.slice(logBefore9).filter(function (e) { return /reAuthSubmit\.do/.test(e.url) })
+  const dn9 = slice9.filter(function (e) { return /reAuthType=19/.test(e.body) })
+  kit.ok('M9.3 isSleepAccount!=0 时没有 reAuthType=19 登记请求', dn9.length === 0, '条数=' + dn9.length)
+
+  // ── 场景 10：登录页 GET 超时（ECONNABORTED）→ prelogin code -1，msg 含「教务响应超时」 ──
+  reset()
+  state.loginPageTimeout = true
+  const r10 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M10.1 登录页 GET 超时 -> prelogin code===-1', r10.code === -1, '实际 code=' + r10.code)
+  kit.ok('M10.2 msg 含「教务响应超时」', /教务响应超时/.test(r10.msg || ''), '实际 msg=' + JSON.stringify(r10.msg))
+
+  // ── 场景 11：prelogin 发码限流 -> 1001 + 票据 + rateLimited ──
+  reset()
+  state.mode = 'reauth4'
+  state.getCodeRes = 'code_time_fail'
+  state.getCodeReturnMessage = '您已重复发送，请99秒后再试'
+  state.getCodeCodeTime = 99
+  const r11 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M11.1 prelogin 限流 -> code===1001', r11.code === 1001, '实际 code=' + r11.code + ' msg=' + JSON.stringify(r11.msg))
+  kit.ok('M11.2 data.rateLimited===true', !!(r11.data && r11.data.rateLimited === true), '实际=' + JSON.stringify(r11.data && r11.data.rateLimited))
+  kit.ok('M11.3 data.retryAfterSec===99（解析自 returnMessage）', !!(r11.data && r11.data.retryAfterSec === 99), '实际=' + JSON.stringify(r11.data && r11.data.retryAfterSec))
+  kit.ok('M11.4 data.mfaTicket 非空', !!(r11.data && typeof r11.data.mfaTicket === 'string' && r11.data.mfaTicket.length > 0), '实际=' + JSON.stringify(r11.data && r11.data.mfaTicket).slice(0, 40))
+  kit.ok('M11.5 msg 含「等待 99 秒」', /等待 99 秒/.test(r11.msg || ''), '实际 msg=' + JSON.stringify(r11.msg))
+  const dec11 = cf._internal.decryptMfaTicket(r11.data && r11.data.mfaTicket)
+  kit.ok('M11.6 限流票据可解密且带 cookie 快照', !!(dec11 && dec11.cookies && dec11.cookies.JSESSIONID),
+    'cookies=' + JSON.stringify(dec11 && dec11.cookies))
+
+  // ── 场景 12：resendMfa 限流 -> 1001 + rateLimited（浮层保持打开） ──
+  reset()
+  state.mode = 'reauth4'
+  state.getCodeRes = 'code_time_fail'
+  state.getCodeReturnMessage = '您已重复发送，请99秒后再试'
+  state.getCodeCodeTime = 99
+  const r12p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  const ticket12 = r12p.data && r12p.data.mfaTicket
+  const r12 = await cf.main({ action: 'resendMfa', mfaTicket: ticket12 })
+  kit.ok('M12.1 resendMfa 限流 -> code===1001', r12.code === 1001, '实际 code=' + r12.code + ' msg=' + JSON.stringify(r12.msg))
+  kit.ok('M12.2 resendMfa 限流 data.rateLimited===true', !!(r12.data && r12.data.rateLimited === true), '实际=' + JSON.stringify(r12.data && r12.data.rateLimited))
+  kit.ok('M12.3 resendMfa 限流 data.retryAfterSec===99', !!(r12.data && r12.data.retryAfterSec === 99), '实际=' + JSON.stringify(r12.data && r12.data.retryAfterSec))
+
+  // ── 场景 13：限流但 returnMessage 无「请N秒」时回退 payload.codeTime ──
+  reset()
+  state.mode = 'reauth4'
+  state.getCodeRes = 'code_time_fail'
+  state.getCodeReturnMessage = '操作过于频繁，请稍后再试'
+  state.getCodeCodeTime = 60
+  const r13 = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  kit.ok('M13.1 无秒数文案 -> retryAfterSec===60（回退 codeTime）', !!(r13.data && r13.data.retryAfterSec === 60),
+    '实际=' + JSON.stringify(r13.data && r13.data.retryAfterSec))
+
+  // ── 场景 14：CAS 落地 + JW_HOME 顺序与 Referer ──
+  reset()
+  state.mode = 'reauth4'
+  const r14p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  const logBefore14 = axiosStub.__reqLog.length
+  const r14 = await cf.main({ action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD, mfaCode: '123456', mfaTicket: r14p.data && r14p.data.mfaTicket })
+  const slice14 = axiosStub.__reqLog.slice(logBefore14)
+  let lastSubmitIdx = -1
+  let casGetIdx = -1
+  let jwHomeIdx = -1
+  slice14.forEach(function (e, idx) {
+    if (/reAuthSubmit\.do/.test(e.url)) lastSubmitIdx = idx
+    if (e.method === 'GET' && /\/authserver\/login$/.test(e.url) && casGetIdx < 0) casGetIdx = idx
+    if (e.method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(e.url) && jwHomeIdx < 0) jwHomeIdx = idx
+  })
+  kit.ok('M14.1 mfaLogin 正常返回 code===0', r14.code === 0, '实际 code=' + r14.code + ' msg=' + JSON.stringify(r14.msg))
+  kit.ok('M14.2 reAuthSubmit.do 之后先发 GET /authserver/login', lastSubmitIdx >= 0 && casGetIdx > lastSubmitIdx,
+    'lastSubmitIdx=' + lastSubmitIdx + ' casGetIdx=' + casGetIdx)
+  kit.ok('M14.3 GET /authserver/login 之后再发 GET JW_HOME', casGetIdx >= 0 && jwHomeIdx > casGetIdx,
+    'casGetIdx=' + casGetIdx + ' jwHomeIdx=' + jwHomeIdx)
+  kit.ok('M14.4 GET JW_HOME 携带 Referer: https://wfw.gdou.edu.cn/',
+    jwHomeIdx >= 0 && slice14[jwHomeIdx].referer === 'https://wfw.gdou.edu.cn/',
+    '实际 referer=' + JSON.stringify(jwHomeIdx >= 0 ? slice14[jwHomeIdx].referer : null))
+
+  // ── 场景 15：JW_HOME 网关繁忙页自动重试 1 次后成功 ──
+  reset()
+  state.mode = 'reauth4'
+  const r15p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwBusyOnce = true
+  const logBefore15 = axiosStub.__reqLog.length
+  const r15 = await cf.main({ action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD, mfaCode: '123456', mfaTicket: r15p.data && r15p.data.mfaTicket })
+  const jwCalls15 = axiosStub.__reqLog.slice(logBefore15).filter(function (e) {
+    return e.method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(e.url)
+  })
+  kit.ok('M15.1 JW_HOME 首次网关繁忙页自动重试后 code===0', r15.code === 0, '实际 code=' + r15.code + ' msg=' + JSON.stringify(r15.msg))
+  kit.ok('M15.2 自动重试后返回课表非空', !!(r15.data && r15.data.schedule && Array.isArray(r15.data.schedule.courses) && r15.data.schedule.courses.length > 0),
+    '条数=' + (r15.data && r15.data.schedule && r15.data.schedule.courses ? r15.data.schedule.courses.length : 0))
+  kit.ok('M15.3 JW_HOME 共请求 2 次（含 1 次自动重试）', jwCalls15.length === 2, '实际次数=' + jwCalls15.length)
+
+  // ── 场景 16：mfaTicket 保留 cookieEntries Path=/authserver，且 /personalInfo cookie 绝不串发到教务 ──
+  reset()
+  state.mode = 'reauth4'
+  const r16p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  const dec16 = cf._internal.decryptMfaTicket(r16p.data && r16p.data.mfaTicket)
+  const hasAuthEntry16 = !!(dec16 && Array.isArray(dec16.cookieEntries) && dec16.cookieEntries.some(function (e) {
+    return e.name === 'JSESSIONID' && e.path === '/authserver'
+  }))
+  kit.ok('M16.1 mfaTicket 解密含 cookieEntries 且保留 Path=/authserver', hasAuthEntry16,
+    'entries=' + JSON.stringify(dec16 && dec16.cookieEntries && dec16.cookieEntries.map(function (e) { return e.name + '@' + e.path })))
+  state.casLandingPersonalInfoCookie = true
+  const logBefore16 = axiosStub.__reqLog.length
+  const r16 = await cf.main({ action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD, mfaCode: '123456', mfaTicket: r16p.data && r16p.data.mfaTicket })
+  const slice16 = axiosStub.__reqLog.slice(logBefore16)
+  const jwReqs16 = slice16.filter(function (e) { return e.url.indexOf('/https://jw.gdou.edu.cn/') >= 0 })
+  const leakedPi = jwReqs16.some(function (e) {
+    const ck = String(e.cookieHeader || '')
+    return ck.indexOf('PI_MOCK_JSESS') >= 0 || ck.indexOf('PI_MOCK_ROUTE') >= 0
+  })
+  kit.ok('M16.2 CAS 落地返回 /personalInfo cookie 后 mfaLogin 仍 code===0', r16.code === 0, '实际 code=' + r16.code + ' msg=' + JSON.stringify(r16.msg))
+  kit.ok('M16.3 发往 JW_HOME 和数据端点的 Cookie 头绝不含 /personalInfo 的 JSESSIONID/route',
+    jwReqs16.length >= 4 && !leakedPi,
+    'jwReqs=' + jwReqs16.length + ' leakedPi=' + leakedPi)
+
+  reset()
+  kit.finish('测试 MFA 二次认证登录')
+}
+
+run().catch(function (e) {
+  kit.out('TEST HARNESS ERROR: ' + (e && e.stack ? e.stack : e))
+  process.exitCode = 1
+})

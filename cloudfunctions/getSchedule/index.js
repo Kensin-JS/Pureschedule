@@ -1,0 +1,1758 @@
+/**
+ * cloudfunctions/getSchedule/index.js —— 服务端 CAS 登录教务 + 抓取四类数据
+ *
+ * 为什么要放云函数：教务 CAS 登录页对来源有校验——服务端 GET（不带 Referer）返回 200 正常表单，
+ * 而小程序 wx.request 会带上 servicewechat.com 的 Referer，被网关 404 拦截；数据端点同样要求
+ * Referer 为 https://wfw.gdou.edu.cn/，否则 403。所以登录与抓取都必须在服务端完成。
+ *
+ * 链路（实证见 HANDOVER.md / utils/cas.js / utils/jwdata.js）：
+ *   1) GET  https://wfw.gdou.edu.cn/authserver/login?type=userNameLogin
+ *          解析 pwdEncryptSalt（只有 id 没有 name，16 位随机）、execution（e1s1）、lt（空）
+ *   2) 密码加密：AES-CBC-PKCS7，明文 = 64 位随机前缀 + 密码，key = pwdEncryptSalt，
+ *          iv = 16 位随机串，输出 base64；随机串字符集与前端 aes.js 完全一致
+ *   3) POST https://wfw.gdou.edu.cn/authserver/login
+ *          手动跟 302 链（maxRedirects:0 逐跳），每跳收集 set-cookie 入罐
+ *   4) 判定登录成功：落地页不再是登录表单 + cookie 罐里有 WFWSESSID
+ *   5) 带 cookie + Referer https://wfw.gdou.edu.cn/ POST 三个数据端点（成绩/考试/选课记录）
+ *   6) 原始 JSON → build.js（与 miniprogram/utils/build.js 同源副本）构建
+ *          schedule / grades / gxk / exams，形状与前端消费完全一致
+ *
+ * 入参：{ action: 'sync', username, password }
+ * 出参：成功 { code: 0, msg: 'success', data: { schedule, grades, gxk, exams,
+ *            degraded: { grades: boolean, exams: boolean } } }
+ *       degraded.grades / degraded.exams = true 表示该端点抓取失败、对应字段已降级为 null
+ *       （不是空结构——空结构是 truthy，前端会误当「有数据」）。
+ *       课表源（选课记录）失败仍按整体失败处理（code:-1），不进 degraded。
+ *       失败 { code: -1, msg: '具体错误' }
+ *
+ * 隐私红线：密码只在本次调用内存里出现，绝不写日志、绝不回显、绝不写返回值；
+ *          原始 JSON 含 xh/xm 等字段，只在内存里传给 build.js，构建输出走白名单，不入库不落盘。
+ */
+'use strict'
+
+const crypto = require('crypto')
+const axios = require('axios')
+const build = require('./build.js')
+
+/**
+ * cheerio 是可选的「增强解析器」：只在 parseLoginFields / extractLoginError 里用于取隐藏域与错误文案。
+ * 事实口径（不要与历史注释混淆）：
+ *   - package.json 现在只声明 axios，不再声明 cheerio —— 云端只需装一个包，装依赖失败的面更小；
+ *     所以 require('cheerio') 在云端必然抛异常，实际走的永远是内置正则解析路径。
+ *   - 正则兜底路径与 cheerio 路径输出等价（mock 实测逐字段相同），功能不受影响。
+ *   - 真正的失败条件只有一个：cheerio 加载抛异常——已被下面的 try/catch 兜住，不会拖垮整个云函数。
+ * 历史留档：曾 pin cheerio@1.0.0-rc.12，而 ^1.0.0-rc.12 会解析到 1.2.0，其子依赖 undici 在 Node16 上
+ * 抛 `ReferenceError: ReadableStream is not defined`（正是线上 errCode -504002 的根因）。
+ * 依赖已移除，风险不复存在；但仍保留容错加载 —— 万一以后加回依赖，行为不变。
+ */
+let cheerio = null
+try {
+  cheerio = require('cheerio')
+} catch (e) {
+  console.warn('[getSchedule] cheerio 不可用，降级为正则解析：' + (e && e.message))
+}
+
+// 云函数运行时若还是老 Node（<10），全局 URL 不存在，退回 require('url').URL
+const URL_CTOR = (typeof URL !== 'undefined') ? URL : require('url').URL
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
+const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+const JSON_ACCEPT = 'application/json, text/javascript, */*; q=0.01'
+
+const WFW = 'https://wfw.gdou.edu.cn'
+const CAS_BASE = WFW + '/authserver'
+const CAS_LOGIN_PAGE = CAS_BASE + '/login?type=userNameLogin'
+const CAS_LOGIN_POST = CAS_BASE + '/login'
+// 数据端点必须带这个 Referer（实测：带外站/servicewechat Referer 返回 403）
+const WFW_REFERER = WFW + '/'
+const JW_BASE = WFW + '/https://jw.gdou.edu.cn'
+// 教务 jw 首页（经 wfw 代理）。CAS 流程从不访问它，但网关会在这一次 GET 下发数据端点必需的
+// 路由 cookie（urlss / urlss_jw / route / JSESSIONID）。缺这一跳，数据端点会返回 901。
+const JW_HOME = JW_BASE + '/'
+
+const ENDPOINTS = {
+  // 成绩（约 70 条 / 4 学期）
+  grades: JW_BASE + '/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',
+  // 考试（约 29 条）
+  exams: JW_BASE + '/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',
+  // 选课记录（课表源，约 106 条全学期，按学期过滤在 build.js 里做）
+  electives: JW_BASE + '/xkcx/xkmdcx_cxXkmdcxIndex.html?doType=query&gnmkdm=N255010',
+  // 学期起止（N2154）：取真实学期起始日 / 总周数，失败则回落内置 SEMESTER 常量
+  termInfo: JW_BASE + '/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154',
+  // 成绩明细（平时/期末/占比 HTML 表格）
+  gradeDetail: JW_BASE + '/cjcx/cjcx_cxCjxqGjh.html?gnmkdm=N305005',
+}
+
+// 成绩/考试的公共请求体（xnm/xqm 留空 = 拉全量，当前学期过滤交给 build.js）
+const QUERY_BODY = 'xnm=&xqm=&queryModel.showCount=1000&queryModel.currentPage=1'
+// 选课记录需要额外 kzlx=ck（查详情）
+const ELECTIVES_BODY = 'xnm=&xqm=&kzlx=ck' + '&queryModel.showCount=1000&queryModel.currentPage=1'
+
+// 教务 xqm 数字编码（实测）：3=第1学期 / 12=第2学期 / 16=第3学期
+const XQM_CODE = { 1: '3', 2: '12', 3: '16' }
+
+/** N2154 请求体：从 build.CURRENT_TERM 推导 xnm=四位起始年&xqm=3|12|16
+ *  （xnmc '2026-2027' → xnm 2026；xqmc '1'→3 / '2'→12 / '3'→16） */
+const TERM_BODY = 'xnm=' + encodeURIComponent(String(build.CURRENT_TERM.xnmc || '').split('-')[0].slice(0, 4))
+  + '&xqm=' + (XQM_CODE[parseInt(build.CURRENT_TERM.xqmc, 10)] || '3')
+
+const TIMEOUT = 10000 // 单请求 10s（登录链路之外的落地 GET、数据端点等常规一跳）
+const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码接口偶发超过 10s，给到 20s
+const LOGIN_TIMEOUT = 20000 // 登录链路两跳（GET 登录页 / POST 登录）：腾讯云出口到教务 CAS 偶发 >10s（实测 11.2s），给到 20s
+const JW_RETRY_DELAY_MS = Math.max(0, parseInt(process.env.KB_JW_RETRY_DELAY_MS || '1500', 10) || 0)
+const MAX_REDIRECTS = 15
+// 总时长护栏：平台会硬杀（config.json timeout=60），所以自己先在 50s 处抛可读错误，
+// 让用户看到「同步超时，请稍后重试」而不是 -504002。
+// 50s 推导（登录链路两跳已放宽到 LOGIN_TIMEOUT 20s，覆盖腾讯云出口到教务 CAS 偶发 >10s，实测 11.2s）：
+//   prelogin 串行最坏 = GET 登录页(LOGIN_TIMEOUT 20s) + POST 登录(LOGIN_TIMEOUT 20s) + POST 发码(MFA_TIMEOUT 20s) = 60s；
+//   mfaLogin 串行最坏 = 提交(MFA_TIMEOUT 20s) + 可信设备登记(MFA_TIMEOUT 20s) + 落地 GET(TIMEOUT 10s)
+//                    + 三端点（选课 10s；成绩/考试并行各 10s，取 10s） = 50s。
+// 两者都可能逼近平台 60s 硬杀，故取 50s，距 60s 留 10s 给冷启动与响应回传；
+// 并已在 sendMfaCode / submitMfaCode 调用前各加一次 budget.check()，预算不足时在发码/提交前就抛可读错误，
+// 避免发了一半才被平台硬杀。登录链路的 GET/POST 无法与依赖它的后续步骤并行（POST 要等 GET 的 salt，
+// 发码要等 POST 后的 reAuth 页），只能靠预算校验兜底。
+const TOTAL_TIMEOUT = 50000
+
+/** 总时长护栏：从调用开始计时，超过 TOTAL_TIMEOUT 即抛可读错误（消息里绝不带密码） */
+function createBudget(totalMs) {
+  const startedAt = Date.now()
+  return {
+    startedAt: startedAt,
+    elapsed: function () { return Date.now() - startedAt },
+    check: function () {
+      if (Date.now() - startedAt > totalMs) {
+        throw new Error('同步超时，请稍后重试')
+      }
+    },
+  }
+}
+
+// 与 miniprogram/utils/aes.js 的 AES_CHARS 完全一致（去掉了 0/o/1/i/l 等易混字符）
+const AES_CHARS = 'ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678'
+
+// ────────────────────────────── AES 密码加密 ──────────────────────────────
+
+/** 生成指定长度的随机串（字符集同前端 aes.js；用 crypto.randomBytes 而非 Math.random） */
+function randomString(length) {
+  const len = length || 16
+  const bytes = crypto.randomBytes(len)
+  let out = ''
+  for (let i = 0; i < len; i++) out += AES_CHARS[bytes[i] % AES_CHARS.length]
+  return out
+}
+
+/**
+ * AES-CBC-PKCS7 加密 → base64。
+ * 与 CryptoJS（miniprogram/utils/aes.js 的 getAesString）逐字节等价：
+ *   key = Utf8(keyStr) 的字节数决定算法（16→AES-128 / 24→AES-192 / 32→AES-256），iv 必须 16 字节。
+ */
+function aesEncrypt(plainText, keyStr, ivStr) {
+  const key = Buffer.from(String(keyStr), 'utf8')
+  const iv = Buffer.from(String(ivStr), 'utf8')
+  if (!key.length) throw new Error('密码加密盐为空，无法加密密码')
+  if (iv.length !== 16) throw new Error('AES IV 长度异常(' + iv.length + ')，无法加密密码')
+  let alg
+  if (key.length === 16) alg = 'aes-128-cbc'
+  else if (key.length === 24) alg = 'aes-192-cbc'
+  else if (key.length === 32) alg = 'aes-256-cbc'
+  else throw new Error('密码加密盐长度异常(' + key.length + ')，无法加密密码')
+  const cipher = crypto.createCipheriv(alg, key, iv)
+  cipher.setAutoPadding(true) // PKCS7
+  return Buffer.concat([cipher.update(Buffer.from(String(plainText), 'utf8')), cipher.final()])
+    .toString('base64')
+}
+
+/** 等价于前端 aes.encryptPassword：64 位随机前缀 + 密码，key=salt，iv=16 位随机 */
+function encryptPassword(password, salt) {
+  if (!salt) throw new Error('登录页缺少密码加密盐 pwdEncryptSalt，无法加密密码')
+  return aesEncrypt(randomString(64) + String(password), salt, randomString(16))
+}
+
+// ────────────────────────────── 登录页解析 ──────────────────────────────
+
+/**
+ * 解析 CAS 登录页隐藏域。注意 pwdEncryptSalt 只有 id 没有 name（每次随机 16 位），
+ * 所以先按 id 取，取不到再走正则兜底（属性顺序两种写法都兼容）。
+ */
+function parseLoginFields(html) {
+  const src = String(html || '')
+  const out = { salt: '', execution: '', lt: '' }
+  if (cheerio) {
+    try {
+      const $ = cheerio.load(src)
+      out.salt = String($('input#pwdEncryptSalt').attr('value')
+        || $('input[name="pwdEncryptSalt"]').attr('value') || '').trim()
+      out.execution = String($('input[name="execution"]').attr('value') || '').trim()
+      out.lt = String($('input[name="lt"]').attr('value') || '').trim()
+    } catch (e) { /* cheerio 解析失败时全部走下面的正则 */ }
+  }
+  if (!out.salt) {
+    const m = /id=["']pwdEncryptSalt["'][^>]*value=["']([^"']*)["']/i.exec(src)
+      || /value=["']([^"']*)["'][^>]*id=["']pwdEncryptSalt["']/i.exec(src)
+    if (m) out.salt = m[1]
+  }
+  if (!out.execution) {
+    const m = /name=["']execution["'][^>]*value=["']([^"']*)["']/i.exec(src)
+      || /value=["']([^"']*)["'][^>]*name=["']execution["']/i.exec(src)
+    if (m) out.execution = m[1]
+  }
+  if (!out.lt) {
+    const m = /name=["']lt["'][^>]*value=["']([^"']*)["']/i.exec(src)
+      || /value=["']([^"']*)["'][^>]*name=["']lt["']/i.exec(src)
+    if (m) out.lt = m[1]
+  }
+  return out
+}
+
+/**
+ * 从失败页里抠出 CAS 的错误提示。
+ * 真报错容器是 <div id="formErrorTip"><span id="showErrorTip">…；页面上常驻的
+ * 「验证码登录」链接（#phoneLoginSpan > #dynamicLogin_a）不是报错，绝不能用整页文本或宽泛选择器，
+ * 否则任何登录失败都会被误报成「验证码登录」。
+ */
+function extractLoginError(html) {
+  const src = String(html || '')
+  if (!src) return ''
+  let text = ''
+  if (cheerio) {
+    try {
+      const $ = cheerio.load(src)
+      const tips = ['#showErrorTip', '#showWarnTip', '#formErrorTip', '#msg', '.auth_error']
+      for (let i = 0; i < tips.length; i++) {
+        const t = String($(tips[i]).first().text() || '').replace(/\s+/g, ' ').trim()
+        if (t) { text = t; break }
+      }
+    } catch (e) { /* 走正则 */ }
+  }
+  text = String(text || '').replace(/\s+/g, ' ').trim()
+  if (text) return text
+  const m = /(用户名或者密码有误|用户名或密码错误|账号或密码错误|密码错误|密码已过期|密码错误次数过多|账号已被锁定|账号不存在)/.exec(src)
+  return m ? m[1] : ''
+}
+
+/** 判定是不是「还在登录表单页」（有 salt 且有 password 输入框） */
+function looksLikeLoginForm(html) {
+  const src = String(html || '')
+  return /pwdEncryptSalt/.test(src) && /name=["']?password/i.test(src)
+}
+
+// ────────────────────────────── cookie 罐 ──────────────────────────────
+
+// RFC 6265 cookie-token 字符集：必须含 '.'，否则 ADCCookie-47873-sg_210.38.137.108
+// 这类带 IP 点号的名字在「逗号后紧跟 token=」的切分处会被漏掉，整条被吞进上一条的 value。
+// 只认「逗号后紧跟合法 cookie-pair 起点（token + '='）」的逗号，避开 Expires=Wed, 21 Oct ... 里的逗号。
+const SET_COOKIE_SPLIT_RE = /,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=)/
+
+/** 把一条（可能被运行时用逗号合并的）Set-Cookie 拆成若干 cookie-pair 片段 */
+function splitSetCookieLine(line) {
+  const s = String(line == null ? '' : line)
+  if (!s) return []
+  return s.split(SET_COOKIE_SPLIT_RE)
+}
+
+/** 规范化 Cookie Path（RFC 6265）：缺省 '/'，非根路径去末尾 '/' */
+function normalizeCookiePath(p) {
+  let s = String(p == null ? '' : p).trim()
+  if (!s) return '/'
+  if (s.charAt(0) !== '/') s = '/' + s
+  if (s.length > 1 && s.charAt(s.length - 1) === '/') {
+    s = s.replace(/\/+$/, '') || '/'
+  }
+  return s
+}
+
+/** RFC 6265 §5.1.4 路径匹配 */
+function pathMatches(reqPath, cookiePath) {
+  const cp = normalizeCookiePath(cookiePath)
+  if (cp === '/') return true
+  const rp = String(reqPath || '/')
+  return rp === cp || rp.indexOf(cp + '/') === 0
+}
+
+/** 从 URL 提取 pathname（异常回退 '/'） */
+function pathnameOf(reqUrl) {
+  if (!reqUrl) return '/'
+  try { return new URL_CTOR(reqUrl).pathname || '/' } catch (e) { return '/' }
+}
+
+/** RFC 6265 Path 隔离的 cookie 罐：按 (path, name) 存储，发请求时按目标 URL 路径匹配 */
+function createJar() {
+  const store = Object.create(null)
+  function allEntries() {
+    return Object.keys(store).map(function (k) { return store[k] })
+  }
+  function matchedEntries(reqUrl) {
+    const entries = allEntries()
+    if (!reqUrl) return entries
+    const reqPath = pathnameOf(reqUrl)
+    const matched = entries.filter(function (e) { return pathMatches(reqPath, e.path) })
+    matched.sort(function (a, b) { return b.path.length - a.path.length })
+    return matched
+  }
+  return {
+    update: function (setCookie) {
+      const changed = []
+      if (!setCookie) return changed
+      const raw = Array.isArray(setCookie) ? setCookie : [setCookie]
+      raw.forEach(function (v) {
+        if (!v) return
+        splitSetCookieLine(String(v)).forEach(function (line) {
+          // 先按第一个 ';' 截出 name=value 段，剩余属性段解析 Path
+          const s = String(line).replace(/^[\s,]+/, '').trim()
+          const semi = s.indexOf(';')
+          const pair = semi >= 0 ? s.slice(0, semi) : s
+          const attrs = semi >= 0 ? s.slice(semi) : ''
+          const eq = pair.indexOf('=')
+          if (eq <= 0) return
+          const name = pair.slice(0, eq).trim()
+          if (!name) return
+          // value 允许为空串（"urlss_jw=; Path=/")：存 ''，has() 仍因空值返回 false，但 names() 会列出
+          const value = pair.slice(eq + 1).trim()
+          const pm = /;\s*path\s*=\s*([^;]+)/i.exec(attrs)
+          const cookiePath = normalizeCookiePath(pm ? pm[1] : '/')
+          const key = cookiePath + '\0' + name
+          const prev = store[key]
+          if (!prev || prev.value !== value) {
+            store[key] = { name: name, value: value, path: cookiePath }
+            if (changed.indexOf(name) < 0) changed.push(name)
+          }
+        })
+      })
+      return changed
+    },
+    header: function (reqUrl) {
+      return matchedEntries(reqUrl).map(function (e) { return e.name + '=' + e.value }).join('; ')
+    },
+    has: function (name) {
+      return allEntries().some(function (e) { return e.name === name && String(e.value) !== '' })
+    },
+    names: function () {
+      const seen = []
+      allEntries().forEach(function (e) {
+        if (seen.indexOf(e.name) < 0) seen.push(e.name)
+      })
+      return seen
+    },
+    namesFor: function (reqUrl) {
+      const seen = []
+      matchedEntries(reqUrl).forEach(function (e) {
+        if (seen.indexOf(e.name) < 0) seen.push(e.name)
+      })
+      return seen
+    },
+    toObject: function () {
+      const o = {}
+      allEntries().forEach(function (e) { o[e.name] = e.value })
+      return o
+    },
+    toEntries: function () {
+      return allEntries().map(function (e) {
+        return { name: e.name, value: e.value, path: e.path }
+      })
+    },
+  }
+}
+
+// ────────────────────────────── HTTP 基础 ──────────────────────────────
+
+function resolveUrl(base, location) {
+  const loc = String(location || '')
+  if (/^https?:\/\//i.test(loc)) return loc
+  try {
+    return new URL_CTOR(loc, base).toString()
+  } catch (e) {
+    return base
+  }
+}
+
+function hostOf(url) {
+  try { return new URL_CTOR(url).host } catch (e) { return url }
+}
+
+/**
+ * 逐跳跟重定向：每跳收集 set-cookie 入罐，3xx 之后换 GET 并丢掉表单头。
+ * 返回最终一跳 { status, headers, data, url }。
+ */
+/** 诊断 URL 脱敏：剔除 ticket/ST/TGT 参数并截断至 160 字符 */
+function sanitizeDiagUrl(u) {
+  if (!u) return ''
+  return String(u).replace(/[?&](ticket|ST|TGT)=[^&]*/gi, '').slice(0, 160)
+}
+
+/** 从 Set-Cookie 提取脱敏元信息（仅 name、值长度、Path，绝不记录值） */
+function parseSetCookieMeta(sc) {
+  if (!sc) return []
+  const out = []
+  const lines = Array.isArray(sc) ? sc : [sc]
+  lines.forEach(function (v) {
+    splitSetCookieLine(v).forEach(function (entry) {
+      const parts = String(entry).split(';')
+      const pair = (parts[0] || '').trim()
+      const eq = pair.indexOf('=')
+      if (eq <= 0) return
+      const name = pair.slice(0, eq).trim()
+      if (!name) return
+      const val = pair.slice(eq + 1).trim()
+      let cookiePath = ''
+      for (let i = 1; i < parts.length; i++) {
+        const attr = parts[i].trim()
+        if (/^path\s*=/i.test(attr)) {
+          cookiePath = attr.slice(attr.indexOf('=') + 1).trim()
+          break
+        }
+      }
+      out.push({ name: name, len: val.length, path: cookiePath })
+    })
+  })
+  return out
+}
+
+async function followRedirects(startUrl, options) {
+  const jar = options.jar
+  let url = startUrl
+  let method = options.method || 'GET'
+  let data = options.data
+  let headers = Object.assign({}, options.headers || {})
+  // 每一跳收到的 set-cookie 概要（仅 name 与 value 长度，绝不带值），供登录失败诊断
+  const cookieTrail = []
+  // 每一跳的完整脱敏轨迹（无论是否有 set-cookie）
+  const hopTrail = []
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const reqHeaders = Object.assign({}, headers)
+    const cookie = jar.header(url)
+    if (cookie) reqHeaders.Cookie = cookie
+    let res
+    try {
+      res = await axios.request({
+        url: url,
+        method: method,
+        data: data,
+        headers: reqHeaders,
+        timeout: (options.timeoutMs == null) ? TIMEOUT : options.timeoutMs,
+        maxRedirects: 0, // 手动跟：需要逐跳收 set-cookie
+        validateStatus: function () { return true }, // 3xx/4xx 自己判，不让 axios 抛
+        responseType: 'text',
+        transformResponse: [function (d) { return d }], // 保留原始文本，登录/失效页要按 HTML 判定
+      })
+    } catch (e) {
+      const isTimeout = !!(e && (e.code === 'ECONNABORTED' || /timeout/i.test(String((e && e.message) || ''))))
+      throw new Error('请求 ' + hostOf(url) + ' 失败：'
+        + (isTimeout ? '教务响应超时（网络较慢），请稍后重试' : (((e && e.message) || '网络异常'))))
+    }
+    if (options.budget) options.budget.check()
+    const setCookies = res.headers && res.headers['set-cookie']
+    const appliedNames = jar.update(setCookies)
+    hopTrail.push({
+      hop: hop,
+      status: res.status,
+      url: sanitizeDiagUrl(url),
+      location: sanitizeDiagUrl((res.headers && res.headers.location) || ''),
+      setCookies: setCookies ? parseSetCookieMeta(setCookies) : [],
+    })
+    if (setCookies) {
+      const snap = jar.toObject()
+      cookieTrail.push({
+        hop: hop,
+        status: res.status,
+        location: String((res.headers && res.headers.location) || '').slice(0, 120),
+        setCookies: appliedNames.map(function (name) {
+          return { name: name, len: String(snap[name] == null ? '' : snap[name]).length }
+        }),
+      })
+    }
+    if (res.status >= 300 && res.status < 400 && res.headers && res.headers.location) {
+      url = resolveUrl(url, res.headers.location)
+      method = 'GET'
+      data = undefined
+      headers = {
+        'User-Agent': UA,
+        'Accept': HTML_ACCEPT,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      }
+      continue
+    }
+    return { status: res.status, headers: res.headers || {}, data: res.data, url: url, cookieTrail: cookieTrail, hopTrail: hopTrail }
+  }
+  throw new Error('登录重定向次数过多（>' + MAX_REDIRECTS + '），已中止')
+}
+
+/** GET 一个 HTML 页面（自带 jar）。可选 timeoutMs 透传给 followRedirects，默认 TIMEOUT */
+function getPage(url, jar, extraHeaders, budget, timeoutMs) {
+  const headers = Object.assign({
+    'User-Agent': UA,
+    'Accept': HTML_ACCEPT,
+    'Accept-Language': 'zh-CN,zh;q=0.9',
+  }, extraHeaders || {})
+  return followRedirects(url, { jar: jar, method: 'GET', headers: headers, budget: budget, timeoutMs: timeoutMs })
+}
+
+/** 判定是否命中 WebVPN 网关短暂繁忙/无法访问目标服务器页 */
+function isGatewayBusyPage(res) {
+  return !res || res.status >= 500 || /无法访问目标服务器|短暂繁忙|系统繁忙/.test(String(res.data || ''))
+}
+
+/**
+ * 进入教务首页（经 wfw 代理，带 Referer: WFW_REFERER）以领取 urlss/urlss_jw 等路由 cookie；
+ * 若第 1 次失败或命中网关短暂繁忙页且预算充足（<35s），等待 JW_RETRY_DELAY_MS 后自动重试 1 次。
+ */
+async function enterJwHome(jar, budget) {
+  let res = null
+  let firstHops = null
+  let retried = false
+  try {
+    res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, LOGIN_TIMEOUT)
+  } catch (e) {
+    console.warn('[getSchedule] 教务首页落地 GET 失败：' + ((e && e.message) || ''))
+  }
+  if ((!res || isGatewayBusyPage(res)) && (!budget || budget.elapsed() < 35000)) {
+    retried = true
+    firstHops = res ? res.hopTrail : []
+    if (JW_RETRY_DELAY_MS > 0) {
+      await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
+    }
+    if (budget) budget.check()
+    try {
+      res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, LOGIN_TIMEOUT)
+    } catch (e) {
+      console.warn('[getSchedule] 教务首页落地重试 GET 失败：' + ((e && e.message) || ''))
+    }
+  }
+  return { landing: res, retried: retried, firstHops: firstHops }
+}
+
+/**
+ * 数据端点 POST（form-urlencoded）。失败语义：
+ *   403 → 登录态/Referer 被拒；落到 CAS 登录页 → 登录态失效。
+ */
+async function postJwJson(url, body, jar, budget) {
+  let res
+  try {
+    res = await axios.request({
+      url: url,
+      method: 'POST',
+      data: body,
+      timeout: TIMEOUT,
+      maxRedirects: 0,
+      validateStatus: function () { return true },
+      responseType: 'text',
+      transformResponse: [function (d) { return d }],
+      headers: {
+        'User-Agent': UA,
+        // 实测：content-type 带 charset，且必须有 x-requested-with
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': JSON_ACCEPT,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        // 关键：必须是 wfw 首页，外站/微信 Referer 一律 403
+        'Referer': WFW_REFERER,
+        'Cookie': jar.header(url),
+      },
+    })
+  } catch (e) {
+    throw new Error('教务接口请求失败：' + ((e && e.message) || '网络异常'))
+  }
+  if (budget) budget.check()
+
+  if (res.status === 403) throw new Error('教务接口拒绝访问(403)，登录态可能已失效，请重新登录')
+  if (res.status >= 300 && res.status < 400) {
+    throw new Error('教务接口被重定向(HTTP ' + res.status + ')，登录态可能已失效，请重新登录')
+  }
+  if (res.status !== 200) throw new Error('教务接口返回 HTTP ' + res.status)
+  const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {})
+  if (looksLikeLoginForm(text)) throw new Error('登录态已失效，请重新登录')
+  const payload = parseJsonBody(text)
+  if (!payload) throw new Error('教务接口返回内容不是 JSON（可能被网关拦截）')
+  return payload
+}
+
+/**
+ * 解析正方教务成绩明细 HTML（cjcx_cxCjxqGjh.html）。
+ * 典型三列表格：成绩分项 | 成绩分项比例 | 成绩（如 【平时】| 50% | 85）。
+ * 仅提取白名单字符串字段 { name, ratio, score }，绝不携带隐私。
+ */
+function parseGradeDetailHtml(html) {
+  const src = String(html || '')
+  if (!src) return []
+  const out = []
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi
+  let trM
+  while ((trM = trRe.exec(src)) !== null) {
+    const rowHtml = trM[1]
+    if (/<th\b/i.test(rowHtml)) continue
+    const cells = []
+    const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi
+    let tdM
+    while ((tdM = tdRe.exec(rowHtml)) !== null) {
+      const text = tdM[1]
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/\s+/g, ' ')
+        .trim()
+      cells.push(text)
+    }
+    if (cells.length < 2) continue
+    const rawName = cells[0].replace(/^【+|】+$/g, '').trim()
+    if (!rawName || rawName === '成绩分项') continue
+    let ratio = ''
+    let score = ''
+    if (cells.length >= 3) {
+      ratio = cells[1]
+      score = cells[2]
+    } else {
+      score = cells[1]
+    }
+    if (!score && !ratio) continue
+    out.push({ name: rawName, ratio: ratio, score: score })
+  }
+  return out
+}
+
+const TERM_XQM_MAP = { '1': '3', '2': '12', '3': '16' }
+
+/**
+ * 并发抓取每门课的成绩分项明细（平时/期末/占比），仅在内存挂到 it.cjfx 传给 buildAll。
+ * 容错原则：绝不导致整体或成绩降级失败；超 36s 预算即停止发新请求，留足余量。
+ * 隐私原则：xh_id 仅在内存拼 POST 表单，绝不打日志、绝不落盘、绝不返回前端。
+ */
+async function fetchGradeDetails(rawGrades, jar, budget) {
+  if (!Array.isArray(rawGrades) || rawGrades.length === 0) return
+  const tasks = rawGrades.filter(function (it) { return it && it.jxb_id })
+  if (tasks.length === 0) return
+  tasks.sort(function (a, b) {
+    const ya = parseInt(a.xnm || String(a.xnmmc || '').slice(0, 4), 10) || 0
+    const yb = parseInt(b.xnm || String(b.xnmmc || '').slice(0, 4), 10) || 0
+    if (yb !== ya) return yb - ya
+    const ta = parseInt(a.xqmmc || '0', 10) || 0
+    const tb = parseInt(b.xqmmc || '0', 10) || 0
+    return tb - ta
+  })
+  let cursor = 0
+  const concurrency = Math.min(6, tasks.length)
+  async function worker() {
+    while (cursor < tasks.length) {
+      if (budget && budget.elapsed() > 36000) break
+      const it = tasks[cursor++]
+      const url = JW_BASE + '/cjcx/cjcx_cxCjxqGjh.html?time=' + Date.now() + '&gnmkdm=N305005'
+      const xnm = String(it.xnm || String(it.xnmmc || '').split('-')[0].slice(0, 4) || '')
+      const xqm = String(it.xqm || TERM_XQM_MAP[String(it.xqmmc || '').trim()] || '')
+      const body = [
+        'xh_id=' + encodeURIComponent(String(it.xh_id || '')),
+        'jxb_id=' + encodeURIComponent(String(it.jxb_id || '')),
+        'xnm=' + encodeURIComponent(xnm),
+        'xqm=' + encodeURIComponent(xqm),
+        'kcmc=' + encodeURIComponent(String(it.kcmc || '')),
+      ].join('&')
+      try {
+        const res = await axios.request({
+          url: url,
+          method: 'POST',
+          data: body,
+          timeout: 6000,
+          maxRedirects: 0,
+          validateStatus: function () { return true },
+          responseType: 'text',
+          transformResponse: [function (d) { return d }],
+          headers: {
+            'User-Agent': UA,
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': HTML_ACCEPT,
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+            'Referer': WFW_REFERER,
+            'Cookie': jar.header(url),
+          },
+        })
+        if (res && res.status === 200) {
+          const items = parseGradeDetailHtml(res.data)
+          if (items.length > 0) it.cjfx = items
+        }
+      } catch (e) {
+        /* 单门明细失败静默跳过，绝不影响整体成绩 */
+      }
+    }
+  }
+  const workers = []
+  for (let i = 0; i < concurrency; i++) workers.push(worker())
+  await Promise.all(workers)
+}
+
+/** 宽容 JSON 解析：去 BOM、剥前后杂字符（个别网关会包一层） */
+function parseJsonBody(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '').trim()
+  if (!s) return null
+  try { return JSON.parse(s) } catch (e) { /* 继续兜底 */ }
+  const i = s.indexOf('{')
+  const j = s.lastIndexOf('}')
+  if (i >= 0 && j > i) { try { return JSON.parse(s.slice(i, j + 1)) } catch (e) { /* 继续 */ } }
+  const a = s.indexOf('[')
+  const b = s.lastIndexOf(']')
+  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)) } catch (e) { /* 放弃 */ } }
+  return null
+}
+
+/** 兼容裸数组 / {items:[...]} 两种响应壳 */
+function itemsOf(payload) {
+  if (Array.isArray(payload)) return payload
+  if (payload && Array.isArray(payload.items)) return payload.items
+  return []
+}
+
+/** 各种日期写法（2026/8/31、2026-8-31、2026.8.31、2026年8月31日、"1(2026-08-31至…)"）
+ *  → 严格 YYYY-MM-DD；无法识别返回 null（与 miniprogram/utils/jwdata.js 的 normalizeStartDate 一致）。 */
+function normalizeStartDate(value) {
+  const m = String(value || '').match(/(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})/)
+  if (!m) return null
+  // 月/日越界校验：否则 "2026-13-45" 能通过后面的格式校验，下游 new Date() 得到 Invalid Date
+  const month = parseInt(m[2], 10)
+  const day = parseInt(m[3], 10)
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const p = function (n) { return (n.length < 2 ? '0' : '') + n }
+  return m[1] + '-' + p(m[2]) + '-' + p(m[3])
+}
+
+/**
+ * N2154 学期信息端点 → { startDate:'YYYY-MM-DD', totalWeeks:N }（真实值）。
+ * 解析逻辑与 miniprogram/utils/jwdata.js 的 fetchTermInfo() 一致：取 zs/zsmc 为第 1 周的那周，
+ * 日期字段依次尝试 zrq/zcrq/rq/ksrq，归一化为严格 YYYY-MM-DD。
+ * 任何失败 / 解析不出 / 超出合理范围（startDate 年份 2000-2100，totalWeeks 1-30）都返回 null，
+ * 绝不抛错、绝不阻断主同步流程（由 build.js 回落内置 SEMESTER 常量）。
+ */
+async function fetchTermInfo(jar, budget) {
+  try {
+    const payload = await postJwJson(ENDPOINTS.termInfo, TERM_BODY, jar, budget)
+    const weeks = itemsOf(payload)
+    if (!weeks.length) return null
+    let first = null
+    for (let i = 0; i < weeks.length; i++) {
+      const w = weeks[i]
+      if (w && (String(w.zs) === '1' || String(w.zsmc) === '1')) { first = w; break }
+    }
+    // 未匹配到 zs/zsmc=="1" 时退到首条（与 jwdata.js 一致）
+    if (!first) first = weeks[0]
+    const fields = ['zrq', 'zcrq', 'rq', 'ksrq']
+    let startDate = null
+    for (let j = 0; j < fields.length; j++) {
+      const raw = (first && typeof first === 'object') ? first[fields[j]] : first
+      startDate = normalizeStartDate(raw)
+      if (startDate) break
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate || '')) return null
+    const year = parseInt(startDate.slice(0, 4), 10)
+    if (year < 2000 || year > 2100) return null
+    const totalWeeks = parseInt(String(weeks.length), 10)
+    if (totalWeeks < 1 || totalWeeks > 30) return null
+    return { startDate: startDate, totalWeeks: totalWeeks }
+  } catch (e) {
+    console.warn('[getSchedule] N2154 学期信息获取失败，回落内置常量：' + ((e && e.message) || ''))
+    return null
+  }
+}
+
+// ────────────────────────────── 二次认证（MFA） ──────────────────────────────
+
+// reAuthType → 教务发码接口的 authCodeTypeName 映射（实证：教务 reAuth.js）
+const AUTH_CODE_TYPE_MAP = {
+  3: 'reAuthDynamicCodeType',
+  4: 'reAuthWChatDynamicCodeType',
+  5: 'reAuthCpdailyDynamicCodeType',
+  11: 'reAuthEmailDynamicCodeType',
+  12: 'reAuthDingTalkDynamicCodeType',
+  13: 'reAuthWeLinkDynamicCodeType',
+  15: 'reAuthWeChatServiceDynamicCodeType',
+}
+
+// reAuthType → 人类可读名称（仅用于错误提示）
+const REAUTH_TYPE_NAMES = {
+  2: '密码再认证',
+  3: '短信动态码',
+  4: '企业微信动态码',
+  5: '今日校园',
+  6: '人脸认证',
+  8: '微信扫码',
+  9: 'QQ 扫码',
+  10: '安全令牌 OTP',
+  11: '邮箱动态码',
+  12: '钉钉动态码',
+  13: 'WeLink 扫码',
+  14: '钉钉企微 WeLink 扫码',
+  15: '微信服务号动态码',
+  18: '人脸认证',
+  20: '人脸认证',
+}
+
+// MFA 票据有效期（10 分钟）
+const MFA_TICKET_TTL = 10 * 60 * 1000
+
+// ────────────────────────────── 二次认证（MFA）辅助 ──────────────────────────────
+
+/**
+ * 从 HTML 里截取从 startMarker 之后第一个 '{' 起、配平的一对花括号内容。
+ * 用于宽松解析 var reAuthParams = { ... }。
+ */
+function extractBalancedObject(src, startMarker) {
+  const i = src.indexOf(startMarker)
+  if (i < 0) return ''
+  const brace = src.indexOf('{', i)
+  if (brace < 0) return ''
+  let depth = 0
+  let inStr = false
+  let quote = ''
+  for (let k = brace; k < src.length; k++) {
+    const ch = src[k]
+    if (inStr) {
+      if (ch === quote && src[k - 1] !== '\\') inStr = false
+      continue
+    }
+    if (ch === '"' || ch === "'") { inStr = true; quote = ch; continue }
+    if (ch === '{') depth++
+    else if (ch === '}') { depth--; if (depth === 0) return src.slice(brace, k + 1) }
+  }
+  return src.slice(brace)
+}
+
+/**
+ * 识别并解析教务的二次认证（reAuth）页。
+ * 判定条件：页面里出现 reAuthParams，且（能从 reAuthParams 对象解析出非空 reAuthType，
+ * 或页面含「多因子认证／二次认证／非可信浏览器」任一文案，或含 id=reAuthSubmitBtn）。
+ * 不再要求 reAuthSubmit.do / getDynamicCodeByReauth.do——真实页面内联 HTML 不含这两个字符串，
+ * 它们在外部 reAuth.js 里。
+ * 解析策略：先尝试把 var reAuthParams = {...} 当 JSON 宽松解析；失败则逐键正则兜底。
+ * 返回 { reAuthType, isMultifactor, isSleepAccount, service, reAuthUserId, pwdEncryptSalt }，
+ * 不是 reAuth 页时返回 null。
+ */
+function parseReAuthPage(html) {
+  const src = String(html || '')
+  if (!/reAuthParams/.test(src)) return null
+  // 真实页面内联脚本里可能夹带 JS 块注释/表达式，JSON.parse 会因此失败；
+  // 先剥掉块注释，供正则兜底在干净文本上逐键匹配（不破坏字符串里的 //）。
+  const clean = src.replace(/\/\*[\s\S]*?\*\//g, '')
+  const raw = extractBalancedObject(src, 'reAuthParams')
+  let probeType = ''
+  if (raw) {
+    try {
+      const probe = JSON.parse(raw)
+      if (probe && typeof probe === 'object' && probe.reAuthType != null) probeType = String(probe.reAuthType)
+    } catch (e) {
+      const m = /["']?reAuthType["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+      if (m) probeType = m[1]
+    }
+  }
+  if (!probeType &&
+    !/多因子认证|二次认证|非可信浏览器/.test(src) &&
+    !/id=["']?reAuthSubmitBtn["']?/.test(src)) return null
+
+  const page = {
+    reAuthType: '',
+    isMultifactor: '',
+    isSleepAccount: '',
+    service: null,
+    reAuthUserId: '',
+    pwdEncryptSalt: '',
+  }
+  let obj = null
+  if (raw) {
+    try { obj = JSON.parse(raw) } catch (e) { obj = null }
+  }
+  if (obj && typeof obj === 'object') {
+    page.reAuthType = String(obj.reAuthType != null ? obj.reAuthType : '')
+    page.isMultifactor = String(obj.isMultifactor != null ? obj.isMultifactor : '')
+    page.isSleepAccount = String(obj.isSleepAccount != null ? obj.isSleepAccount : '')
+    page.service = obj.service != null ? obj.service : null
+    page.reAuthUserId = String(obj.reAuthUserId != null ? obj.reAuthUserId : '')
+    page.pwdEncryptSalt = String(obj.pwdEncryptSalt != null ? obj.pwdEncryptSalt : '')
+  }
+  // 逐键正则兜底
+  if (!page.reAuthType) {
+    const m = /["']?reAuthType["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+    if (m) page.reAuthType = m[1]
+  }
+  if (!page.isMultifactor) {
+    const m = /["']?isMultifactor["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+    if (m) page.isMultifactor = m[1]
+  }
+  if (!page.isSleepAccount) {
+    const m = /["']?isSleepAccount["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+    if (m) page.isSleepAccount = m[1]
+  }
+  if (page.service == null) {
+    const m = /["']?service["']?\s*[:=]\s*(null|"[^"]*"|'[^']*')/.exec(clean)
+    if (m) {
+      page.service = (m[1] === 'null') ? null : m[1].replace(/^["']|["']$/g, '')
+    }
+  }
+  if (!page.reAuthUserId) {
+    const m = /["']?reAuthUserId["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+    if (m) page.reAuthUserId = m[1]
+  }
+  if (!page.pwdEncryptSalt) {
+    const m = /["']?pwdEncryptSalt["']?\s*[:=]\s*["']([^"']*)["']/.exec(clean)
+    if (m) page.pwdEncryptSalt = m[1]
+  }
+  return page
+}
+
+/**
+ * form-urlencoded POST（带 jar cookie、X-Requested-With、Accept json）。
+ * validateStatus 全收，不因 4xx/5xx 抛错，交由调用方按 status 判定。
+ * 可选 timeoutMs 覆盖单请求超时（默认 TIMEOUT，发码/提交用 MFA_TIMEOUT）。
+ * 返回 { status, headers, data(text) }。
+ */
+async function postForm(url, form, jar, budget, referer, timeoutMs) {
+  let res
+  try {
+    res = await axios.request({
+      url: url,
+      method: 'POST',
+      data: form,
+      timeout: (timeoutMs == null) ? TIMEOUT : timeoutMs,
+      maxRedirects: 0,
+      validateStatus: function () { return true },
+      responseType: 'text',
+      transformResponse: [function (d) { return d }],
+      headers: {
+        'User-Agent': UA,
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': JSON_ACCEPT,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Referer': referer || CAS_LOGIN_PAGE,
+        'Cookie': jar ? jar.header(url) : '',
+      },
+    })
+  } catch (e) {
+    throw new Error('教务认证接口请求失败：' + ((e && e.message) || '网络异常'))
+  }
+  if (budget) budget.check()
+  if (jar) jar.update(res.headers && res.headers['set-cookie'])
+  return {
+    status: res.status,
+    headers: res.headers || {},
+    data: typeof res.data === 'string' ? res.data : JSON.stringify(res.data || ''),
+  }
+}
+
+// 发码限流判定：教务对同一账号 120s 内重复发码返回 res=code_time_fail，
+// 或（视网关版本）只给「重复发送/秒后再试/频繁」文案。两者都按限流处理。
+const MFA_RATE_LIMIT_RE = /重复发送|秒后再试|频繁/
+
+/** 限流重试等待秒数：优先从 returnMessage 的「请(\d+)秒」解析，其次 payload.codeTime，最后默认 120 */
+function parseRetryAfterSec(payload) {
+  const msg = String((payload && (payload.returnMessage || payload.msg)) || '')
+  const m = /请(\d+)秒/.exec(msg)
+  if (m) return parseInt(m[1], 10)
+  const ct = Number(payload && payload.codeTime)
+  if (ct > 0) return ct
+  return 120
+}
+
+/** 是否为教务发码限流响应（res=code_time_fail 或文案命中限流特征） */
+function isMfaRateLimited(payload) {
+  if (!payload || typeof payload !== 'object') return false
+  const r = String(payload.res || '')
+  const msg = String(payload.returnMessage || payload.msg || '')
+  return r === 'code_time_fail' || MFA_RATE_LIMIT_RE.test(msg)
+}
+
+/**
+ * 请求教务发码接口。reAuthType → authCodeTypeName 映射见 AUTH_CODE_TYPE_MAP。
+ * 成功：{ ok:true, hint }；失败：{ ok:false, msg }；
+ * 限流：{ ok:false, rateLimited:true, retryAfterSec, msg }（调用方据此仍下发 MFA 票据）。
+ */
+async function sendMfaCode(jar, page, budget) {
+  const type = String(page.reAuthType || '')
+  const typeName = AUTH_CODE_TYPE_MAP[type]
+  if (!typeName) {
+    const label = REAUTH_TYPE_NAMES[type] || ('类型 ' + type)
+    return {
+      ok: false,
+      msg: '教务要求「' + label + '」认证，小程序暂不支持；请在电脑浏览器登录教务一次并选择「信任此设备」，或在 个人中心/偏好设置 关闭二次认证',
+    }
+  }
+  const form = 'userName=' + encodeURIComponent(page.reAuthUserId || '')
+    + '&authCodeTypeName=' + encodeURIComponent(typeName)
+  let res
+  try {
+    res = await postForm(CAS_BASE + '/dynamicCode/getDynamicCodeByReauth.do', form, jar, budget, CAS_LOGIN_PAGE, MFA_TIMEOUT)
+  } catch (e) {
+    return { ok: false, msg: (e && e.message) || '验证码发送失败，请重试' }
+  }
+  if (res.status !== 200) {
+    return { ok: false, msg: '验证码发送失败（HTTP ' + res.status + '）' }
+  }
+  const payload = parseJsonBody(res.data)
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, msg: '验证码发送失败，教务未返回有效响应' }
+  }
+  const r = String(payload.res || '')
+  if (['success', 'wechat_success', 'cpdaily_success', 'other_success'].indexOf(r) >= 0) {
+    let hint = String(payload.returnMessage || '').trim()
+    if (!hint) {
+      if (type === '3' && payload.mobile) {
+        const tail = String(payload.mobile).replace(/\D/g, '').slice(-4)
+        hint = tail ? ('验证码已发送到手机尾号 ' + tail) : '验证码已发送到手机'
+      } else if (type === '4') {
+        hint = '验证码已发送到企业微信'
+      } else {
+        hint = '验证码已发送，请查收'
+      }
+    }
+    return { ok: true, hint: hint }
+  }
+  if (isMfaRateLimited(payload)) {
+    return {
+      ok: false,
+      rateLimited: true,
+      retryAfterSec: parseRetryAfterSec(payload),
+      msg: String(payload.returnMessage || payload.msg || '验证码发送过于频繁，请稍后重试'),
+    }
+  }
+  return { ok: false, msg: String(payload.returnMessage || payload.msg || '验证码发送失败，请重试') }
+}
+
+/**
+ * 提交教务二次认证验证码。
+ * 成功后先 GET 教务 jw 首页（JW_HOME）让网关下发路由 cookie，再用选课记录端点做会话探针：
+ *   探针 200 → { ok:true, jar, schedulePayload }（payload 透传给 fetchAndBuild 复用）
+ *   探针 5xx → { ok:true, jar }（交由抓取阶段呈现真实错误）
+ *   其它（901/302/403 等）→ { ok:false, jar, msg, diag }（会话未建立，不再硬走数据端点）
+ * 提交阶段失败 → { ok:false, msg }。
+ */
+async function submitMfaCode(jar, page, code, trustDevice, budget) {
+  const form = [
+    'service=' + encodeURIComponent(page.service == null ? '' : page.service),
+    'reAuthType=' + encodeURIComponent(page.reAuthType || ''),
+    'isMultifactor=' + encodeURIComponent(page.isMultifactor || ''),
+    'password=',
+    'dynamicCode=' + encodeURIComponent(code || ''),
+    'uuid=',
+    'answer1=',
+    'otpCode=',
+  ].join('&')
+  let res
+  try {
+    res = await postForm(CAS_BASE + '/reAuthCheck/reAuthSubmit.do', form, jar, budget, CAS_LOGIN_PAGE, MFA_TIMEOUT)
+  } catch (e) {
+    return { ok: false, msg: (e && e.message) || '二次认证提交失败，请重试' }
+  }
+  if (res.status !== 200) {
+    return { ok: false, msg: '二次认证提交失败（HTTP ' + res.status + '）' }
+  }
+  const payload = parseJsonBody(res.data)
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, msg: '二次认证提交失败，教务未返回有效响应' }
+  }
+  const data = (payload.data && typeof payload.data === 'object') ? payload.data : payload
+  const c = String(data.code || '')
+  if (c === 'reAuth_failed' || c === 'reAuth_unauthorized') {
+    return { ok: false, msg: String(data.msg || '验证码错误') }
+  }
+  // 真实流程：isSleepAccount=0 时页面会先弹「是否信任此登录设备」，由单独的 doNotice(isTrust) 完成；
+  // 失败只 warn，不判失败（以后续数据端点能否返回为准）。
+  // 可信设备登记单独预算保护：若已超 35s，跳过它，保证 fetchAndBuild 至少还有 15s 预算。
+  if (page.isSleepAccount === '0') {
+    if (budget && budget.elapsed() > 35000) {
+      console.warn('预算不足，跳过可信设备登记')
+    } else {
+      await noticeTrustDevice(jar, page, trustDevice, budget)
+    }
+  }
+  // 成功：对齐浏览器 reAuth.js 流程，先补一跳 CAS 落地（拿 WIS_PER_ENC / REFERERCE_TOKEN），
+  // 再进入教务 jw 首页（经 wfw 代理，JW_HOME），让网关下发 urlss/urlss_jw 等路由 cookie。
+  // 落地 GET 失败不直接判失败，交给探针与后续判定。
+  let casLanding = null
+  try {
+    casLanding = await getPage(CAS_LOGIN_POST, jar, undefined, budget, LOGIN_TIMEOUT)
+  } catch (e) {
+    console.warn('[getSchedule] 二次认证后 CAS 落地 GET 失败：' + ((e && e.message) || ''))
+  }
+  const jwStep = await enterJwHome(jar, budget)
+  const landing = jwStep.landing
+  const probe = await probeSession(jar, budget, landing && landing.data, landing ? landing.url : '')
+  if (probe.ok && !probe.fallback) {
+    // 探针 200：会话已建立，且已拿到选课记录 payload，直接透传给 fetchAndBuild 复用
+    return { ok: true, jar: jar, schedulePayload: probe.payload }
+  }
+  if (probe.ok && probe.fallback) {
+    // 探针 5xx：不足以判定会话无效，放行，由 fetchAndBuild 呈现真实错误
+    return { ok: true, jar: jar }
+  }
+  // 探针未建立会话（901/302/403 等）：不再「以后续数据端点为准」硬走，直接判失败并带诊断
+  const diag = Object.assign({}, probe.diag, {
+    casLandingStatus: casLanding ? casLanding.status : 0,
+    casLandingUrl: sanitizeDiagUrl(casLanding ? casLanding.url : ''),
+    casLandingTrail: casLanding ? casLanding.cookieTrail : [],
+    casLandingHops: casLanding ? casLanding.hopTrail : [],
+    jwLandingStatus: landing ? landing.status : 0,
+    jwLandingTrail: landing ? landing.cookieTrail : [],
+    jwLandingHops: landing ? landing.hopTrail : [],
+    jwRetried: !!jwStep.retried,
+    jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
+  })
+  if (jwStep.retried) {
+    diag.jwFirstHops = jwStep.firstHops || []
+  }
+  console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+  return {
+    ok: false,
+    jar: jar,
+    msg: '二次认证已通过但未能建立会话（探针 HTTP ' + probe.status + '）',
+    diag: diag,
+  }
+}
+
+/**
+ * 可信设备登记（教务 reAuth.js 的 doNotice(isTrust)）。
+ * reAuthSubmit 成功后、isSleepAccount==='0' 时单独 POST 一次：reAuthType 固定 '19'，
+ * skipTmpReAuth 由 trustDevice 决定。失败只 console.warn，不判整体失败。
+ */
+async function noticeTrustDevice(jar, page, trustDevice, budget) {
+  const form = [
+    'service=' + encodeURIComponent(page.service == null ? '' : page.service),
+    'reAuthType=' + encodeURIComponent('19'),
+    'isMultifactor=' + encodeURIComponent('true'),
+    'password=',
+    'dynamicCode=',
+    'uuid=',
+    'answer1=',
+    'answer2=',
+    'otpCode=',
+    'skipTmpReAuth=' + (trustDevice ? 'true' : 'false'),
+  ].join('&')
+  try {
+    const res = await postForm(CAS_BASE + '/reAuthCheck/reAuthSubmit.do', form, jar, budget, CAS_LOGIN_PAGE, MFA_TIMEOUT)
+    if (res.status !== 200) {
+      console.warn('[getSchedule] 可信设备登记失败（HTTP ' + res.status + '）')
+    }
+  } catch (e) {
+    console.warn('[getSchedule] 可信设备登记失败：' + ((e && e.message) || ''))
+  }
+}
+
+/** MFA 票据密钥：优先环境变量 KB_MFA_KEY，否则 sha256('kb-miniprogram-mfa-ticket-v1') 前 16 字节 */
+function mfaTicketKey() {
+  const env = process.env.KB_MFA_KEY
+  if (env && String(env).length) {
+    const raw = Buffer.from(String(env), 'utf8')
+    return raw.length >= 16 ? raw.slice(0, 16) : crypto.createHash('sha256').update(raw).digest().slice(0, 16)
+  }
+  return crypto.createHash('sha256').update('kb-miniprogram-mfa-ticket-v1').digest().slice(0, 16)
+}
+
+/** 加密 MFA 票据：AES-128-CBC，输出 base64(iv+cipher)。票据内容绝不包含密码 */
+function encryptMfaTicket(payload) {
+  const iv = crypto.randomBytes(16)
+  const cipher = crypto.createCipheriv('aes-128-cbc', mfaTicketKey(), iv)
+  const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload), 'utf8')), cipher.final()])
+  return Buffer.concat([iv, body]).toString('base64')
+}
+
+/** 解密并校验 MFA 票据；无效 / 被篡改 / 过期一律返回 null */
+function decryptMfaTicket(ticket) {
+  try {
+    const raw = Buffer.from(String(ticket || ''), 'base64')
+    if (raw.length <= 16) return null
+    const iv = raw.slice(0, 16)
+    const body = raw.slice(16)
+    const decipher = crypto.createDecipheriv('aes-128-cbc', mfaTicketKey(), iv)
+    const out = Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
+    const payload = JSON.parse(out)
+    if (!payload || typeof payload !== 'object') return null
+    if (typeof payload.issuedAt !== 'number') return null
+    if (Date.now() - payload.issuedAt > MFA_TICKET_TTL) return null
+    return payload
+  } catch (e) {
+    return null
+  }
+}
+
+/** 把 cookie 罐快照成普通对象（供票据携带）。罐是闭包对象，必须走 toObject 取内部变量 */
+function cookieSnapshot(jar) {
+  return jar && typeof jar.toObject === 'function' ? jar.toObject() : {}
+}
+
+/** 用票据里的 cookieEntries（优先，保留 Path）或 cookies 恢复一个 cookie 罐 */
+function restoreJar(cookies, cookieEntries) {
+  const jar = createJar()
+  if (Array.isArray(cookieEntries) && cookieEntries.length > 0) {
+    cookieEntries.forEach(function (e) {
+      if (!e || !e.name) return
+      jar.update(e.name + '=' + (e.value == null ? '' : e.value) + '; Path=' + (e.path || '/'))
+    })
+    return jar
+  }
+  if (cookies && typeof cookies === 'object') {
+    Object.keys(cookies).forEach(function (k) { jar.update(k + '=' + cookies[k]) })
+  }
+  return jar
+}
+
+// ────────────────────────────── 登录会话探针 ──────────────────────────────
+
+/**
+ * 从落地页 HTML 提取不含个人信息的诊断特征。
+ * 只保留结构特征与脱敏后的可见文本，绝不带 cookie 值/学号/姓名/密码。
+ * landingUrl：落地页 URL（截断 120 字符；query 里的 ticket/ST/TGT 值先脱敏再落诊断）。
+ */
+function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
+  const src = String(body || '')
+  let title = ''
+  const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(src)
+  if (tm) title = tm[1].replace(/\s+/g, ' ').trim()
+  let visibleHead = src
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200)
+  // 「你好，xx」整段替换成「你好，***」，避免把用户姓名带进诊断
+  visibleHead = visibleHead.replace(/你好，[^，。！？；\s]*/g, '你好，***')
+  return {
+    len: src.length,
+    title: title,
+    hasReAuthParams: /reAuthParams/.test(src),
+    hasLoginForm: looksLikeLoginForm(src),
+    hasPasswordInput: /name=["']?password/i.test(src),
+    visibleHead: visibleHead,
+    cookies: jar ? jar.names() : [],
+    jarNames: jar ? jar.names() : [],
+    // 落地页 URL 脱敏：去掉 query 中的票据值，截断 120 字符
+    landingUrl: landingUrl
+      ? String(landingUrl).replace(/[?&](ticket|ST|TGT)=[^&]*/gi, '').slice(0, 120)
+      : '',
+    setCookieOnPost: setCookieNames || [],
+  }
+}
+
+/**
+ * 登录会话探针：落地页既非 reAuth 页、也非登录表单时，仅凭页面形态可能误判为
+ * 「登录成功」（实际落在网关/中间页）。用同一 jar 直接 POST 一次选课记录端点，
+ * 以「能否拿到 JSON」作为会话是否真的建立的最终判据。
+ * 探针只做一次、复用 TIMEOUT（10s），自身失败不抛错，只用于判定。
+ * 返回：
+ *   真成功          { ok:true, payload, status }
+ *   服务端异常(5xx) { ok:true, fallback:true, status } —— 不足以判定会话无效，交由抓取阶段呈现真实错误
+ *   会话未建立      { ok:false, status, diag }
+ */
+async function probeSession(jar, budget, landingBody, landingUrl) {
+  if (budget) budget.check()
+  let status = 0
+  let payload = null
+  let setCookieNames = []
+  try {
+    const res = await axios.request({
+      url: ENDPOINTS.electives,
+      method: 'POST',
+      data: ELECTIVES_BODY,
+      timeout: TIMEOUT,
+      maxRedirects: 0,
+      validateStatus: function () { return true },
+      responseType: 'text',
+      transformResponse: [function (d) { return d }],
+      headers: {
+        'User-Agent': UA,
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': JSON_ACCEPT,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Referer': WFW_REFERER,
+        'Cookie': jar ? jar.header(ENDPOINTS.electives) : '',
+      },
+    })
+    status = res.status
+    const sc = res.headers && res.headers['set-cookie']
+    if (sc) {
+      if (jar && typeof jar.update === 'function') jar.update(sc)
+      const lines = Array.isArray(sc) ? sc : [sc]
+      lines.forEach(function (v) {
+        splitSetCookieLine(v).forEach(function (line) {
+          const s = String(line).trim()
+          const eq = s.indexOf('=')
+          if (eq > 0) {
+            const name = s.slice(0, eq).trim()
+            if (name && setCookieNames.indexOf(name) < 0) setCookieNames.push(name)
+          }
+        })
+      })
+    }
+    if (status === 200) {
+      const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || '')
+      if (!looksLikeLoginForm(text)) payload = parseJsonBody(text)
+    }
+  } catch (e) {
+    status = 0 // 探针请求自身失败（超时/网络）：只用于判定，不抛错
+  }
+  if (budget) budget.check()
+  if (status === 200 && payload) return { ok: true, payload: payload, status: status }
+  // 仅真正的 HTTP 5xx 判为「探针无法定论」：901/302/403 等虽数值可能大于 500，
+  // 但都属于会话未建立，必须判失败。
+  if (status >= 500 && status <= 599) return { ok: true, fallback: true, status: status }
+  return { ok: false, status: status, diag: buildLandingDiag(landingBody, jar, setCookieNames, landingUrl) }
+}
+
+// ────────────────────────────── CAS 登录 ──────────────────────────────
+
+/**
+ * 完整登录：GET 登录页 → 加密密码 → POST → 手动跟 302。
+ * 返回 { ok, message, jar, needCaptcha }
+ */
+async function casLogin(username, password, budget, mfaCtx) {
+  const jar = createJar()
+
+  // 优先走 JW_HOME 入口：实测匿名 GET https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/ 会直接返回
+  // 200 CAS 登录表单页并下发绑定教务会话的 WFWSESSID + urlss + urlss_jw + /authserver 的 route/JSESSIONID。
+  // 若该页未取到 pwdEncryptSalt（例如 mock 桩或网关已跳转），回落到原 CAS_LOGIN_PAGE。
+  let page = null
+  let fields = null
+  try {
+    const jwEntry = await getPage(JW_HOME, jar, undefined, budget, LOGIN_TIMEOUT)
+    if (jwEntry && jwEntry.status === 200 && typeof jwEntry.data === 'string') {
+      const parsed = parseLoginFields(jwEntry.data)
+      if (parsed && parsed.salt) {
+        page = jwEntry
+        fields = parsed
+      }
+    }
+  } catch (e) {
+    console.warn('[getSchedule] JW_HOME 入口 GET 失败，回落 CAS 登录页：' + ((e && e.message) || ''))
+  }
+  if (!page) {
+    // 登录页 GET 不能带 Referer（带外站/servicewechat Referer 会被网关 404）
+    page = await getPage(CAS_LOGIN_PAGE, jar, undefined, budget, LOGIN_TIMEOUT)
+    if (page.status !== 200) {
+      throw new Error('教务登录页无法访问(HTTP ' + page.status + ')，请稍后重试')
+    }
+    const html = typeof page.data === 'string' ? page.data : ''
+    fields = parseLoginFields(html)
+  }
+  if (!fields || !fields.salt) {
+    throw new Error('登录页解析失败：未取到密码加密盐(pwdEncryptSalt)，登录页结构可能已变更')
+  }
+  const encrypted = encryptPassword(password, fields.salt)
+
+  // 表单字段与前端 cas.js 完全一致
+  const form = [
+    'username=' + encodeURIComponent(username),
+    'password=' + encodeURIComponent(encrypted),
+    '_eventId=submit',
+    'cllt=userNameLogin',
+    'dllt=generalLogin',
+    'lt=' + encodeURIComponent(fields.lt || ''),
+    'execution=' + encodeURIComponent(fields.execution || ''),
+    'pwdEncryptSalt=' + encodeURIComponent(fields.salt),
+  ].join('&')
+
+  const landed = await followRedirects(CAS_LOGIN_POST, {
+    jar: jar,
+    method: 'POST',
+    data: form,
+    budget: budget,
+    timeoutMs: LOGIN_TIMEOUT,
+    headers: {
+      'User-Agent': UA,
+      'Accept': HTML_ACCEPT,
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      'Referer': (page && page.url) || CAS_LOGIN_PAGE,
+    },
+  })
+
+  // POST 结束瞬间的 cookie 快照（仅 name 与长度，绝不带值）：诊断「某跳收到了 set-cookie，
+  // 但最终罐里却没有」这类丢 cookie 问题。
+  const snapAfterPost = jar.toObject()
+  const jarAfterPost = jar.names().map(function (n) {
+    return { name: n, len: String(snapAfterPost[n] == null ? '' : snapAfterPost[n]).length }
+  })
+  const body = typeof landed.data === 'string' ? landed.data : ''
+  const errMsg = extractLoginError(body)
+
+  // 教务二次认证（reAuth）页：账号密码正确但需多因子认证。
+  // 必须先判 reAuth 页，避免被误判成「仍停在登录表单」而报误导性的「账号或密码错误」。
+  const reAuthPage = parseReAuthPage(body)
+  if (reAuthPage) {
+    if (!mfaCtx || !mfaCtx.code) {
+      return {
+        ok: false,
+        needMfa: true,
+        mfaPage: reAuthPage,
+        jar: jar,
+        message: '教务要求完成二次认证',
+      }
+    }
+    const sub = await submitMfaCode(jar, reAuthPage, mfaCtx.code, mfaCtx.trustDevice, budget)
+    if (!sub.ok) {
+      // 透传 submitMfaCode 的诊断（含落地 URL/罐内 cookie 名，不含个人信息）
+      return { ok: false, needMfa: false, jar: sub.jar || jar, message: sub.msg, needCaptcha: false, diag: sub.diag }
+    }
+    return { ok: true, message: '登录成功', jar: sub.jar || jar, needCaptcha: false, schedulePayload: sub.schedulePayload }
+  }
+
+  const stillForm = looksLikeLoginForm(body)
+  const hasSession = jar.has('WFWSESSID')
+
+  // 失败判定优先：还停在登录表单页 / 页面里有 CAS 错误提示
+  if (stillForm || errMsg) {
+    return {
+      ok: false,
+      message: errMsg || '账号或密码错误，请检查后重试',
+      jar: jar,
+      needCaptcha: /验证码/.test(errMsg),
+    }
+  }
+  // 成功判定：落地页已不是登录表单。WFWSESSID 是期望结果（用于后续数据请求），
+  // 个别网关改名时以「数据端点能否返回 JSON」为最终判据，这里不因缺它直接判失败。
+  if (!hasSession) {
+    console.warn('[getSchedule] 登录后未见 WFWSESSID，已取得的 cookie：' + jar.names().join(','))
+  }
+  // 落地页既非 reAuth 页、也非登录表单时，不能仅凭页面形态判成功——云函数出口看到的
+  // 落地页可能是网关/中间页，判「成功」后抓数据端点会拿到 901。补一跳教务 jw 首页
+  // （JW_HOME，经 wfw 代理），让网关下发 urlss/urlss_jw 路由 cookie；再用同一 jar 打一次
+  // 选课记录端点做探针，拿到 JSON 才算真会话。探针只做一次，复用 TIMEOUT，失败只用于判定。
+  const jwStep = await enterJwHome(jar, budget)
+  const jwLanding = jwStep.landing
+  const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '')
+  if (probe.ok && !probe.fallback) {
+    return { ok: true, message: '登录成功', jar: jar, needCaptcha: false, schedulePayload: probe.payload }
+  }
+  if (probe.ok && probe.fallback) {
+    // 探针 5xx：不足以判定会话无效，放行，由 fetchAndBuild 呈现真实错误
+    return { ok: true, message: '登录成功', jar: jar, needCaptcha: false }
+  }
+  const diag = Object.assign({}, probe.diag, {
+    cookieTrail: landed.cookieTrail,
+    postHops: landed ? landed.hopTrail : [],
+    jarAfterPost: jarAfterPost,
+    jwLandingStatus: jwLanding ? jwLanding.status : 0,
+    jwLandingTrail: jwLanding ? jwLanding.cookieTrail : [],
+    jwLandingHops: jwLanding ? jwLanding.hopTrail : [],
+    jwRetried: !!jwStep.retried,
+    jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
+  })
+  if (jwStep.retried) {
+    diag.jwFirstHops = jwStep.firstHops || []
+  }
+  console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+  return {
+    ok: false,
+    message: '登录后未能建立会话（探针 HTTP ' + probe.status + '）',
+    jar: jar,
+    needCaptcha: false,
+    diag: diag,
+  }
+}
+
+// ────────────────────────────── 主入口 ──────────────────────────────
+
+/** 密码绝不能出现在错误信息里：兜底把 password 原文替换掉 */
+function safeMessage(err, password) {
+  let msg = (err && err.message) ? String(err.message) : String(err || '未知错误')
+  if (password) msg = msg.split(String(password)).join('***')
+  msg = msg.replace(/\s+/g, ' ').trim()
+  return msg || '同步失败，请稍后重试'
+}
+
+/**
+ * 抓取四端点（成绩/考试/选课记录 + N2154 学期信息）并构建四类数据
+ * （exports.main 与 mfaLogin 共用，不复制两份）。
+ * 课表源失败算整体失败；成绩/考试失败降级为 null 并标记 degraded；
+ * N2154 失败回落内置 SEMESTER 常量，不影响整体成功。
+ * 返回成功体，或课表为空的 { code:-1, msg }。
+ */
+async function fetchAndBuild(jar, budget, password, schedulePayload) {
+  // 选课记录（课表源）：失败 = 整体失败
+  // schedulePayload 是登录探针已取到的选课记录，复用可避免重复打一次端点
+  const scheduleRes = schedulePayload
+    ? { items: itemsOf(schedulePayload), err: null }
+    : await postJwJson(ENDPOINTS.electives, ELECTIVES_BODY, jar, budget)
+      .then(function (p) { return { items: itemsOf(p), err: null } })
+      .catch(function (e) { return { items: null, err: e } })
+  budget.check()
+  if (scheduleRes.err) {
+    throw new Error('选课记录（课表源）抓取失败：' + scheduleRes.err.message)
+  }
+  const rawSchedule = scheduleRes.items || []
+
+  const pair = await Promise.all([
+    postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
+      .then(function (p) { return { items: itemsOf(p), err: null } })
+      .catch(function (e) { return { items: null, err: e } }),
+    postJwJson(ENDPOINTS.exams, QUERY_BODY, jar, budget)
+      .then(function (p) { return { items: itemsOf(p), err: null } })
+      .catch(function (e) { return { items: null, err: e } }),
+    // N2154 学期信息：与成绩/考试并行发起（不增加总时长）；失败返回 null，由 build.js 回落内置常量
+    fetchTermInfo(jar, budget)
+      .then(function (t) { return { termInfo: t, err: null } })
+      .catch(function (e) { return { termInfo: null, err: e } }),
+  ])
+  budget.check()
+  const rawGrades = pair[0].items
+  const rawExams = pair[1].items
+  const termInfo = pair[2].termInfo
+  if (pair[0].err) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', pair[0].err.message)
+  if (pair[1].err) console.warn('[getSchedule] 考试抓取失败（降级为空）:', pair[1].err.message)
+
+  const degraded = { grades: !!pair[0].err, exams: !!pair[1].err }
+
+  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过）
+  if (Array.isArray(rawGrades) && rawGrades.length > 0) {
+    await fetchGradeDetails(rawGrades, jar, budget)
+  }
+
+  // 真实学期起始日/总周数（N2154）覆盖内置 SEMESTER 常量；termInfo=null 时 build 内部回落内置
+  const built = build.buildAll(rawSchedule, rawGrades, rawExams, termInfo)
+
+  // 课表为空基本等于「学期常量没更新 / 教务改了学年写法 / 登录态其实无效」
+  if (!built.schedule || !Array.isArray(built.schedule.courses) || built.schedule.courses.length === 0) {
+    const xnmcSeen = []
+    for (let i = 0; i < rawSchedule.length && xnmcSeen.length < 5; i++) {
+      const v = rawSchedule[i] && rawSchedule[i].xnmc
+      if (v === undefined || v === null) continue
+      const s = String(v).trim()
+      if (!s || xnmcSeen.indexOf(s) !== -1) continue
+      xnmcSeen.push(s)
+    }
+    const hit = (typeof build.isCurrentTerm === 'function')
+      ? rawSchedule.filter(function (it) { return build.isCurrentTerm(it) }).length
+      : 0
+    return {
+      code: -1,
+      msg: '未取到本学期课表数据（选课记录 ' + rawSchedule.length + ' 条，命中本学期 ' + hit + ' 条）；'
+        + '教务返回的学年字段取值：' + (xnmcSeen.length ? xnmcSeen.join(' / ') : '（无）')
+        + '；若教务改了学年写法或本学期已变更，请更新 build.js 里的 SEMESTER / CURRENT_TERM 常量',
+    }
+  }
+
+  console.log('[getSchedule] 同步完成：课表 ' + built.schedule.courses.length
+    + ' 段 / 无固定时段 ' + built.schedule.unscheduled.length
+    + ' / 学期 ' + (built.schedule.semester ? built.schedule.semester.source : '?')
+    + ' / 成绩 ' + (built.grades ? built.grades.courses.length : 0)
+    + ' / 公选 ' + (built.gxk ? built.gxk.courses.length : 0)
+    + ' / 考试 ' + (built.exams ? built.exams.exams.length : 0)
+    + ' / 降级 ' + (degraded.grades ? '成绩 ' : '') + (degraded.exams ? '考试' : '')
+    + ' / cookie ' + jar.names().join(','))
+
+  return {
+    code: 0,
+    msg: 'success',
+    data: {
+      schedule: built.schedule,
+      grades: built.grades,
+      gxk: built.gxk,
+      exams: built.exams,
+      degraded: degraded,
+    },
+  }
+}
+
+/**
+ * 二次认证（MFA）三段式 action 处理：prelogin / mfaLogin / resendMfa。
+ * 票据内容：{reAuthType,isMultifactor,isSleepAccount,service,reAuthUserId,cookies,issuedAt}，
+ * 绝不包含密码。
+ */
+async function handleMfaAction(action, ev, username, password) {
+  try {
+    const budget = createBudget(TOTAL_TIMEOUT)
+
+    if (action === 'prelogin') {
+      if (!username || !password) {
+        return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
+      }
+      const login = await casLogin(username, password, budget, null)
+      budget.check()
+      if (login.ok) {
+        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload)
+      }
+      if (login.diag) {
+        return { code: -1, msg: login.message, data: { diag: login.diag } }
+      }
+      if (login.needMfa && login.mfaPage) {
+        budget.check() // 发码前再兜一次：预算不足时在「还没发码」时就抛可读错误，而不是发一半被平台硬杀
+        const sent = await sendMfaCode(login.jar, login.mfaPage, budget)
+        // 限流时同样下发票据：前端浮层保持打开，让用户等倒计时后点「重发」，而不是整条失败
+        const ticket = encryptMfaTicket({
+          reAuthType: login.mfaPage.reAuthType,
+          isMultifactor: login.mfaPage.isMultifactor,
+          isSleepAccount: login.mfaPage.isSleepAccount,
+          service: login.mfaPage.service,
+          reAuthUserId: login.mfaPage.reAuthUserId,
+          cookies: cookieSnapshot(login.jar),
+          cookieEntries: login.jar.toEntries(),
+          issuedAt: Date.now(),
+        })
+        if (!sent.ok && !sent.rateLimited) {
+          return { code: -1, msg: sent.msg }
+        }
+        const mfaData = {
+          mfa: true,
+          reAuthType: login.mfaPage.reAuthType,
+          isSleepAccount: login.mfaPage.isSleepAccount,
+          mfaTicket: ticket,
+          rateLimited: sent.rateLimited === true,
+        }
+        if (sent.rateLimited) {
+          mfaData.retryAfterSec = sent.retryAfterSec
+        }
+        return {
+          code: 1001,
+          msg: sent.rateLimited
+            ? '验证码发送过于频繁，请等待 ' + sent.retryAfterSec + ' 秒后点「重发」'
+            : sent.hint,
+          data: mfaData,
+        }
+      }
+      return { code: -1, msg: login.message || '登录失败，请重试' }
+    }
+
+    if (action === 'mfaLogin') {
+      const ticket = decryptMfaTicket(ev.mfaTicket)
+      if (!ticket) {
+        return { code: -1, msg: '验证码会话已过期，请重新登录' }
+      }
+      const jar = restoreJar(ticket.cookies, ticket.cookieEntries)
+      budget.check() // 提交前再兜一次：预算不足时在「还没提交」时就抛可读错误，而不是发一半被平台硬杀
+      const sub = await submitMfaCode(jar, {
+        reAuthType: ticket.reAuthType,
+        isMultifactor: ticket.isMultifactor,
+        isSleepAccount: ticket.isSleepAccount,
+        service: ticket.service,
+        reAuthUserId: ticket.reAuthUserId,
+      }, String(ev.mfaCode || ''), ev.trustDevice === true, budget)
+      if (!sub.ok) {
+        // 二次认证已通过但会话未建立：透传 msg 与诊断（含落地 URL/罐内 cookie 名，不含个人信息）
+        return { code: -1, msg: sub.msg, data: { diag: sub.diag } }
+      }
+      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload)
+    }
+
+    if (action === 'resendMfa') {
+      const ticket = decryptMfaTicket(ev.mfaTicket)
+      if (!ticket) {
+        return { code: -1, msg: '验证码会话已过期，请重新登录' }
+      }
+      const jar = restoreJar(ticket.cookies, ticket.cookieEntries)
+      const sent = await sendMfaCode(jar, {
+        reAuthType: ticket.reAuthType,
+        isMultifactor: ticket.isMultifactor,
+        isSleepAccount: ticket.isSleepAccount,
+        service: ticket.service,
+        reAuthUserId: ticket.reAuthUserId,
+      }, budget)
+      if (!sent.ok && !sent.rateLimited) {
+        return { code: -1, msg: sent.msg }
+      }
+      const resendData = { mfa: true }
+      if (sent.rateLimited) {
+        resendData.rateLimited = true
+        resendData.retryAfterSec = sent.retryAfterSec
+      }
+      return {
+        code: 1001,
+        msg: sent.rateLimited
+          ? '验证码发送过于频繁，请等待 ' + sent.retryAfterSec + ' 秒后点「重发」'
+          : sent.hint,
+        data: resendData,
+      }
+    }
+
+    return { code: -1, msg: '不支持的操作：' + action }
+  } catch (err) {
+    const msg = safeMessage(err, password)
+    console.error('[getSchedule] 二次认证流程失败:', msg)
+    return { code: -1, msg: msg }
+  }
+}
+
+exports.main = async function (event, context) {
+  const ev = event || {}
+  // 入参以 {action:'sync'} 为准；兼容只传 {kind:'schedule'} 的旧调用（仍返回全量四类，前端自取所需键）
+  const action = ev.action || 'sync'
+  const username = String(ev.username || '').trim()
+  const password = String(ev.password || '')
+
+  // Cookie 导入同步：跳过 CAS 登录，直接用用户粘贴的 Cookie 抓取（见 cookie_sync.js）
+  if (action === 'syncCookie') {
+    return require('./cookie_sync.js').handle(ev, {
+      postJwJson: postJwJson, itemsOf: itemsOf, ENDPOINTS: ENDPOINTS, QUERY_BODY: QUERY_BODY,
+      ELECTIVES_BODY: ELECTIVES_BODY, build: build, createBudget: createBudget,
+      TOTAL_TIMEOUT: TOTAL_TIMEOUT, createJar: createJar, fetchTermInfo: fetchTermInfo,
+      fetchGradeDetails: fetchGradeDetails,
+    })
+  }
+
+  // 二次认证三段式：prelogin / mfaLogin / resendMfa
+  if (action === 'prelogin' || action === 'mfaLogin' || action === 'resendMfa') {
+    return await handleMfaAction(action, ev, username, password)
+  }
+
+  if (action !== 'sync') {
+    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/prelogin/mfaLogin/resendMfa）' }
+  }
+  if (!username || !password) {
+    // 兼容旧前端只传 {kind} 的调用：给出可操作提示，而不是含糊的「失败」
+    return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
+  }
+
+  try {
+    // 总时长护栏：平台 60s 硬杀之前，先自己抛可读错误（见 createBudget）
+    const budget = createBudget(TOTAL_TIMEOUT)
+
+    // 1~4. 服务端 CAS 登录
+    const login = await casLogin(username, password, budget, null)
+    budget.check()
+    if (!login.ok) {
+      // diag 只含落地页结构特征，绝不带账号/密码/cookie 值
+      return login.diag
+        ? { code: -1, msg: login.message, data: { diag: login.diag } }
+        : { code: -1, msg: login.message }
+    }
+
+    // 5~6. 抓三端点 + 构建四类数据（与 mfaLogin 共用 fetchAndBuild，不复制两份）
+    return await fetchAndBuild(login.jar, budget, password, login.schedulePayload)
+  } catch (err) {
+    const msg = safeMessage(err, password) // 兜底脱敏：即使异常文本意外夹带密码也不会外泄
+    console.error('[getSchedule] 失败:', msg) // 只打错误信息，绝不打账号密码
+    return { code: -1, msg: msg }
+  }
+}
+
+// 供本地纯函数测试 require（云函数运行时不会用到这些导出）
+exports._internal = {
+  aesEncrypt: aesEncrypt,
+  encryptPassword: encryptPassword,
+  randomString: randomString,
+  parseLoginFields: parseLoginFields,
+  extractLoginError: extractLoginError,
+  looksLikeLoginForm: looksLikeLoginForm,
+  parseJsonBody: parseJsonBody,
+  parseGradeDetailHtml: parseGradeDetailHtml,
+  fetchGradeDetails: fetchGradeDetails,
+  itemsOf: itemsOf,
+  normalizeStartDate: normalizeStartDate,
+  fetchTermInfo: fetchTermInfo,
+  TERM_BODY: TERM_BODY,
+  createJar: createJar,
+  resolveUrl: resolveUrl,
+  safeMessage: safeMessage,
+  createBudget: createBudget,
+  TOTAL_TIMEOUT: TOTAL_TIMEOUT,
+  MFA_TIMEOUT: MFA_TIMEOUT,
+  LOGIN_TIMEOUT: LOGIN_TIMEOUT,
+  AES_CHARS: AES_CHARS,
+  // MFA
+  parseReAuthPage: parseReAuthPage,
+  postForm: postForm,
+  sendMfaCode: sendMfaCode,
+  submitMfaCode: submitMfaCode,
+  encryptMfaTicket: encryptMfaTicket,
+  decryptMfaTicket: decryptMfaTicket,
+  cookieSnapshot: cookieSnapshot,
+  restoreJar: restoreJar,
+  fetchAndBuild: fetchAndBuild,
+  handleMfaAction: handleMfaAction,
+  AUTH_CODE_TYPE_MAP: AUTH_CODE_TYPE_MAP,
+  REAUTH_TYPE_NAMES: REAUTH_TYPE_NAMES,
+  MFA_TICKET_TTL: MFA_TICKET_TTL,
+}

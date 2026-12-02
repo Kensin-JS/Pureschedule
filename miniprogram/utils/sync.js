@@ -1,0 +1,547 @@
+// miniprogram/utils/sync.js —— 小程序端同步模块（v3：服务端 CAS 登录 + 云端抓取四类数据）
+//
+// 两条链路：
+//   主链路 syncViaCloud(username, password)：调云函数 getSchedule（服务端 CAS 登录 → 抓取
+//     成绩/考试/选课记录 → build 出四类数据）→ 形状守卫 → wx.setStorageSync('localData', ...)。
+//     登录页 onLoginTap 直接走这条；小程序端不需要自己登录教务。
+//   本地直抓链路 syncFromJw()：cas.login + jwdata 小程序直连。wx.request 带
+//     servicewechat.com Referer 会被教务网关 404/403 拦截，真机不稳，保留作调试/兜底。
+//
+// 页面数据读取优先级（四页统一）：
+//   1. wx.getStorageSync('localData')  —— 上次同步的本地缓存（syncViaCloud 写入）
+//   2. data/snapshot.js 内置快照       —— 兜底
+// 云函数 getSchedule 只在用户点「登录并同步」时调用（syncViaCloud），页面加载不再调云函数。
+//
+// 隐私红线：密码只在内存/输入框，绝不持久化、绝不打印 console；cookie 罐（utils/cookie.js）持久化；
+//   localData 只含 build.js 白名单输出，无 sjhm/zjhm/xh/xm 等隐私字段。
+
+var cas = require('./cas.js')
+var jwdata = require('./jwdata.js')
+var build = require('./build.js')
+
+var LOCAL_KEY = 'localData'
+
+// 数据版本号：每次 saveLocalData 自增。页面 onLoad 记下当时版本，onShow 时比对，
+// 版本变了说明别处（登录页云同步 / 其它页同步）刚写过新缓存 → 重新读缓存渲染。
+// （页面只在 onLoad 读数据，navigateBack 不重跑 onLoad，没有版本号会一直显示旧缓存）
+var dataVersion = 0
+
+/** 当前本地缓存版本号（进程内单调递增） */
+function getDataVersion() {
+  return dataVersion
+}
+
+/** 课表结构校验：courses 必须是非空数组（空壳缓存会导致课表全空、student/semester/sectionTimes 缺失） */
+function isValidSchedule(s) {
+  return !!(s && typeof s === 'object'
+    && Array.isArray(s.courses) && s.courses.length > 0)
+}
+
+/** 成绩结构校验：至少是对象，且 semesters / courses 之一是数组（暂无成绩数据时允许为空对象） */
+function isValidGrades(g) {
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return false
+  return Array.isArray(g.semesters) || Array.isArray(g.courses)
+}
+
+/**
+ * 读本地缓存 → {schedule,grades,gxk,exams,syncedAt,config} 或 null。
+ * 结构校验（本次空壳缓存事故的根因）：
+ *  - schedule 必须严格有效，否则清掉整份缓存（自愈，避免脏缓存常驻）；
+ *  - grades 允许缺失（null）：同步时某类抓取失败会存 null，不因此清掉有效课表，
+ *    页面会继续走代理/快照兜底；若是不含 semesters/courses 的脏对象，归一为 null。
+ */
+function loadLocalData() {
+  try {
+    if (typeof wx === 'undefined' || !wx.getStorageSync) return null
+    var d = wx.getStorageSync(LOCAL_KEY)
+    if (!d || typeof d !== 'object') return null
+    if (!isValidSchedule(d.schedule)) {
+      // 自愈：清掉脏缓存，避免「空壳」常驻
+      try { wx.removeStorageSync(LOCAL_KEY) } catch (e2) { /* 忽略 */ }
+      return null
+    }
+    if (d.grades !== null && !isValidGrades(d.grades)) d.grades = null
+    return d
+  } catch (e) { /* storage 异常按无缓存处理 */ }
+  return null
+}
+
+/** 读学期配置：优先 localData.config（N2154 真实值），兜底 build.SEMESTER 内置值 */
+function loadTermConfig() {
+  var local = loadLocalData()
+  var cfg = (local && local.config) || {}
+  return {
+    semesterStartDate: cfg.semesterStartDate || build.SEMESTER.startDate,
+    semesterTotalWeeks: cfg.semesterTotalWeeks || build.SEMESTER.totalWeeks,
+  }
+}
+
+/**
+ * 保存同步结果到本地缓存。
+ * termInfo（可选）：jwdata.fetchTermInfo() 的返回 {semesterStartDate, semesterTotalWeeks}；
+ * null/undefined 时 config 存 null 值字段（页面用 build.SEMESTER fallback）。
+ * degraded（可选）：{grades, exams} 降级标记。该类端点抓取失败时对应值为 true，
+ * 缓存里该类已落 null；标记随缓存落盘，供页面区分「抓取失败」与「本来就没有数据」，
+ * 避免误打「已同步」徽标。
+ */
+function saveLocalData(built, termInfo, degraded) {
+  var payload = {
+    schedule: built.schedule,
+    grades: built.grades,
+    gxk: built.gxk,
+    exams: built.exams,
+    syncedAt: new Date().toISOString(),
+    config: {
+      semesterStartDate: (termInfo && termInfo.semesterStartDate) || null,
+      semesterTotalWeeks: (termInfo && termInfo.semesterTotalWeeks) || null,
+    },
+    degraded: {
+      grades: !!(degraded && degraded.grades),
+      exams: !!(degraded && degraded.exams),
+    },
+  }
+  wx.setStorageSync(LOCAL_KEY, payload)
+  dataVersion += 1
+  return payload
+}
+
+/** 清空本地缓存（登出或设置页清缓存时用；递增 dataVersion 让首页返回时自动刷新为空态） */
+function clearLocalData() {
+  try { wx.removeStorageSync(LOCAL_KEY) } catch (e) { /* 忽略 */ }
+  dataVersion += 1
+}
+
+/**
+ * 小程序内登录态直抓 + 构建 + 落缓存。
+ * 要求已登录（cas.hasLogin()），未登录 reject {needLogin:true}。
+ * 返回 {schedule,grades,gxk,exams,syncedAt,config}
+ * config.semesterStartDate/semesterTotalWeeks：N2154 周次接口真实值（拿不到时为 null，
+ * 页面沿用 build.SEMESTER 内置 fallback '2026-08-31'/19）。
+ */
+function syncFromJw() {
+  if (!cas.hasLogin()) {
+    return Promise.reject({ needLogin: true })
+  }
+  var old = loadLocalData() // 局部失败时沿用旧缓存（有的用总比没有强）
+  return jwdata.fetchAllRaw().then(function (raw) {
+    // 三类全失败 → 视为登录态失效或网络问题
+    if (raw.rawSchedule === null && raw.rawGrades === null && raw.rawExams === null) {
+      return Promise.reject(new Error('三类数据均抓取失败，登录态可能已失效，请重新登录'))
+    }
+    // N2154 学期信息：失败返回 null，绝不阻断主流程
+    return jwdata.fetchTermInfo().then(function (termInfo) {
+      var built = build.buildAll(raw.rawSchedule, raw.rawGrades, raw.rawExams)
+      // 某类抓取失败时该类沿用本地缓存旧值（有的用总比没有强）：
+      // 原先直接置 null 会连累成功的类——schedule 一旦无效，loadLocalData 会把整份缓存清空。
+      if (raw.rawSchedule === null) built.schedule = (old && old.schedule) || null
+      if (raw.rawGrades === null) built.grades = (old && old.grades) || null
+      if (raw.rawExams === null) built.exams = (old && old.exams) || null
+      return saveLocalData(built, termInfo)
+    })
+  })
+}
+
+/** 登录成功后的一键同步（login 页调用） */
+function syncAfterLogin() {
+  return syncFromJw().catch(function (err) {
+    if (err && err.needLogin) {
+      throw new Error('登录态丢失，请重新登录')
+    }
+    throw err
+  })
+}
+
+/**
+ * 当前页面栈（无 getCurrentPages 环境 / 调用异常时返回空数组）。
+ * getCurrentPages 是小程序全局函数，不是 wx 方法，测试环境需要显式注入。
+ */
+function currentPageStack() {
+  if (typeof getCurrentPages !== 'function') return []
+  try {
+    var stack = getCurrentPages()
+    return Array.isArray(stack) ? stack : []
+  } catch (e) {
+    return []
+  }
+}
+
+/**
+ * 页面栈里是否已存在登录页（栈顶或栈内任意一层）。
+ * 用于防止「延后导航 + 用户已自己进入登录页」造成 login 叠加/重复跳转。
+ */
+function hasLoginPageInStack() {
+  return currentPageStack().some(function (p) {
+    var route = (p && p.route) || ''
+    return route === 'pages/login/login' || route.indexOf('/pages/login/login') >= 0
+  })
+}
+
+/**
+ * 四页同步按钮统一流程（v3 云函数链路）：
+ *   刷新数据必须由云函数 getSchedule 代登录抓取（密码不落地，云函数每次调用自建 cookie），
+ *   所以无论本地 cookie 罐 cas.hasLogin() 是否有历史值，一律引导去登录页重新输入账号密码；
+ *   有可用缓存时额外给一个「看缓存」出口（不打扰只想看旧数据的用户）。
+ * 返回 Promise；用户取消/失败 reject。
+ * modal 按钮文字均 ≤4 个中文字符（项目红线）。
+ */
+function runSyncFlow(page, kindLabel, reloadFn) {
+  return new Promise(function (resolve, reject) {
+    var hasCache = !!loadLocalData()
+    wx.showModal({
+      title: '登录教务',
+      content: '刷新' + (kindLabel || '数据')
+        + '需要重新登录教务（云端代登录并抓取，密码不会被保存）。'
+        + (hasCache ? '也可以先查看上次同步的缓存。' : ''),
+      confirmText: '去登录',
+      cancelText: hasCache ? '看缓存' : '暂不',
+      success: function (res) {
+        if (res.confirm) {
+          // 栈里已有 login（用户已自行进入登录页）时不再跳转，避免与 guideFirstUse 叠加成双跳。
+          if (hasLoginPageInStack()) {
+            console.log('[sync] 页面栈已含 login，跳过同步引导的登录跳转')
+          } else {
+            wx.navigateTo({
+              url: '/pages/login/login',
+              // 页面栈满 10 层时 navigateTo 会静默失败，用户点了「去登录」毫无反应 → 给明确提示
+              fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+            })
+          }
+        } else if (hasCache && reloadFn) {
+          // 用户选择先看缓存：直接把已有数据重新渲染一遍
+          reloadFn.call(page)
+        }
+        reject({ cancelled: true })
+      },
+      fail: function () { reject({ cancelled: true }) },
+    })
+  })
+}
+
+/**
+ * 首次使用引导（仅 index onLoad 调用）。
+ *  - 已有有效缓存 → 不打扰；
+ *  - 没有有效缓存（首次进入 / 清缓存后 / 已登录但无缓存）→ 直接进入登录页，
+ *    登录页有「暂不登录，返回」出口，用户可自行选择。
+ * page / reloadFn 保留参数仅为兼容现有调用，本函数已不再使用。
+ * 不再弹 modal：modal 容易被忽略/划掉，导致进来后看到空课表且没有登录引导。
+ */
+function guideFirstUse(page, reloadFn) {
+  if (loadLocalData()) return // 已有有效缓存，不用引导
+  // 同一页面实例只引导一次：标志在导航前设置，避免本实例被重复触发时排第二次导航。
+  if (page && page.__guided) return
+  if (page) page.__guided = true
+
+  // 导航前检查页面栈：用户可能已自己点了「去登录」/进入登录页，此时再 navigateTo
+  // 会把 login 叠一层或把已返回首页的用户又推回 login（真机「莫名跳转」根因）。
+  if (hasLoginPageInStack()) {
+    console.log('[sync] 页面栈已含 login，跳过首次使用引导')
+    return
+  }
+
+  // 延后一跳再导航：本函数在首页 onLoad 里调用，此时首个页面可能还没完成首次渲染，
+  // 直接 navigateTo 在部分基础库上会失败（导航被丢弃，用户仍停在空首页）。nextTick 不可用时退回 setTimeout。
+  var nav = function () {
+    // 延后期间用户可能已点了别的入口进入 login：回调里再做一次栈检查。
+    if (hasLoginPageInStack()) {
+      console.log('[sync] 延后跳转时页面栈已含 login，跳过首次使用引导')
+      return
+    }
+    // 兜底只能 warn：本页就是 index，若在 fail 里 reLaunch 回首页会造成死循环。
+    wx.navigateTo({
+      url: '/pages/login/login',
+      fail: function (err) {
+        console.warn('[sync] 跳转登录页失败', err)
+      },
+    })
+  }
+  if (typeof wx.nextTick === 'function') wx.nextTick(nav)
+  else setTimeout(nav, 0)
+}
+
+/**
+ * 旧代理链路（开发调试）：modal 引导浏览器侧脚本 → 重新 GET /api/xxx。
+ * 逻辑与 v1 一致，保留不动。
+ */
+function refreshAfterSync(page, reloadFn, kindLabel) {
+  return new Promise(function (resolve, reject) {
+    wx.showModal({
+      title: '同步' + (kindLabel || '数据'),
+      content: '小程序无法直接登录教务系统。请先在电脑浏览器打开已登录的教务移动端页面，'
+        + '在控制台运行同步脚本（node server/console_sync.js 生成，用法见 README），'
+        + '运行完成后再点「刷新」。',
+      confirmText: '刷新',
+      cancelText: '取消',
+      success: function (res) {
+        if (res.confirm) {
+          reloadFn.call(page)
+          wx.showToast({ title: '已更新', icon: 'none' })
+          resolve()
+        } else {
+          reject({ cancelled: true })
+        }
+      },
+      fail: function () {
+        reloadFn.call(page)
+        wx.showToast({ title: '同步失败', icon: 'none' })
+        resolve()
+      },
+    })
+  })
+}
+
+/** localData[kind] 是否含可渲染内容（空对象 {} 视为无数据，继续走下一级兜底） */
+function hasContent(v) {
+  if (!v) return false
+  if (Array.isArray(v)) return v.length > 0
+  if (typeof v !== 'object') return false
+  var keys = Object.keys(v)
+  if (keys.length === 0) return false
+  return keys.some(function (k) {
+    var val = v[k]
+    if (Array.isArray(val)) return true // 结构完整的空列表也交给页面渲染空态
+    return val !== null && val !== undefined && val !== ''
+  })
+}
+
+/**
+ * 服务端 CAS 登录 + 抓取四类数据（云函数 getSchedule，主链路）。
+ *
+ * 为什么必须在云函数里登录：教务 CAS 登录页与数据端点会校验来源——小程序 wx.request
+ * 自带 servicewechat.com Referer，登录页直接 404、数据端点 403。云函数从服务端发起，
+ * 不带 Referer 拿登录页、数据端点带 https://wfw.gdou.edu.cn/ Referer，才通得过。
+ *
+ * 云函数契约：data = {action:'sync', username, password}
+ *   → {code:0, msg:'success', data:{schedule, grades, gxk, exams, degraded:{grades, exams}}} 或 {code:-1, msg}
+ *   degraded.grades/exams=true 表示该类端点抓取失败、已降级为空结构 → 本地落 null 并把标记透传出去。
+ * 本函数负责：调云函数 → 课表形状校验（isValidSchedule）→ saveLocalData 落缓存（保留 syncedAt）。
+ * 返回 Promise<{ok:true, data:payload} | {ok:false, msg:string}>，不 reject（页面只管分支）。
+ * 隐私：username/password 只作为本次调用参数，不落 storage、不打 console。
+ */
+/**
+ * 把云函数成功结果（code:0）落本地缓存，返回与 syncViaCloud 一致的
+ * {ok:true, data:payload, degraded:{grades,exams}}。
+ * 云函数无结果 / 非 0 / 课表不完整时返回 {ok:false, msg}。
+ * 供 syncViaCloud 与 syncViaCloudMfa 共用，避免两份保存逻辑。
+ */
+function saveCloudResult(r) {
+  if (!r || typeof r !== 'object') {
+    return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+  }
+  if (r.code !== 0) {
+    if (r.data && r.data.diag) {
+      console.warn('[sync] 登录诊断 diag:', JSON.stringify(r.data.diag))
+    }
+    return { ok: false, msg: r.msg || '同步失败，请重试' }
+  }
+  var data = r.data || {}
+  if (!isValidSchedule(data.schedule)) {
+    return { ok: false, msg: '云端返回的课表数据不完整，请稍后重试' }
+  }
+  // 学期起止/周数优先取云端 schedule.semester（build.js 里的实测量），缺失时留 null 走页面 fallback
+  var sem = data.schedule.semester || {}
+  var termInfo = {
+    semesterStartDate: sem.startDate || null,
+    semesterTotalWeeks: sem.totalWeeks || null,
+  }
+  // ── 降级处理（云函数契约 data.degraded = {grades, exams}）────────────────
+  // 降级时对应类别落 null（空结构是 truthy，会被 hasContent 误当「有数据」）。
+  var degraded = (data.degraded && typeof data.degraded === 'object') ? data.degraded : {}
+  var degradedGrades = !!degraded.grades
+  var degradedExams = !!degraded.exams
+  var grades = degradedGrades ? null : (isValidGrades(data.grades) ? data.grades : null)
+  var exams = degradedExams ? null : (data.exams || null)
+  var gxk = (degradedGrades || !grades) ? null : (data.gxk || null)
+  var payload = saveLocalData({
+    schedule: data.schedule,
+    grades: grades,
+    gxk: gxk,
+    exams: exams,
+  }, termInfo, { grades: degradedGrades, exams: degradedExams })
+  // degraded 透传给调用方（登录页据此弹提示）：ok=true 也可能带降级标记
+  return { ok: true, data: payload, degraded: { grades: degradedGrades, exams: degradedExams } }
+}
+
+function syncViaCloud(username, password) {
+  if (!username || !password) {
+    return Promise.resolve({ ok: false, msg: '请输入账号和密码' })
+  }
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    // Promise 风格：不传 success/fail 回调
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: { action: 'sync', username: username, password: password },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    return saveCloudResult(res && res.result)
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    // 常见部署问题给可操作提示
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/**
+ * MFA 二段式登录同步：先 prelogin，若教务要求二次认证则弹输入框要验证码，再 mfaLogin。
+ * onNeedMfa(hint, info) 必须返回 Promise<string>（页面弹浮层，resolve 用户输入的验证码；取消 resolve 空串）。
+ * info 为云函数 prelogin 返回的 data（含 mfaTicket / rateLimited / retryAfterSec）。
+ * onResend 可选，页面「重发」按钮的回调（返回 Promise<{ok,msg}>），本函数不代调。
+ * 返回形状与 syncViaCloud 一致：{ok:true,data,degraded} / {ok:false,msg}，不 reject。
+ * 隐私：username/password 只作为本次调用参数，不落 storage、不打 console。
+ */
+function syncViaCloudMfa(username, password, onNeedMfa, onResend) {
+  if (!username || !password) {
+    return Promise.resolve({ ok: false, msg: '请输入账号和密码' })
+  }
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: { action: 'prelogin', username: username, password: password },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+    }
+    if (r.code === 0) {
+      // 教务未要求二次认证：直接落缓存
+      return saveCloudResult(r)
+    }
+    if (r.code === 1001) {
+      // 教务要求二次认证：弹输入框要验证码
+      var data = r.data || {}
+      if (typeof onNeedMfa !== 'function') {
+        return { ok: false, msg: r.msg || '需要完成二次认证' }
+      }
+      return Promise.resolve().then(function () {
+        return onNeedMfa(r.msg || '需要完成二次认证', data)
+      }).then(function (mfaCode) {
+        if (!mfaCode) {
+          return { ok: false, msg: '已取消二次认证' }
+        }
+        return callMfaLogin(username, password, data.mfaTicket, mfaCode)
+      })
+    }
+    if (r.data && r.data.diag) {
+      console.warn('[sync] 登录诊断 diag:', JSON.stringify(r.data.diag))
+    }
+    return { ok: false, msg: r.msg || '同步失败，请重试' }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/**
+ * 用验证码 + 票据调云函数 mfaLogin，成功则落缓存（供 syncViaCloudMfa 内部使用）。
+ */
+function callMfaLogin(username, password, mfaTicket, mfaCode) {
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: {
+        action: 'mfaLogin',
+        username: username,
+        password: password,
+        mfaCode: mfaCode,
+        mfaTicket: mfaTicket,
+        trustDevice: false,
+      },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    return saveCloudResult(res && res.result)
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/**
+ * 四页统一数据获取入口（本地缓存优先，页面加载不再调云函数）：
+ *   1) localData 缓存 → 2) snapshot 兜底。
+ * 云函数 getSchedule 只应由「登录并同步」触发（syncViaCloud）：旧实现这里用
+ * data:{kind} 调云函数、不带账号密码，必然返回「缺少账号密码」，每次加载白调一次
+ * 既浪费云配额又在 Console 刷告警，故已从本链路移除。
+ * page: 页面实例；kind: 'schedule'|'grades'|'gxk'|'exams'；applyFn(page, data, badge)
+ * （注意：applyFn 以 (page, data, badge) 三实参直接调用，页面侧回调签名 (page, data, badge)）
+ * 返回 {source:'local'|'snapshot'|'none', data}；无任何可用数据时 applyFn(page, null, ...)。
+ */
+function loadDataFor(page, kind, applyFn) {
+  // 1) 本地缓存（结构校验已在 loadLocalData 内完成；这里再防空对象直接进 applyFn）
+  var local = loadLocalData()
+  if (local && hasContent(local[kind])) {
+    applyFn(page, local[kind], '本地缓存（' + fmtTime(local.syncedAt) + ' 同步）')
+    return Promise.resolve({ source: 'local', data: local[kind] })
+  }
+  // 2) 内置快照兜底（云函数只在「登录并同步」时由 syncViaCloud 调用，这里不再调）
+  return Promise.resolve(fallbackSnapshot(page, kind, applyFn))
+}
+
+function fallbackSnapshot(page, kind, applyFn) {
+  var snapshot = require('../data/snapshot.js')
+  // exams 的缓存结构是 {exams:[...]} 完整对象，与快照 snapshot.exams 一致
+  var data = snapshot[kind]
+  if (data) {
+    applyFn(page, data, '内置快照（离线数据，可能不是最新）')
+    return { source: 'snapshot', data: data }
+  }
+  // 无内置数据也必须结束页面加载态，并明确引导用户登录同步。
+  applyFn(page, null, '暂无数据，请登录后同步')
+  return { source: 'none', data: null }
+}
+
+function fmtTime(iso) {
+  if (!iso) return '未知'
+  try {
+    var d = new Date(iso)
+    var p = function (n) { return (n < 10 ? '0' : '') + n }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+  } catch (e) { return '未知' }
+}
+
+module.exports = {
+  loadLocalData: loadLocalData,
+  loadTermConfig: loadTermConfig,
+  saveLocalData: saveLocalData,
+  clearLocalData: clearLocalData,
+  syncFromJw: syncFromJw,
+  syncAfterLogin: syncAfterLogin,
+  runSyncFlow: runSyncFlow,
+  guideFirstUse: guideFirstUse,
+  refreshAfterSync: refreshAfterSync,
+  loadDataFor: loadDataFor,
+  syncViaCloud: syncViaCloud,
+    syncViaCloudMfa: syncViaCloudMfa,
+  getDataVersion: getDataVersion,
+  isValidSchedule: isValidSchedule,
+  LOCAL_KEY: LOCAL_KEY,
+}

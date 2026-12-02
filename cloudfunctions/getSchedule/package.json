@@ -1,0 +1,12 @@
+{
+  "name": "getSchedule",
+  "version": "1.0.0",
+  "description": "获取广海课表数据",
+  "main": "index.js",
+  "engines": {
+    "node": "16"
+  },
+  "dependencies": {
+    "axios": "^1.6.0"
+  }
+}

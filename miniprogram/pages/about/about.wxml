@@ -1,0 +1,70 @@
+<!-- pages/about/about.wxml —— 关于页 -->
+<view class="about-page">
+  <view class="hero-card">
+    <image class="about-logo-img" src="/images/logo.jpg" mode="aspectFit" />
+    <view class="brand-title">无印简化课表</view>
+    <view class="version-pill">{{versionText}}</view>
+  </view>
+
+  <view class="content-card">
+    <view class="info-item">
+      <view class="info-label">项目参考</view>
+      <view class="info-text">此项目参考了 gdou-shiguang-tools</view>
+      <view class="repo-link-box" hover-class="hover-dim" bindtap="onCopyRepo">
+        <text class="repo-link-text">{{repoUrl}}</text>
+        <text class="repo-copy-tag">点击复制</text>
+      </view>
+    </view>
+
+    <view class="info-divider"></view>
+
+    <view class="info-item">
+      <view class="info-label">构建依托</view>
+      <view class="info-text">依托 DeepSeek v4.1 Flash、Gemini 4 Neon、Hydrogen、GLM 5.4、MiniMax M3.1 Flash 进行构建</view>
+    </view>
+
+    <view class="info-divider"></view>
+
+    <view class="info-item">
+      <view class="info-label">开源说明</view>
+      <view class="info-text">此项目所有源码后续都将在 GitHub 开源</view>
+    </view>
+
+    <view class="info-divider"></view>
+
+    <view class="info-item">
+      <view class="info-label">数据与隐私</view>
+      <view class="info-text">所有数据由于小程序局限性，使用了腾讯云的云函数调用服务，服务器端并不进行保存，仅缓存在本机。</view>
+    </view>
+  </view>
+
+  <view class="feedback-card">
+    <view class="info-label">意见反馈</view>
+    <view class="feedback-row" hover-class="hover-dim" bindtap="onCopyEmail">
+      <text class="feedback-key">邮箱</text>
+      <text class="feedback-val">{{feedbackEmail}}</text>
+      <text class="feedback-copy-tag">复制</text>
+    </view>
+    <view class="info-divider"></view>
+    <view class="feedback-row" hover-class="hover-dim" bindtap="onCopyWechat">
+      <text class="feedback-key">微信</text>
+      <text class="feedback-val">{{feedbackWechat}}</text>
+      <text class="feedback-copy-tag">复制</text>
+    </view>
+  </view>
+
+  <view class="donate-card">
+    <view class="info-label">支持与捐助</view>
+    <view class="info-text">目前由于免费套餐仍然可用，暂不接入广告，但是捐助可以帮助这个项目持续运行下去。</view>
+    <view class="donate-qr-wrap">
+      <image class="donate-qr-img" wx:if="{{donateQr}}" src="{{donateQr}}" mode="aspectFit" show-menu-by-longpress="true" bindtap="onPreviewDonateQr" />
+      <view class="donate-qr-placeholder" wx:else>
+        <text class="donate-qr-placeholder-text">捐助二维码待补充</text>
+      </view>
+      <view class="donate-qr-tip" wx:if="{{donateQr}}">长按识别赞赏码</view>
+    </view>
+  </view>
+
+  <view class="footer-note">课表与成绩数据仅缓存在本机，不上传第三方服务器</view>
+  <view class="icp-note">{{icpNo}}</view>
+</view>

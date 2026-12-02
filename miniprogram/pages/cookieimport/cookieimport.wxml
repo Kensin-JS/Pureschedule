@@ -1,0 +1,32 @@
+<!--pages/cookieimport/cookieimport.wxml —— Cookie 导入同步：粘贴电脑浏览器的教务 Cookie，云函数跳过 CAS 直接抓取-->
+<view class="ci-page">
+  <view class="ci-card">
+    <view class="ci-title">Cookie 导入同步</view>
+    <view class="ci-sub">不用输账号密码：把电脑浏览器里已登录的教务 Cookie 复制过来，点一下就能同步课表、成绩、考试</view>
+
+    <view class="ci-steps">
+      <view class="ci-step"><text class="ci-step-no">1.</text> 在电脑上打开 Chrome 或 Edge，进入 https://wfw.gdou.edu.cn ，登录到能看到课表</view>
+      <view class="ci-step"><text class="ci-step-no">2.</text> 按键盘 F12（笔记本可能要按 Fn+F12），屏幕右边或下边会弹出一个有很多标签的面板</view>
+      <view class="ci-step"><text class="ci-step-no">3.</text> 在面板顶部点「Network」（中文版叫「网络」），然后按 F5 刷新页面一次</view>
+      <view class="ci-step"><text class="ci-step-no">4.</text> 面板左侧会出现一列请求名字，随便点其中一个</view>
+      <view class="ci-step"><text class="ci-step-no">5.</text> 右侧出现详情，往下滚动找到「Request Headers」（中文版叫「请求标头」）</view>
+      <view class="ci-step"><text class="ci-step-no">6.</text> 在里面找到以 Cookie: 开头的那一行，它很长、中间有很多分号。在这一行的值上右键 → Copy value（复制值）</view>
+      <view class="ci-step"><text class="ci-step-no">7.</text> 回到手机，粘贴到下面的输入框，点「开始同步」</view>
+    </view>
+
+    <view class="form-item">
+      <text class="form-label">Cookie</text>
+      <textarea class="form-textarea" placeholder="在这里粘贴刚复制的那一整行（中间有很多分号是正常的）"
+                value="{{cookie}}" bindinput="onCookieInput"
+                auto-height maxlength="-1" show-confirm-bar="false"></textarea>
+    </view>
+
+    <button class="ci-btn {{loading ? 'ci-btn-loading' : ''}}" bindtap="onSyncTap" disabled="{{loading}}">
+      {{loading ? '同步中…' : '开始同步'}}
+    </button>
+
+    <view class="status-line" wx:if="{{statusText}}">{{statusText}}</view>
+  </view>
+
+  <view class="ci-note">复制的 Cookie 里必须包含 WFWSESSID，否则会提示登录态无效。Cookie 只用于这一次同步，不会保存。</view>
+</view>

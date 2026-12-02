@@ -1,0 +1,58 @@
+<!-- pages/settings/settings.wxml —— 设置页 -->
+<view class="settings-page">
+  <view class="section-title">数据同步</view>
+  <view class="menu-card">
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoLogin">
+      <view class="row-main">
+        <view class="row-label">账号密码同步</view>
+      </view>
+      <view class="row-right">
+        <text class="row-status {{hasCache ? 'status-ok' : ''}}">{{syncStatusText}}</text>
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoCookieSync">
+      <view class="row-main">
+        <view class="row-label">用 Cookie 同步</view>
+        <view class="row-sub">电脑浏览器复制 Cookie 同步</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="section-title">数据与缓存</view>
+  <view class="menu-card">
+    <view class="menu-row readonly-row">
+      <view class="row-main">
+        <view class="row-label">同步状态</view>
+      </view>
+      <view class="row-right">
+        <text class="row-value">{{syncDetailText}}</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onClearCache">
+      <view class="row-main">
+        <view class="row-label danger-text">清除本地缓存</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="section-title">其他</view>
+  <view class="menu-card">
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoAbout">
+      <view class="row-main">
+        <view class="row-label">关于</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+  </view>
+</view>

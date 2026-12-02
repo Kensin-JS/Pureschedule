@@ -1,0 +1,108 @@
+/* pages/cookieimport/cookieimport.wxss —— Cookie 导入同步页 */
+.ci-page {
+  min-height: 100vh;
+  padding: 40rpx 24rpx;
+  box-sizing: border-box;
+}
+
+.ci-card {
+  background: #ffffff;
+  border-radius: 16rpx;
+  padding: 36rpx 28rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
+}
+
+.ci-title {
+  font-size: 36rpx;
+  font-weight: bold;
+  color: #222;
+}
+
+.ci-sub {
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  color: #5a6472;
+  line-height: 1.6;
+}
+
+.ci-steps {
+  margin-top: 32rpx;
+  background: #f6f8fb;
+  border-radius: 12rpx;
+  padding: 20rpx 24rpx;
+}
+
+.ci-step {
+  font-size: 24rpx;
+  color: #4a5462;
+  line-height: 1.9;
+}
+
+/* 步骤编号加粗，正文常规 */
+.ci-step-no {
+  font-weight: bold;
+}
+
+.form-item {
+  margin-top: 36rpx;
+}
+
+.form-label {
+  display: block;
+  font-size: 26rpx;
+  color: #5a6472;
+  margin-bottom: 12rpx;
+}
+
+.form-textarea {
+  width: 100%;
+  min-height: 180rpx;
+  padding: 20rpx 24rpx;
+  box-sizing: border-box;
+  background: #f6f8fb;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  color: #2a3342;
+  line-height: 1.6;
+}
+
+.ci-btn {
+  margin-top: 48rpx;
+  width: 100%;
+  height: 88rpx;
+  line-height: 88rpx;
+  background: #2c6cb0;
+  color: #ffffff;
+  font-size: 32rpx;
+  border-radius: 14rpx;
+}
+
+.ci-btn-loading {
+  opacity: 0.6;
+}
+
+.ci-btn[disabled] {
+  background: #2c6cb0;
+  color: #ffffff;
+  opacity: 0.6;
+}
+
+.status-line {
+  margin-top: 28rpx;
+  font-size: 26rpx;
+  color: #8a6d1a;
+  background: #fdf3d7;
+  padding: 16rpx 28rpx;
+  border-radius: 8rpx;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.ci-note {
+  margin-top: 32rpx;
+  font-size: 22rpx;
+  color: #a0a8b4;
+  text-align: center;
+  line-height: 1.6;
+  padding: 0 40rpx;
+}

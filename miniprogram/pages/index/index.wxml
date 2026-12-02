@@ -1,0 +1,131 @@
+<!-- pages/index/index.wxml —— WakeUp 风格周课表 -->
+<view class="container">
+  <!-- 顶栏：左侧学期信息 + 右侧成绩/公选课/考试入口 -->
+  <view class="topbar" wx:if="{{semester}}">
+    <view class="topbar-left">
+      <view class="topbar-title">{{semester}}</view>
+      <view class="topbar-sub" wx:if="{{student}}">{{student.className}} · {{student.name}}<text wx:if="{{student.campus}}"> · {{student.campus}}</text></view>
+    </view>
+    <view class="topbar-nav">
+      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoGrades">成绩</view>
+      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoGxk">公选课</view>
+      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoExams">考试</view>
+    </view>
+  </view>
+
+  <!-- 第二行入口：同步课表 / 设置（带汉字的按钮，设置项待定义） -->
+  <view class="topbar-actions" wx:if="{{semester}}">
+    <view class="action-btn" hover-class="hover-dim" bindtap="onSyncSchedule">🔄 同步课表</view>
+    <view class="action-btn" hover-class="hover-dim" bindtap="onOpenSettings">⚙️ 设置</view>
+  </view>
+
+  <!-- 周次条：‹ 第N周(本周) › -->
+  <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
+  <view class="week-bar" wx:if="{{!error}}">
+    <view class="wb" hover-class="hover-dim" bindtap="onWeekMinus">‹</view>
+    <picker mode="selector" range="{{weekOptions}}" value="{{activeWeek - 1}}" bindchange="onWeekPick">
+      <view class="week-label">
+        {{weekLabel}}
+        <text class="now-tag" wx:if="{{activeWeek === actualWeek}}">本周</text>
+      </view>
+    </picker>
+    <view class="wb" hover-class="hover-dim" bindtap="onWeekPlus">›</view>
+    <view class="back-today" wx:if="{{activeWeek !== actualWeek}}" hover-class="hover-dim" bindtap="onBackToday">回到本周</view>
+  </view>
+
+  <!-- 加载态：与 grades / gxk / exams 共用 app.wxss 的 .state-box（居中 + CSS 加载圈） -->
+  <view class="state-box" wx:if="{{loading}}">
+    <view class="state-spinner"></view>
+    <view class="state-text">正在加载课表…</view>
+  </view>
+
+  <view class="error" wx:elif="{{error}}">
+    <view>{{error}}</view>
+    <view class="retry" wx:if="{{loggedIn}}" hover-class="hover-dim" bindtap="loadSchedule">点击重试</view>
+    <view class="retry" wx:else hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+    <view class="retry cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
+    <view class="retry" hover-class="hover-dim" bindtap="onOpenSettings">设置</view>
+  </view>
+
+  <block wx:else>
+    <!-- 课表主体 -->
+    <view class="timetable">
+      <!-- 左侧节次列 -->
+      <view class="sec-col">
+        <view class="sec-head corner"></view>
+        <view class="sec-cell" wx:for="{{sections}}" wx:key="no" wx:for-item="s">
+          <view class="sec-no">{{s.no}}</view>
+          <view class="sec-time" wx:if="{{s.t1}}">{{s.t1}}</view>
+          <view class="sec-time" wx:if="{{s.t2}}">{{s.t2}}</view>
+        </view>
+      </view>
+
+      <!-- 右侧 7 天 -->
+      <view class="days-area">
+        <!-- 表头行：一 08/31（今天高亮蓝底白字） -->
+        <view class="days-head">
+          <view class="day-head {{d.isToday ? 'today' : ''}}" wx:for="{{days}}" wx:key="index" wx:for-item="d">
+            <view class="dh-label">{{d.label}}</view>
+            <view class="dh-date">{{d.date}}</view>
+          </view>
+        </view>
+        <!-- 网格：绝对定位课程卡 -->
+        <view class="grid-body" style="height: {{gridH}}rpx;">
+          <view class="day-col" wx:for="{{dayColumns}}" wx:key="index" wx:for-item="cards" wx:for-index="di">
+            <view
+              wx:for="{{cards}}"
+              wx:key="key"
+              wx:for-item="c"
+              class="course-card {{c.active ? '' : 'inactive'}}"
+              hover-class="hover-dim"
+              style="top: {{c.top}}rpx; height: {{c.height}}rpx; background: {{c.color}}; z-index: {{c.active ? 2 : 1}};"
+              data-card="{{c}}"
+              bindtap="onCourseTap"
+            >
+              <view class="cc-name">{{c.name}}</view>
+              <view class="cc-loc" wx:if="{{c.location}}">@{{c.location}}</view>
+              <view class="cc-week" wx:if="{{!c.active}}">[非本周]</view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 实践环节（教务尾注样式）：实践课程 / 其它课程 两栏 -->
+    <view class="unsched card" wx:if="{{unschedPractice.length || unschedOthers.length}}">
+      <view class="unsched-row" wx:if="{{unschedPractice.length}}">
+        <text class="unsched-label">实践课程：</text>
+        <view class="unsched-lines">
+          <view class="unsched-item" wx:for="{{unschedPractice}}" wx:key="index" wx:for-item="u">{{u.text}}</view>
+        </view>
+      </view>
+      <view class="unsched-row" wx:if="{{unschedOthers.length}}">
+        <text class="unsched-label">其它课程：</text>
+        <view class="unsched-lines">
+          <view class="unsched-item" wx:for="{{unschedOthers}}" wx:key="index" wx:for-item="u">{{u.text}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="tips">共 {{totalWeeks}} 周 · 左右箭头换周 · 点周次可跳转 · 点课程卡看详情</view>
+  </block>
+
+  <!-- 课程详情弹层 -->
+  <view class="detail-mask" wx:if="{{detailShow}}" bindtap="onDetailClose">
+    <view class="detail-card" wx:if="{{detail}}" catchtap="noop">
+      <view class="detail-name">{{detail.name}}</view>
+      <view class="detail-row"><text class="dr-k">上课时间</text><text class="dr-v">周{{detail.dayLabel}} 第{{detail.sectionStart}}-{{detail.sectionEnd}}节</text></view>
+      <view class="detail-row"><text class="dr-k">上课地点</text><text class="dr-v">{{detail.location || '无'}}</text></view>
+      <view class="detail-row"><text class="dr-k">上课时长</text><text class="dr-v">{{detail.sectionEnd - detail.sectionStart + 1}}节，每节45分钟</text></view>
+      <view class="detail-row"><text class="dr-k">周次</text><text class="dr-v">{{detail.weeksText}} {{termLabel}}</text></view>
+      <view class="detail-row"><text class="dr-k">学分</text><text class="dr-v">{{detail.credit}} 学分</text></view>
+      <view class="detail-row"><text class="dr-k">授课老师</text><text class="dr-v">{{detail.teacher}}{{detail.teacherTitle ? ' ' + detail.teacherTitle : ''}}</text></view>
+      <view class="detail-row"><text class="dr-k">课程类别</text><text class="dr-v">{{detail.category || '无'}}</text></view>
+      <view class="detail-row"><text class="dr-k">考核类型</text><text class="dr-v">{{detail.type || '无'}}</text></view>
+      <view class="detail-actions">
+        <view class="detail-btn" hover-class="hover-dim" bindtap="onGoExams">查看考试安排</view>
+        <view class="detail-btn close" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
+      </view>
+    </view>
+  </view>
+</view>

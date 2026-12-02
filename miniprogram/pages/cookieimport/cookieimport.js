@@ -1,0 +1,121 @@
+// pages/cookieimport/cookieimport.js —— Cookie 导入同步：粘贴电脑浏览器的教务 Cookie，云函数跳过 CAS 直接抓取
+//
+// 链路：textarea 粘贴 Cookie → wx.cloud.callFunction({name:'getSchedule', data:{action:'syncCookie', cookie}})
+//   → 云函数用该 Cookie 抓三端点并构建四类数据。结果处理与 login.js onLoginTap 同构：
+//   code!==0 → 底部 statusText 显示 msg + 短 toast；
+//   code===0 → isValidSchedule → sync.saveLocalData → toast → navigateBack。
+//
+// 隐私红线：Cookie 只存内存（data.cookie），成功/失败后都清空 textarea；不写 storage、不打 console。
+
+var sync = require('../../utils/sync.js')
+
+Page({
+  data: {
+    cookie: '',
+    loading: false,
+    statusText: '',
+  },
+
+  onCookieInput: function (e) {
+    this.setData({ cookie: e.detail.value })
+  },
+
+  /** 开始同步：把粘贴的 Cookie 交给云函数 getSchedule 的 syncCookie 分支 */
+  onSyncTap: function () {
+    var that = this
+    if (that.data.loading) return
+    var cookie = that.data.cookie
+    if (!cookie || !cookie.trim()) {
+      wx.showToast({ title: '请粘贴 Cookie', icon: 'none' })
+      return
+    }
+    if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+      that.setData({ statusText: '云开发能力未初始化，暂时无法同步' })
+      wx.showToast({ title: '无法同步', icon: 'none' })
+      return
+    }
+
+    that.setData({ loading: true, statusText: '正在用 Cookie 同步数据…' })
+    var call
+    try {
+      call = wx.cloud.callFunction({
+        name: 'getSchedule',
+        data: { action: 'syncCookie', cookie: cookie },
+      })
+    } catch (e) {
+      // Cookie 用完即清：调用失败也清空输入框，不留内存残留
+      that.setData({ loading: false, cookie: '', statusText: '云函数调用失败，请稍后重试' })
+      wx.showToast({ title: '同步失败', icon: 'none' })
+      return
+    }
+    Promise.resolve(call).then(function (res) {
+      var r = res && res.result
+      that.setData({ loading: false, cookie: '' })
+      if (!r || typeof r !== 'object') {
+        that.setData({ statusText: '云函数未返回结果，请确认 getSchedule 已上传并部署' })
+        wx.showToast({ title: '同步失败', icon: 'none' })
+        return
+      }
+      if (r.code !== 0) {
+        var msg = r.msg || '同步失败，请重试'
+        that.setData({ statusText: msg })
+        wx.showToast({ title: '同步失败', icon: 'none', duration: 3000 })
+        return
+      }
+      var data = r.data || {}
+      if (!sync.isValidSchedule(data.schedule)) {
+        that.setData({ statusText: '云端返回的课表数据不完整，请稍后重试' })
+        wx.showToast({ title: '数据不完整', icon: 'none' })
+        return
+      }
+      // 学期起止/周数优先取云端 schedule.semester，缺失时留 null 走页面 fallback
+      var sem = data.schedule.semester || {}
+      var termInfo = {
+        semesterStartDate: sem.startDate || null,
+        semesterTotalWeeks: sem.totalWeeks || null,
+      }
+      // 与 syncViaCloud 同构的降级落盘：抓取失败的类落 null，避免被当成「有数据」
+      var degraded = (data.degraded && typeof data.degraded === 'object') ? data.degraded : {}
+      var degradedGrades = !!degraded.grades
+      var degradedExams = !!degraded.exams
+      var payload = sync.saveLocalData({
+        schedule: data.schedule,
+        grades: degradedGrades ? null : (data.grades || null),
+        gxk: degradedGrades ? null : (data.gxk || null),
+        exams: degradedExams ? null : (data.exams || null),
+      }, termInfo, { grades: degradedGrades, exams: degradedExams })
+
+      var parts = []
+      if (degradedGrades) parts.push('成绩')
+      if (degradedExams) parts.push('考试')
+      if (parts.length) {
+        that.setData({
+          statusText: '同步完成（' + that.fmtCount(payload) + '）；'
+            + parts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试',
+        })
+        wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
+        setTimeout(function () {
+          wx.navigateBack({ fail: function () { wx.reLaunch({ url: '/pages/index/index' }) } })
+        }, 3000)
+        return
+      }
+
+      that.setData({ statusText: '同步完成（' + that.fmtCount(payload) + '）' })
+      wx.showToast({ title: '同步完成', icon: 'success' })
+      setTimeout(function () {
+        wx.navigateBack({ fail: function () { wx.reLaunch({ url: '/pages/index/index' }) } })
+      }, 800)
+    }).catch(function () {
+      that.setData({ loading: false, cookie: '', statusText: '同步失败，请重试' })
+      wx.showToast({ title: '同步失败，请重试', icon: 'none' })
+    })
+  },
+
+  fmtCount: function (payload) {
+    if (!payload || !payload.schedule) return '课表已更新'
+    var n = (payload.schedule.courses || []).length
+    var g = (payload.grades && payload.grades.courses || []).length
+    var e = (payload.exams && payload.exams.exams || []).length
+    return '课表' + n + '门·成绩' + g + '条·考试' + e + '场'
+  },
+})

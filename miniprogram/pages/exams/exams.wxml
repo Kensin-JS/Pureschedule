@@ -1,0 +1,67 @@
+<view class="container">
+  <!-- 数据来源提示（离线快照时显示） -->
+  <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
+
+  <!-- 同步入口（恒渲染：loading / error / 空态下也可点） -->
+  <view class="sync-row">
+    <view class="exam-sync-btn" hover-class="hover-dim" catchtap="onSyncExams">🔄 同步</view>
+  </view>
+
+  <!-- 加载中 -->
+  <view wx:if="{{loading}}" class="state-box">
+    <view class="state-spinner"></view>
+    <view class="state-text">正在加载考试安排…</view>
+  </view>
+
+  <!-- 出错 -->
+  <view wx:elif="{{error}}" class="state-box">
+    <view class="state-text">{{error}}</view>
+    <button class="retry-btn" bindtap="onRetry">点击重试</button>
+    <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+  </view>
+
+  <!-- 空数据 -->
+  <view wx:elif="{{rows.length === 0}}" class="state-box">
+    <view class="state-text">暂无考试安排</view>
+    <button class="retry-btn" bindtap="onRetry">点击重试</button>
+    <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+  </view>
+
+  <!-- 正常内容 -->
+  <block wx:else>
+    <!-- 学期筛选 -->
+    <picker class="filter-picker" mode="selector" range="{{termDisplayOptions}}" value="{{termIndex}}" bindchange="onTermPick">
+      <view class="filter-inner">
+        <view class="filter-label">
+          <text class="filter-title">{{termLabel}}</text>
+          <text class="filter-arrow">▼</text>
+        </view>
+        <view class="filter-sub">共 {{rows.length}} 场 · 待考 {{upcomingCount}} 场</view>
+      </view>
+    </picker>
+
+    <!-- 考试卡片列表 -->
+    <view
+      class="exam-card {{item.upcoming ? 'upcoming' : ''}} {{item.past ? 'past' : ''}}"
+      wx:for="{{rows}}"
+      wx:key="idx"
+      wx:for-item="item"
+    >
+      <view class="exam-tag" wx:if="{{item.upcoming}}">未考</view>
+      <view class="exam-top">
+        <view class="exam-name">{{item.courseName}}</view>
+        <view class="exam-campus" wx:if="{{item.campus}}">{{item.campus}}</view>
+      </view>
+      <view class="exam-date-row">
+        <!-- 无日期考试已在 buildExamRows 中被过滤，此处 date 必为有效值，无需兜底文案/样式 -->
+        <view class="exam-date">{{item.date}}</view>
+        <view class="exam-clock" wx:if="{{item.clock}}">{{item.clock}}</view>
+      </view>
+      <view class="exam-info">
+        <view class="exam-line">📍 {{item.location}}</view>
+        <view class="exam-line" wx:if="{{item.teacher}}">👨‍🏫 {{item.teacher}}</view>
+      </view>
+      <view class="exam-sub" wx:if="{{item.examName}}">{{item.examName}}</view>
+    </view>
+  </block>
+</view>

@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+!tests/mock-e2e/mockenv/node_modules/
+cloudfunctions/*/node_modules/
+
+# WeChat DevTools & CloudBase local state
+project.private.config.json
+.cloudbase/
+
+# Local private/generated data & test outputs
+server/data/
+server/public/
+tests/mock-e2e/out/
+
+# Temporary & OS files
+.tmp/
+*.log
+.DS_Store
+Thumbs.db

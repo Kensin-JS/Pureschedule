@@ -1,0 +1,92 @@
+/* pages/settings/settings.wxss —— 设置页样式（无 flex gap，无中文类名） */
+.settings-page {
+  min-height: 100vh;
+  background: #f2f4f8;
+  padding: 20rpx 24rpx 48rpx;
+  box-sizing: border-box;
+}
+
+.section-title {
+  font-size: 24rpx;
+  color: #7a869a;
+  margin: 24rpx 0 12rpx 12rpx;
+}
+
+.menu-card {
+  background: #ffffff;
+  border-radius: 16rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+}
+
+.menu-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 28rpx;
+  background: #ffffff;
+}
+
+.readonly-row {
+  padding-top: 26rpx;
+  padding-bottom: 26rpx;
+}
+
+.row-divider {
+  height: 1rpx;
+  background: #eef1f6;
+  margin-left: 28rpx;
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  margin-right: 20rpx;
+}
+
+.row-label {
+  font-size: 30rpx;
+  color: #222222;
+  line-height: 1.4;
+}
+
+.row-sub {
+  font-size: 24rpx;
+  color: #8c95a4;
+  margin-top: 6rpx;
+  line-height: 1.4;
+}
+
+.row-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.row-status {
+  font-size: 26rpx;
+  color: #8c95a4;
+  margin-right: 12rpx;
+}
+
+.status-ok {
+  color: #2c6cb0;
+}
+
+.row-value {
+  font-size: 25rpx;
+  color: #8c95a4;
+  text-align: right;
+}
+
+.row-arrow {
+  font-size: 36rpx;
+  color: #c0c7d4;
+  line-height: 1;
+}
+
+.danger-text {
+  color: #e04f4f;
+}

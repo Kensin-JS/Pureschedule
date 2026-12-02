@@ -1,0 +1,213 @@
+/* pages/login/login.wxss —— 登录页样式（贴合 index 页风格：#f2f4f8 底 / #2c6cb0 主色 / 白卡圆角） */
+page {
+  background: #f2f4f8;
+}
+
+.login-page {
+  min-height: 100vh;
+  padding: 60rpx 40rpx 40rpx;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.login-card {
+  width: 100%;
+  background: #ffffff;
+  border-radius: 16rpx;
+  padding: 48rpx 40rpx;
+  box-shadow: 0 4rpx 20rpx rgba(44, 108, 176, 0.08);
+}
+
+.login-title {
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #2c6cb0;
+  text-align: center;
+}
+
+.login-sub {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #8a94a6;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.form-item {
+  margin-top: 36rpx;
+}
+
+.form-label {
+  display: block;
+  font-size: 26rpx;
+  color: #5a6472;
+  margin-bottom: 12rpx;
+}
+
+.form-input {
+  width: 100%;
+  height: 84rpx;
+  padding: 0 24rpx;
+  box-sizing: border-box;
+  background: #f6f8fb;
+  border-radius: 14rpx;
+  font-size: 30rpx;
+  color: #2a3342;
+}
+
+.captcha-tip {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #a0a8b4;
+}
+
+.login-btn {
+  margin-top: 56rpx;
+  width: 100%;
+  height: 88rpx;
+  line-height: 88rpx;
+  background: #2c6cb0;
+  color: #ffffff;
+  font-size: 32rpx;
+  border-radius: 14rpx;
+}
+
+.login-btn-loading {
+  opacity: 0.6;
+}
+
+/* 原生 button[disabled] 默认灰底会覆盖主色，显式保留主色并压暗，
+   保证「登录中/同步中」时仍是品牌色淡化态，而不是变成灰色禁用块 */
+.login-btn[disabled] {
+  background: #2c6cb0;
+  color: #ffffff;
+  opacity: 0.6;
+}
+
+/* 跳过 / 网页版入口：文字链样式，但补足命中高度到 72rpx（36pt），
+   否则「暂不登录，返回」这种一行细字很难点中 */
+.skip-link {
+  margin-top: 32rpx;
+  min-height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 26rpx;
+  color: #5b8ff9;
+}
+
+/* Cookie 同步入口：参考 skip-link，弱区分避免与跳过入口混淆 */
+.jw-link {
+  margin-top: 24rpx;
+  min-height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 26rpx;
+  color: #2c6cb0;
+}
+
+.status-line {
+  margin-top: 28rpx;
+  font-size: 26rpx;
+  color: #8a6d1a;
+  background: #fdf3d7;
+  padding: 16rpx 28rpx;
+  border-radius: 8rpx;
+  text-align: center;
+}
+
+.privacy-note {
+  margin-top: 40rpx;
+  font-size: 22rpx;
+  color: #a0a8b4;
+  text-align: center;
+  line-height: 1.6;
+  padding: 0 40rpx;
+}
+
+  /* 二次认证浮层：全屏遮罩 + 居中卡片 */
+  .mfa-mask {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+
+  .mfa-panel {
+    width: 560rpx;
+    background: #ffffff;
+    border-radius: 16rpx;
+    padding: 40rpx 36rpx;
+    box-sizing: border-box;
+  }
+
+  .mfa-title {
+    font-size: 34rpx;
+    font-weight: 600;
+    color: #2c6cb0;
+    text-align: center;
+  }
+
+  .mfa-hint {
+    margin-top: 12rpx;
+    font-size: 24rpx;
+    color: #5a6472;
+    text-align: center;
+    line-height: 1.6;
+  }
+
+  .mfa-input {
+    width: 100%;
+    height: 84rpx;
+    padding: 0 24rpx;
+    box-sizing: border-box;
+    background: #f6f8fb;
+    border-radius: 14rpx;
+    font-size: 30rpx;
+    color: #2a3342;
+  }
+
+  .mfa-actions {
+    margin-top: 36rpx;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mfa-btn {
+    min-width: 140rpx;
+    height: 72rpx;
+    line-height: 72rpx;
+    text-align: center;
+    font-size: 28rpx;
+    border-radius: 12rpx;
+  }
+
+  .mfa-btn-primary {
+    flex: 1;
+    margin-left: 20rpx;
+    background: #2c6cb0;
+    color: #ffffff;
+  }
+
+  .mfa-btn-ghost {
+    background: #f0f3f8;
+    color: #5a6472;
+  }
+
+  /* 倒计时未结束时的「重发」禁用态：与可点态明显区分（灰底灰字），不再随 hover 变暗 */
+  .mfa-btn-disabled {
+    background: #eef1f6;
+    color: #a0a8b4;
+  }

@@ -1,0 +1,58 @@
+<view class="container">
+  <!-- 数据来源提示（离线快照时显示） -->
+  <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
+
+  <!-- 同步入口（恒渲染：loading / error / 空态下也可点） -->
+  <view class="sync-row">
+    <view class="stat-sync-btn" hover-class="hover-dim" bindtap="onSyncGxk">🔄 同步</view>
+  </view>
+
+  <!-- 加载中 -->
+  <view wx:if="{{loading}}" class="state-box">
+    <view class="state-spinner"></view>
+    <view class="state-text">正在加载公选课…</view>
+  </view>
+
+  <!-- 出错 / 空数据 -->
+  <view wx:elif="{{error || groups.length === 0}}" class="state-box">
+    <view class="state-text">{{error || '暂无公选课数据'}}</view>
+    <button class="retry-btn" bindtap="onRetry">点击重试</button>
+    <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+  </view>
+
+  <!-- 正常内容 -->
+  <block wx:else>
+    <!-- 顶部统计条：门数 / 总学分 -->
+    <view class="stats-bar">
+      <view class="stat-item">
+        <view class="stat-num">{{stats.count}}</view>
+        <view class="stat-label">门课程</view>
+      </view>
+      <view class="stat-divider"></view>
+      <view class="stat-item">
+        <view class="stat-num">{{stats.credit}}</view>
+        <view class="stat-label">总学分</view>
+      </view>
+    </view>
+
+    <!-- 按课程种类分组卡片 -->
+    <view class="term-card" wx:for="{{groups}}" wx:key="key" wx:for-item="g">
+      <view class="term-head">
+        <view class="term-title">{{g.label}}</view>
+        <view class="term-count">{{g.courses.length}} 门</view>
+      </view>
+      <view class="course-row" wx:for="{{g.courses}}" wx:key="idx" wx:for-item="c">
+        <view class="course-main">
+          <view class="course-name">{{c.name}}</view>
+        </view>
+        <view class="course-meta">
+          <view class="score-badge">{{c.score}}</view>
+          <view class="meta-item">
+            <text class="meta-label">学分</text>
+            <text class="meta-value">{{c.credit}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </block>
+</view>

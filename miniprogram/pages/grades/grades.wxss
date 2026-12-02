@@ -1,0 +1,448 @@
+/* pages/grades/grades.wxss —— 成绩查询（WakeUp 风格：白卡片圆角 16rpx、浅灰底、蓝色强调） */
+page {
+  background: #f2f4f8; /* 与 index/login 页统一（其余页此前为 #f5f6f8） */
+}
+
+.container {
+  padding: 20rpx 0 60rpx;
+}
+
+/* ── 数据来源提示（离线快照） ── */
+.source-badge {
+  margin: 0 16rpx 12rpx;
+  padding: 8rpx 16rpx;
+  font-size: 20rpx;
+  color: #8a6d1a;
+  background: #fdf3d7;
+  border-radius: 8rpx;
+}
+
+/* ── 学年/学期选择条 ── */
+.pick-bar {
+  display: flex;
+  align-items: center;
+  padding: 0 16rpx;
+}
+
+/* 独立一行的同步按钮，不挤压学年/学期选择器 */
+.sync-btn {
+  width: fit-content;
+  margin: 16rpx 16rpx 0;
+  /* 与 exams / gxk 的同步按钮统一到 72rpx（36pt）命中高度 */
+  height: 72rpx;
+  padding: 0 28rpx;
+  display: flex;
+  align-items: center;
+  background: #5b8ff9;
+  color: #fff;
+  font-size: 24rpx;
+  border-radius: 36rpx;
+  box-shadow: 0 2rpx 10rpx rgba(40, 70, 120, 0.12);
+}
+
+.sync-btn:active {
+  opacity: 0.8;
+}
+
+.pick-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-wrap + .pick-wrap {
+  margin-left: 16rpx;
+}
+
+.pick-item {
+  display: flex;
+  align-items: center;
+  height: 76rpx;
+  padding: 0 20rpx;
+  background: #fff;
+  border-radius: 16rpx;
+  box-shadow: 0 2rpx 10rpx rgba(40, 70, 120, 0.06);
+}
+
+.pick-label {
+  font-size: 24rpx;
+  color: #8892a0;
+  margin-right: 12rpx;
+  flex-shrink: 0;
+}
+
+.pick-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #2c6cb0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pick-arrow {
+  font-size: 22rpx;
+  color: #a5adb8;
+  flex-shrink: 0;
+}
+
+/* ── 加载 / 错误 ──
+   已统一到 app.wxss 的 .state-box / .state-spinner / .state-text / .retry-btn
+   （原 .loading/.error 一行灰字 + 文字链「点击重试」与 gxk/exams 的空态差异过大） */
+
+/* 未登录空态的「去登录」文字链，与 index 页保持一致 */
+.retry {
+  margin-top: 16rpx;
+  color: #2c6cb0;
+}
+
+/* ── 成绩表格 ── */
+.g-table {
+  margin: 20rpx 16rpx 0;
+  background: #fff;
+  border-radius: 16rpx;
+  overflow: hidden;
+  box-shadow: 0 2rpx 10rpx rgba(40, 70, 120, 0.06);
+}
+
+.g-head {
+  display: flex;
+  align-items: center;
+  height: 72rpx;
+  background: #f7f9fc;
+  border-bottom: 1rpx solid #eceff4;
+  padding: 0 24rpx;
+  font-size: 24rpx;
+  color: #8892a0;
+}
+
+.col-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.col-gp {
+  width: 100rpx;
+  flex-shrink: 0;
+}
+
+.col-op {
+  width: 120rpx;
+  flex-shrink: 0;
+}
+
+.g-row {
+  display: flex;
+  align-items: center;
+  padding: 20rpx 24rpx;
+  border-bottom: 1rpx solid #f0f2f6;
+}
+
+.g-row:last-child {
+  border-bottom: none;
+}
+
+.g-name {
+  min-width: 0;
+}
+
+.g-title {
+  font-size: 28rpx;
+  color: #333;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.g-sub {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #a5adb8;
+}
+
+.g-badge {
+  margin-left: 8rpx;
+  font-weight: 600;
+}
+
+.g-badge-gray {
+  color: #8892a0;
+}
+
+.g-gp {
+  text-align: center;
+  font-size: 26rpx;
+  color: #666;
+}
+
+.btn-view {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 96rpx;
+  /* 原 padding 8rpx 时整块仅约 48rpx 高（约 24pt），远低于 44pt 建议可点尺寸；
+     这里给足 72rpx（36pt）并保持视觉居中，行高不变。
+     border-box 保证含内边距后仍不超过 .col-op 的 120rpx 列宽 */
+  min-height: 72rpx;
+  padding: 0 12rpx;
+  text-align: center;
+  font-size: 24rpx;
+  line-height: 1.2;
+  color: #5b8ff9;
+  background: #e6eefb;
+  border-radius: 24rpx;
+}
+
+.g-empty {
+  text-align: center;
+  color: #a5adb8;
+  font-size: 26rpx;
+  padding: 60rpx 0;
+}
+
+/* ── 小计 ── */
+.g-subtotal {
+  margin: 16rpx 16rpx 0;
+  padding: 20rpx 24rpx;
+  background: #fff;
+  border-radius: 16rpx;
+  box-shadow: 0 2rpx 10rpx rgba(40, 70, 120, 0.06);
+}
+
+.st-line {
+  font-size: 24rpx;
+  color: #666;
+  line-height: 1.7;
+}
+
+.st-num {
+  color: #2c6cb0;
+  font-weight: 600;
+}
+
+/* ── 详情弹层 ── */
+.mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  /* 必须高于 .gpa-footer(10)，否则底部固定栏会压在遮罩之上 */
+  z-index: 20;
+}
+
+.detail-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  background: #fff;
+  border-radius: 32rpx 32rpx 0 0;
+  /* left/right:0 + 水平 padding 必须配 border-box，否则内容盒在宽度基础上再加 64rpx，
+     右侧值列（限选/绩点/分数）会被屏幕右边缘切掉 */
+  box-sizing: border-box;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  animation: slideUp 0.25s ease-out;
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20rpx;
+  border-bottom: 1rpx solid #eceff4;
+}
+
+.detail-title {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #333;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.detail-close {
+  width: 72rpx;
+  height: 72rpx;
+  line-height: 68rpx;
+  text-align: center;
+  font-size: 30rpx;
+  color: #8892a0;
+  background: #f5f6f8;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.detail-body {
+  height: 56vh;
+}
+
+.detail-comp-card {
+  margin: 20rpx 0 12rpx;
+  padding: 20rpx 22rpx 12rpx;
+  background: #f6f9fd;
+  border-radius: 16rpx;
+  border: 1rpx solid #e6eef8;
+}
+
+.detail-comp-title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #2c6cb0;
+  margin-bottom: 12rpx;
+}
+
+.detail-comp-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 8rpx 0 10rpx;
+  border-bottom: 1rpx solid #e3ebf5;
+  font-size: 23rpx;
+  color: #8892a0;
+}
+
+.detail-comp-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid #edf2f8;
+  font-size: 26rpx;
+  color: #333333;
+}
+
+.detail-comp-row:last-child {
+  border-bottom: none;
+}
+
+.comp-row-total {
+  font-weight: 600;
+  color: #2c6cb0;
+}
+
+.comp-col {
+  line-height: 1.4;
+}
+
+.comp-col-name {
+  flex: 1.2;
+  text-align: left;
+}
+
+.comp-col-ratio {
+  flex: 1;
+  text-align: center;
+  color: #6b7685;
+}
+
+.comp-row-total .comp-col-ratio {
+  color: #2c6cb0;
+}
+
+.comp-col-score {
+  flex: 1;
+  text-align: right;
+}
+
+.detail-comp-empty {
+  margin: 18rpx 0 6rpx;
+  padding: 14rpx 18rpx;
+  background: #f7f8fa;
+  border-radius: 12rpx;
+  font-size: 23rpx;
+  color: #98a2b3;
+  text-align: center;
+}
+
+.dt-row {
+  display: flex;
+  align-items: flex-start;
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #f5f6f8;
+}
+
+.dt-row:last-child {
+  border-bottom: none;
+}
+
+.dt-label {
+  width: 150rpx;
+  flex-shrink: 0;
+  font-size: 26rpx;
+  color: #8892a0;
+  line-height: 1.5;
+}
+
+.dt-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 26rpx;
+  color: #333;
+  line-height: 1.5;
+  word-break: break-all;
+  text-align: right;
+}
+
+/* ── 底部固定 GPA 栏：学年 GPA + 总 GPA 双大数字（参考 WakeUp 截图） ── */
+/* 固定栏前的占位高度，防止遮挡内容最后一行 */
+.footer-spacer {
+  height: 160rpx;
+}
+
+.gpa-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  padding: 20rpx 0 calc(20rpx + env(safe-area-inset-bottom));
+  box-shadow: 0 -4rpx 16rpx rgba(40, 60, 90, 0.08);
+  z-index: 10;
+}
+
+.gpa-footer-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.gpa-footer-num {
+  font-size: 48rpx;
+  font-weight: 700;
+  color: #5b8ff9;
+  line-height: 1.2;
+}
+
+.gpa-footer-label {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #8892a0;
+}
+
+.gpa-footer-divider {
+  width: 1rpx;
+  height: 64rpx;
+  background: #e5e9f0;
+}

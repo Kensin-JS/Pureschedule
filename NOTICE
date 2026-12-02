@@ -1,0 +1,24 @@
+NOTICE
+
+无印简化课表 (Pureschedule)
+Copyright (c) 2026 Kensin-JS
+
+================================================================================
+Upstream Project Attribution / 上游项目致谢
+================================================================================
+
+This project references the design and academic system protocol findings of:
+- gdou-shiguang-tools
+  Repository: https://github.com/mingweichen069-eng/gdou-shiguang-tools
+  License: Apache License 2.0
+
+================================================================================
+AI Models Used in Construction / 构建依托模型
+================================================================================
+
+This project was built with assistance from the following AI models:
+- DeepSeek v4.1 Flash
+- Gemini 4 Neon
+- Hydrogen
+- GLM 5.4
+- MiniMax M3.1 Flash

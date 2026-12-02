@@ -4,24 +4,65 @@
     <view class="login-title">登录教务系统</view>
     <view class="login-sub">通过学校 WebVPN 统一认证，登录后自动抓取课表、成绩、考试数据</view>
 
-    <view class="form-item">
-      <text class="form-label">账号</text>
-      <input class="form-input" placeholder="学号" value="{{username}}"
-             bindinput="onUsernameInput" bindblur="onUsernameBlur" />
+    <!-- 登录方式切换 Tab：默认密码登录 -->
+    <view class="mode-tabs">
+      <view class="mode-tab {{loginMode === 'pwd' ? 'mode-tab-active' : ''}}" hover-class="hover-dim" data-mode="pwd" bindtap="onSwitchLoginMode">密码登录</view>
+      <view class="mode-tab {{loginMode === 'sms' ? 'mode-tab-active' : ''}}" hover-class="hover-dim" data-mode="sms" bindtap="onSwitchLoginMode">验证码登录</view>
     </view>
 
-    <view class="form-item">
-      <text class="form-label">密码</text>
-      <input class="form-input" placeholder="教务密码" password="{{true}}" value="{{password}}"
-             bindinput="onPasswordInput" />
-    </view>
+    <block wx:if="{{loginMode === 'pwd'}}">
+      <view class="form-item">
+        <text class="form-label">账号</text>
+        <input class="form-input" placeholder="学号" value="{{username}}"
+               bindinput="onUsernameInput" bindblur="onUsernameBlur" />
+      </view>
 
-    <!-- 验证码提示区：云函数链路由服务端处理验证码，小程序内无法渲染图形验证码，
-         故这里只给文字提示 + Cookie 同步入口，不再放 input/image（避免空 src 加载失败刷 Console 报错） -->
-    <view class="form-item" wx:if="{{needCaptcha}}">
-      <text class="form-label">验证码</text>
-      <view class="captcha-tip">小程序内无法显示图形验证码，请改用下方「用 Cookie 同步」</view>
-    </view>
+      <view class="form-item">
+        <text class="form-label">密码</text>
+        <input class="form-input" placeholder="教务密码" password="{{true}}" value="{{password}}"
+               bindinput="onPasswordInput" />
+      </view>
+
+      <!-- 验证码提示区 -->
+      <view class="form-item" wx:if="{{needCaptcha}}">
+        <text class="form-label">验证码</text>
+        <view class="captcha-tip">小程序内无法显示图形验证码，请改用上方「验证码登录」或下方「用 Cookie 同步」</view>
+      </view>
+    </block>
+
+    <block wx:else>
+      <view class="form-item">
+        <text class="form-label">手机号 / 学号</text>
+        <input class="form-input" placeholder="请输入手机号/学号" value="{{smsMobile}}"
+               bindinput="onSmsMobileInput" />
+      </view>
+
+      <view class="form-item">
+        <text class="form-label">图形验证码</text>
+        <view class="inline-row">
+          <input class="form-input inline-input" placeholder="请输入图形验证码" value="{{smsCaptcha}}"
+                 bindinput="onSmsCaptchaInput" />
+          <image wx:if="{{smsCaptchaImg}}" class="sms-captcha-img" src="{{smsCaptchaImg}}" mode="aspectFit"
+                 hover-class="hover-dim" bindtap="onRefreshSmsCaptcha" />
+          <view wx:else class="sms-captcha-placeholder" hover-class="hover-dim" bindtap="onRefreshSmsCaptcha">
+            {{smsCaptchaLoading ? '加载中' : '点击刷新'}}
+          </view>
+        </view>
+      </view>
+
+      <view class="form-item">
+        <text class="form-label">短信验证码</text>
+        <view class="inline-row">
+          <input class="form-input inline-input" type="number" maxlength="8" placeholder="请输入短信验证码" value="{{smsCode}}"
+                 bindinput="onSmsCodeInput" />
+          <view class="sms-send-btn {{smsSending || smsCountdown > 0 ? 'sms-send-btn-disabled' : ''}}"
+                hover-class="{{smsSending || smsCountdown > 0 ? '' : 'hover-dim'}}"
+                bindtap="onSendSmsCode">
+            {{smsSending ? '发送中' : (smsCountdown > 0 ? smsCountdown + '秒后重发' : '获取验证码')}}
+          </view>
+        </view>
+      </view>
+    </block>
 
     <button class="login-btn {{loading || syncing ? 'login-btn-loading' : ''}}"
             bindtap="onLoginTap"

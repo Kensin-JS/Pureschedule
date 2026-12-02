@@ -24,7 +24,8 @@ const FILES = [
   'test_cheerio_path.js',
   'test_paths_parity.js',
   'test_cookie_sync.js',
-'test_mfa_login.js',
+  'test_mfa_login.js',
+  'test_sms_login.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES

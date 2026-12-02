@@ -528,6 +528,141 @@ function fmtTime(iso) {
   } catch (e) { return '未知' }
 }
 
+/**
+ * 验证码登录：初始化会话并拉取图形验证码（data:image/jpeg;base64,...）与加密票据。
+ */
+function smsInitViaCloud() {
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: { action: 'smsInit' },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+    }
+    if (r.code === 0 && r.data && r.data.captchaImage && r.data.smsTicket) {
+      return { ok: true, data: r.data }
+    }
+    return { ok: false, msg: r.msg || '获取图形验证码失败，请重试' }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/**
+ * 验证码登录：发送短信动态码（绝不打印手机号与验证码）。
+ */
+function smsSendViaCloud(mobile, captcha, smsTicket) {
+  if (!mobile) return Promise.resolve({ ok: false, msg: '请输入手机号或学号' })
+  if (!captcha) return Promise.resolve({ ok: false, msg: '请输入图形验证码' })
+  if (!smsTicket) return Promise.resolve({ ok: false, msg: '请先刷新图形验证码' })
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: { action: 'smsSend', mobile: mobile, captcha: captcha, smsTicket: smsTicket },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+    }
+    if (r.code === 0) {
+      return { ok: true, msg: r.msg || '短信验证码已发送', data: r.data || {} }
+    }
+    if (r.code === 1001) {
+      return { ok: false, rateLimited: true, msg: r.msg || '发送过于频繁，请稍后再试', data: r.data || {} }
+    }
+    return { ok: false, msg: r.msg || '短信验证码发送失败，请重试', data: r.data || {} }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/**
+ * 验证码登录：提交手机号/学号 + 图形验证码 + 短信验证码并同步课表、成绩、考试。
+ */
+function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa) {
+  if (!mobile) return Promise.resolve({ ok: false, msg: '请输入手机号或学号' })
+  if (!captcha) return Promise.resolve({ ok: false, msg: '请输入图形验证码' })
+  if (!dynamicCode) return Promise.resolve({ ok: false, msg: '请输入短信验证码' })
+  if (!smsTicket) return Promise.resolve({ ok: false, msg: '验证码会话已过期，请刷新图形验证码' })
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: {
+        action: 'smsLogin',
+        mobile: mobile,
+        captcha: captcha,
+        dynamicCode: dynamicCode,
+        smsTicket: smsTicket,
+      },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+    }
+    if (r.code === 0) {
+      return saveCloudResult(r)
+    }
+    if (r.code === 1001) {
+      var data = r.data || {}
+      if (typeof onNeedMfa !== 'function') {
+        return { ok: false, msg: r.msg || '需要完成二次认证' }
+      }
+      return Promise.resolve().then(function () {
+        return onNeedMfa(r.msg || '需要完成二次认证', data)
+      }).then(function (mfaCode) {
+        if (!mfaCode) {
+          return { ok: false, msg: '已取消二次认证' }
+        }
+        return callMfaLogin(mobile, '', data.mfaTicket, mfaCode)
+      })
+    }
+    if (r.data && r.data.diag) {
+      console.warn('[sync] 登录诊断 diag:', JSON.stringify(r.data.diag))
+    }
+    return { ok: false, msg: r.msg || '同步失败，请重试', data: r.data || {} }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
 module.exports = {
   loadLocalData: loadLocalData,
   loadTermConfig: loadTermConfig,
@@ -540,7 +675,10 @@ module.exports = {
   refreshAfterSync: refreshAfterSync,
   loadDataFor: loadDataFor,
   syncViaCloud: syncViaCloud,
-    syncViaCloudMfa: syncViaCloudMfa,
+  syncViaCloudMfa: syncViaCloudMfa,
+  smsInitViaCloud: smsInitViaCloud,
+  smsSendViaCloud: smsSendViaCloud,
+  smsLoginViaCloud: smsLoginViaCloud,
   getDataVersion: getDataVersion,
   isValidSchedule: isValidSchedule,
   LOCAL_KEY: LOCAL_KEY,

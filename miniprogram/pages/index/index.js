@@ -110,6 +110,8 @@ Page({
     sourceBadge: '', // 数据来源提示（离线快照时非空）
     today: '',     // YYYY-MM-DD，供表头今天高亮
     semester: '',
+    termLabels: [],
+    activeTermIndex: 0,
     student: null,
     termLabel: '第1学期', // 详情弹层周次行用
     activeWeek: 1,
@@ -165,11 +167,16 @@ Page({
   applyScheduleData(data, badge) {
     if (!data) {
       this.raw = {}
+      this._terms = []
+      this._activeCourses = []
+      this._activeStartDate = ''
       this.setData({
         loading: false,
         error: '暂无数据，请登录后同步',
         sourceBadge: '',
         semester: '',
+        termLabels: [],
+        activeTermIndex: 0,
         student: null,
         days: [],
         sections: [],
@@ -181,42 +188,89 @@ Page({
     }
     const d = data
     this.raw = d
-    // 学期元信息优先级：data.semester（本次构建输出）→ localData.config（N2154 真实值）
-    //   → build.SEMESTER 内置 fallback（'2026-08-31'/19）
     const termCfg = sync.loadTermConfig()
-    const totalWeeks = (d.semester && d.semester.totalWeeks) || termCfg.semesterTotalWeeks || 19
-    const startDate = (d.semester && d.semester.startDate) || termCfg.semesterStartDate || ''
-    const weekOptions = []
-    for (let i = 1; i <= totalWeeks; i++) weekOptions.push(`第${i}周`)
     const today = fmtDate(new Date())
-    const actualWeek = this.weekOfDate(today, startDate, totalWeeks)
     const sections = []
-    for (let n = 1; n <= MAX_SECTION; n++) {
-      const t = (d.sectionTimes && d.sectionTimes[n]) || null
+    for (var n = 1; n <= MAX_SECTION; n++) {
+      var t = (d.sectionTimes && d.sectionTimes[n]) || null
       sections.push({ no: n, t1: (t && t[0]) || '', t2: (t && t[1]) || '' })
     }
-    const grouped = splitUnscheduled(d.unscheduled)
-    // 只把有值的字段放进 setData（undefined 写入 data 会触发 Console 报错/渲染异常）
-    const payload = {
+    var curSem = d.semester || {}
+    var curStart = curSem.startDate || termCfg.semesterStartDate || ''
+    var curWeeks = curSem.totalWeeks || termCfg.semesterTotalWeeks || 19
+    var curKey = (curSem.yearText && curSem.term) ? (curSem.yearText + '-' + curSem.term) : ''
+    var terms = (Array.isArray(d.terms) && d.terms.length > 0) ? d.terms : [{
+      key: curKey || 'current',
+      yearText: curSem.yearText || '',
+      term: curSem.term || 1,
+      name: curSem.name || '',
+      startDate: curStart,
+      totalWeeks: curWeeks,
+      courses: Array.isArray(d.courses) ? d.courses : [],
+      unscheduled: Array.isArray(d.unscheduled) ? d.unscheduled : [],
+    }]
+    var defIdx = 0
+    if (curKey) {
+      for (var ti = 0; ti < terms.length; ti++) {
+        if (terms[ti] && terms[ti].key === curKey) {
+          defIdx = ti
+          break
+        }
+      }
+    }
+    var termLabels = []
+    for (var li = 0; li < terms.length; li++) {
+      termLabels.push((terms[li] && terms[li].name) || '')
+    }
+    this._terms = terms
+    this.setData({
       loading: false,
-      today,
-      semester: (d.semester && d.semester.name) || '',
-      student: d.student || null, // 缺失时显式 null，绝不写 undefined
-      termLabel: `第${(d.semester && d.semester.term) || 1}学期`,
-      totalWeeks,
-      weekOptions,
-      actualWeek,
-      sections,
-      activeWeek: actualWeek,
+      today: today,
+      student: d.student || null,
+      sections: sections,
+      termLabels: termLabels,
+      sourceBadge: badge || '',
+    })
+    this.applyActiveTerm(defIdx)
+  },
+
+  applyActiveTerm(idx) {
+    var terms = this._terms || []
+    var term = terms[idx] || terms[0]
+    if (!term) return
+    var termCfg = sync.loadTermConfig()
+    var totalWeeks = term.totalWeeks || termCfg.semesterTotalWeeks || 19
+    var startDate = term.startDate || ''
+    var weekOptions = []
+    for (var i = 1; i <= totalWeeks; i++) weekOptions.push('第' + i + '周')
+    var today = this.data.today || fmtDate(new Date())
+    var actualWeek = startDate ? this.weekOfDate(today, startDate, totalWeeks) : 0
+    var activeWeek = startDate ? actualWeek : 1
+    var grouped = splitUnscheduled(term.unscheduled)
+    this._activeStartDate = startDate
+    this._activeCourses = Array.isArray(term.courses) ? term.courses : []
+    var payload = {
+      activeTermIndex: idx,
+      semester: term.name || '',
+      termLabel: '第' + (term.term || 1) + '学期',
+      totalWeeks: totalWeeks,
+      weekOptions: weekOptions,
+      actualWeek: actualWeek,
+      activeWeek: activeWeek,
       unschedPractice: grouped.practice,
       unschedOthers: grouped.others,
-      sourceBadge: badge || '',
     }
     Object.keys(payload).forEach(function (k) {
       if (payload[k] === undefined) delete payload[k]
     })
     this.setData(payload)
-    this.buildGrid(startDate)
+    this.buildGrid(startDate, this._activeCourses)
+  },
+
+  onTermPick(e) {
+    var idx = parseInt(e && e.detail && e.detail.value, 10)
+    if (isNaN(idx) || idx < 0 || idx >= (this._terms || []).length) return
+    this.applyActiveTerm(idx)
   },
 
   /** 今天属于第几周（以学期第一天为第1周周一） */
@@ -231,35 +285,45 @@ Page({
     return w
   },
 
-  buildGrid(startDateArg) {
+  buildGrid(startDateArg, coursesArg) {
     const data = this.raw || {}
     const week = this.data.activeWeek || 1
-    // 学期开始日期：参数（applyScheduleData 传入，含 localData.config 兜底）→
-    //   data.semester.startDate → sync.loadTermConfig()（N2154 真实值 → 内置 fallback）
-    const start = startDateArg
-      || (data.semester && data.semester.startDate)
-      || sync.loadTermConfig().semesterStartDate
-    if (!start) return
+    // 历史学期无 startDate 时传空串，仍正常渲染周一~周日表头与课程卡（不提前 return）
+    var start = (startDateArg !== undefined)
+      ? startDateArg
+      : ((this._activeStartDate !== undefined) ? this._activeStartDate : ((data.semester && data.semester.startDate) || sync.loadTermConfig().semesterStartDate || ''))
+    var courseList = Array.isArray(coursesArg)
+      ? coursesArg
+      : (Array.isArray(this._activeCourses) ? this._activeCourses : (Array.isArray(data.courses) ? data.courses : []))
 
-    // 表头：周一~周日 + 日期，今天高亮
+    // 表头：周一~周日 + 日期（无 startDate 时仅显示星期，不高亮今天）
     const days = []
-    for (let d = 1; d <= 7; d++) {
-      const dt = new Date(start + 'T00:00:00')
-      dt.setDate(dt.getDate() + (week - 1) * 7 + (d - 1))
-      const dateStr = fmtDate(dt)
-      days.push({
-        label: WEEKDAY_HEAD[d - 1],
-        date: `${pad2(dt.getMonth() + 1)}/${pad2(dt.getDate())}`,
-        dateStr,
-        isToday: dateStr === this.data.today,
-      })
+    for (var d = 1; d <= 7; d++) {
+      if (start) {
+        var dt = new Date(start + 'T00:00:00')
+        dt.setDate(dt.getDate() + (week - 1) * 7 + (d - 1))
+        var dateStr = fmtDate(dt)
+        days.push({
+          label: WEEKDAY_HEAD[d - 1],
+          date: pad2(dt.getMonth() + 1) + '/' + pad2(dt.getDate()),
+          dateStr: dateStr,
+          isToday: dateStr === this.data.today,
+        })
+      } else {
+        days.push({
+          label: WEEKDAY_HEAD[d - 1],
+          date: '',
+          dateStr: '',
+          isToday: false,
+        })
+      }
     }
 
     // 课程卡（绝对定位，跨节次悬浮；携带详情弹层所需字段）
     const cols = [[], [], [], [], [], [], []]
     const seen = new Set()
     // courses 为空/缺失时正常渲染空网格，不报错
-    ;(Array.isArray(data.courses) ? data.courses : []).forEach((c) => {
+    courseList.forEach((c) => {
       if (!c) return
       const dayIdx = (c.day || 1) - 1
       if (dayIdx < 0 || dayIdx > 6) return
@@ -320,9 +384,40 @@ Page({
   },
 
   onBackToday() {
-    if (this.data.activeWeek !== this.data.actualWeek) {
+    if (this.data.actualWeek > 0 && this.data.activeWeek !== this.data.actualWeek) {
       this.setData({ activeWeek: this.data.actualWeek })
       this.buildGrid()
+    }
+  },
+
+  // ── 课表网格左右滑动切周 ──
+  onTimetableTouchStart(e) {
+    var t = e && e.changedTouches && e.changedTouches[0]
+    if (!t) return
+    this._touchStartX = t.clientX
+    this._touchStartY = t.clientY
+  },
+
+  onTimetableTouchEnd(e) {
+    var t = e && e.changedTouches && e.changedTouches[0]
+    if (!t || this._touchStartX === undefined) return
+    var dx = t.clientX - this._touchStartX
+    var dy = t.clientY - this._touchStartY
+    this._touchStartX = undefined
+    this._touchStartY = undefined
+    if (Math.abs(dx) < 60 || Math.abs(dx) <= Math.abs(dy) * 1.5) return
+    if (dx < 0) {
+      if (this.data.activeWeek >= this.data.totalWeeks) {
+        wx.showToast({ title: '已是最后一周', icon: 'none' })
+        return
+      }
+      this.onWeekPlus()
+    } else {
+      if (this.data.activeWeek <= 1) {
+        wx.showToast({ title: '已是第1周', icon: 'none' })
+        return
+      }
+      this.onWeekMinus()
     }
   },
 

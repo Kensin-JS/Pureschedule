@@ -100,6 +100,8 @@ const TERM_BODY = 'xnm=' + encodeURIComponent(String(build.CURRENT_TERM.xnmc || 
 const TIMEOUT = 10000 // 单请求 10s（登录链路之外的落地 GET、数据端点等常规一跳）
 const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码接口偶发超过 10s，给到 20s
 const LOGIN_TIMEOUT = 20000 // 登录链路两跳（GET 登录页 / POST 登录）：腾讯云出口到教务 CAS 偶发 >10s（实测 11.2s），给到 20s
+const JW_HOME_TIMEOUT = 12000 // 教务首页单次超时 12s（便于总预算内最多尝试 3 次）
+const JW_HOME_MAX_RETRIES = 2 // 教务首页最多重试 2 次（首试 + 2 次重试）
 const JW_RETRY_DELAY_MS = Math.max(0, parseInt(process.env.KB_JW_RETRY_DELAY_MS || '1500', 10) || 0)
 const MAX_REDIRECTS = 15
 // 总时长护栏：平台会硬杀（config.json timeout=60），所以自己先在 50s 处抛可读错误，
@@ -495,31 +497,39 @@ function isGatewayBusyPage(res) {
 
 /**
  * 进入教务首页（经 wfw 代理，带 Referer: WFW_REFERER）以领取 urlss/urlss_jw 等路由 cookie；
- * 若第 1 次失败或命中网关短暂繁忙页且预算充足（<35s），等待 JW_RETRY_DELAY_MS 后自动重试 1 次。
+ * 单次超时 JW_HOME_TIMEOUT(12s)，若失败或命中网关短暂繁忙页且预算充足（<36s），最多重试 JW_HOME_MAX_RETRIES(2) 次。
  */
 async function enterJwHome(jar, budget) {
   let res = null
   let firstHops = null
   let retried = false
-  try {
-    res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, LOGIN_TIMEOUT)
-  } catch (e) {
-    console.warn('[getSchedule] 教务首页落地 GET 失败：' + ((e && e.message) || ''))
-  }
-  if ((!res || isGatewayBusyPage(res)) && (!budget || budget.elapsed() < 35000)) {
-    retried = true
-    firstHops = res ? res.hopTrail : []
-    if (JW_RETRY_DELAY_MS > 0) {
-      await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
+  let retryCount = 0
+  let timedOut = false
+  for (let attempt = 0; attempt <= JW_HOME_MAX_RETRIES; attempt++) {
+    if (attempt > 0) {
+      if (budget && budget.elapsed() >= 36000) break
+      retried = true
+      retryCount = attempt
+      if (JW_RETRY_DELAY_MS > 0) {
+        await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
+      }
+      if (budget) budget.check()
     }
-    if (budget) budget.check()
     try {
-      res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, LOGIN_TIMEOUT)
+      res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, JW_HOME_TIMEOUT)
     } catch (e) {
-      console.warn('[getSchedule] 教务首页落地重试 GET 失败：' + ((e && e.message) || ''))
+      res = null
+      const msg = String((e && e.message) || '')
+      if (/超时|timeout|ECONNABORTED/i.test(msg)) timedOut = true
+      console.warn('[getSchedule] 教务首页落地 GET 失败(第' + (attempt + 1) + '次)：' + msg)
+    }
+    if (attempt === 0) firstHops = res ? res.hopTrail : []
+    if (res && !isGatewayBusyPage(res)) {
+      timedOut = false
+      break
     }
   }
-  return { landing: res, retried: retried, firstHops: firstHops }
+  return { landing: res, retried: retried, retryCount: retryCount, firstHops: firstHops, timedOut: timedOut }
 }
 
 /**
@@ -1089,16 +1099,20 @@ async function submitMfaCode(jar, page, code, trustDevice, budget) {
     jwLandingTrail: landing ? landing.cookieTrail : [],
     jwLandingHops: landing ? landing.hopTrail : [],
     jwRetried: !!jwStep.retried,
+    jwRetryCount: jwStep.retryCount || 0,
+    jwTimedOut: !!jwStep.timedOut,
     jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
   })
   if (jwStep.retried) {
     diag.jwFirstHops = jwStep.firstHops || []
   }
   console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+  const failInfo = resolveProbeFailMessage(landing, probe.status, true)
+  if (failInfo.blocked) diag.jwBlocked = true
   return {
     ok: false,
     jar: jar,
-    msg: '二次认证已通过但未能建立会话（探针 HTTP ' + probe.status + '）',
+    msg: failInfo.msg,
     diag: diag,
   }
 }
@@ -1208,8 +1222,11 @@ function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 200)
-  // 「你好，xx」整段替换成「你好，***」，避免把用户姓名带进诊断
-  visibleHead = visibleHead.replace(/你好，[^，。！？；\s]*/g, '你好，***')
+  // 「你好，xx」/「xx同学」/「欢迎xx」脱敏，避免把用户姓名带进诊断
+  visibleHead = visibleHead
+    .replace(/你好[，,：:\s]*[^，,。！？；:\s]*/g, '你好，***')
+    .replace(/[^\s，,。！？；:：]{1,8}同学/g, '***同学')
+    .replace(/欢迎[您你]?[，,：:\s]*[^\s，,。！？；:：]{1,8}/g, '欢迎***')
   return {
     len: src.length,
     title: title,
@@ -1224,6 +1241,62 @@ function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
       ? String(landingUrl).replace(/[?&](ticket|ST|TGT)=[^&]*/gi, '').slice(0, 120)
       : '',
     setCookieOnPost: setCookieNames || [],
+  }
+}
+
+/**
+ * 检测教务首页 HTML 是否包含强制确认拦截（课程未通过通知、教学评价未完成、强制改密等）。
+ * 命中时返回清晰中文引导，未命中返回空串。
+ */
+function detectJwBlockMessage(html) {
+  const plain = String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!plain) return ''
+  if (/有课程未通过|请点击查看详情并确认|确认后方可进行后续操作/.test(plain)) {
+    return '教务系统提示有待确认事项（如「课程未通过」通知），请先在浏览器登录教务系统点击「已阅读/确认」后再回来同步'
+  }
+  if (/教学评价|评教未完成|请先完成评价|学生评价/.test(plain) && /未完成|请先|必须|确认/.test(plain)) {
+    return '教务系统要求先完成教学评价，请先在浏览器登录教务系统完成评教后再回来同步'
+  }
+  if (/密码强度|修改密码|重置密码|弱密码/.test(plain) && /必须|请先|方可/.test(plain)) {
+    return '教务系统要求先修改密码，请先在浏览器登录教务系统处理后再回来同步'
+  }
+  return ''
+}
+
+/** 按优先级生成探针失败时的用户提示文案 */
+function resolveProbeFailMessage(landing, probeStatus, isMfa) {
+  const blockedMsg = detectJwBlockMessage(landing && landing.data)
+  if (blockedMsg) return { msg: blockedMsg, blocked: true }
+  if (!landing) {
+    return {
+      msg: isMfa
+        ? '二次认证已通过，但教务系统当前响应超时，请稍后重试'
+        : '登录已通过，但教务系统当前响应超时，请稍后重试',
+      blocked: false,
+    }
+  }
+  if (landing.status === 200 && /教学管理信息服务平台/.test(String(landing.data || ''))) {
+    return {
+      msg: '已登录教务，但教务系统拦截了数据访问（可能有待确认通知或未完成评教），请先在浏览器登录教务系统查看后再试',
+      blocked: true,
+    }
+  }
+  if (landing.data && looksLikeLoginForm(landing.data)) {
+    return {
+      msg: '登录未生效（教务网关返回了登录页），请稍后重试',
+      blocked: false,
+    }
+  }
+  return {
+    msg: isMfa
+      ? '二次认证已通过但未能建立会话（探针 HTTP ' + probeStatus + '）'
+      : '登录后未能建立会话（探针 HTTP ' + probeStatus + '）',
+    blocked: false,
   }
 }
 
@@ -1299,7 +1372,7 @@ async function probeSession(jar, budget, landingBody, landingUrl) {
  * 完整登录：GET 登录页 → 加密密码 → POST → 手动跟 302。
  * 返回 { ok, message, jar, needCaptcha }
  */
-async function casLogin(username, password, budget, mfaCtx) {
+async function casLogin(username, password, budget, mfaCtx, _retryAttempt) {
   const jar = createJar()
 
   // 优先走 JW_HOME 入口：实测匿名 GET https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/ 会直接返回
@@ -1366,6 +1439,24 @@ async function casLogin(username, password, budget, mfaCtx) {
   const jarAfterPost = jar.names().map(function (n) {
     return { name: n, len: String(snapAfterPost[n] == null ? '' : snapAfterPost[n]).length }
   })
+  // 网关 5xx / 繁忙页（如短暂 HTTP 502）：绝不能误判成「登录成功」继续跑 enterJwHome -> 探针 901；
+  // 预算充足时等 JW_RETRY_DELAY_MS 自动用新 jar 重试 1 次，仍失败直接给清晰提示。
+  if (landed.status >= 500 || isGatewayBusyPage(landed)) {
+    console.warn('[getSchedule] CAS 登录 POST 命中网关异常（HTTP ' + landed.status + '，attempt=' + (_retryAttempt || 0) + '）')
+    if (!_retryAttempt && (!budget || budget.elapsed() < 20000)) {
+      if (JW_RETRY_DELAY_MS > 0) {
+        await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
+      }
+      if (budget) budget.check()
+      return await casLogin(username, password, budget, mfaCtx, 1)
+    }
+    return {
+      ok: false,
+      message: '统一认证网关短暂繁忙（HTTP ' + landed.status + '），请稍后重试',
+      jar: jar,
+      needCaptcha: false,
+    }
+  }
   const body = typeof landed.data === 'string' ? landed.data : ''
   const errMsg = extractLoginError(body)
 
@@ -1429,15 +1520,19 @@ async function casLogin(username, password, budget, mfaCtx) {
     jwLandingTrail: jwLanding ? jwLanding.cookieTrail : [],
     jwLandingHops: jwLanding ? jwLanding.hopTrail : [],
     jwRetried: !!jwStep.retried,
+    jwRetryCount: jwStep.retryCount || 0,
+    jwTimedOut: !!jwStep.timedOut,
     jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
   })
   if (jwStep.retried) {
     diag.jwFirstHops = jwStep.firstHops || []
   }
   console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+  const failInfo = resolveProbeFailMessage(jwLanding, probe.status, false)
+  if (failInfo.blocked) diag.jwBlocked = true
   return {
     ok: false,
-    message: '登录后未能建立会话（探针 HTTP ' + probe.status + '）',
+    message: failInfo.msg,
     jar: jar,
     needCaptcha: false,
     diag: diag,
@@ -1665,6 +1760,300 @@ async function handleMfaAction(action, ev, username, password) {
   }
 }
 
+/** 拉取 CAS 图形验证码（arraybuffer → data:image/jpeg;base64,...），供用户人工看图输入 */
+async function fetchCaptchaImage(jar, budget, referer) {
+  const url = CAS_BASE + '/getCaptcha.htl?' + Date.now()
+  let res
+  try {
+    res = await axios.request({
+      url: url,
+      method: 'GET',
+      timeout: LOGIN_TIMEOUT,
+      maxRedirects: 0,
+      validateStatus: function () { return true },
+      responseType: 'arraybuffer',
+      headers: {
+        'User-Agent': UA,
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Referer': referer || CAS_LOGIN_PAGE,
+        'Cookie': jar ? jar.header(url) : '',
+      },
+    })
+  } catch (e) {
+    throw new Error('获取图形验证码失败：' + ((e && e.message) || '网络异常'))
+  }
+  if (budget) budget.check()
+  if (jar && res.headers && res.headers['set-cookie']) {
+    jar.update(res.headers['set-cookie'])
+  }
+  if (!res || res.status !== 200 || !res.data) {
+    throw new Error('获取图形验证码失败（HTTP ' + (res ? res.status : 0) + '）')
+  }
+  const buf = Buffer.isBuffer(res.data) ? res.data : Buffer.from(res.data)
+  return 'data:image/jpeg;base64,' + buf.toString('base64')
+}
+
+/** 构造验证码登录票据（仅含表单隐藏域与脱敏 cookie 快照，绝不含手机号或验证码） */
+function buildSmsTicket(jar, lt, execution, landingUrl) {
+  return encryptMfaTicket({
+    kind: 'sms',
+    lt: lt || '',
+    execution: execution || 'e1s1',
+    landingUrl: landingUrl || CAS_LOGIN_PAGE,
+    cookies: cookieSnapshot(jar),
+    cookieEntries: jar.toEntries(),
+    issuedAt: Date.now(),
+  })
+}
+
+/**
+ * 验证码登录三段式 action 处理：smsInit / smsSend / smsLogin。
+ * 图形验证码由用户在小程序端自行辨认并输入，云函数只做透明会话中转。
+ */
+async function handleSmsAction(action, ev) {
+  try {
+    const budget = createBudget(TOTAL_TIMEOUT)
+
+    if (action === 'smsInit') {
+      const jar = createJar()
+      let page = null
+      let fields = null
+      try {
+        const jwEntry = await getPage(JW_HOME, jar, undefined, budget, LOGIN_TIMEOUT)
+        if (jwEntry && jwEntry.status === 200 && typeof jwEntry.data === 'string') {
+          const parsed = parseLoginFields(jwEntry.data)
+          if (parsed && parsed.execution) {
+            page = jwEntry
+            fields = parsed
+          }
+        }
+      } catch (e) {
+        console.warn('[getSchedule] smsInit JW_HOME 失败，回落 CAS 登录页：' + ((e && e.message) || ''))
+      }
+      if (!page) {
+        page = await getPage(CAS_LOGIN_PAGE, jar, undefined, budget, LOGIN_TIMEOUT)
+        if (page.status !== 200) {
+          return { code: -1, msg: '教务登录页无法访问(HTTP ' + page.status + ')，请稍后重试' }
+        }
+        fields = parseLoginFields(typeof page.data === 'string' ? page.data : '')
+      }
+      const landingUrl = (page && page.url) || CAS_LOGIN_PAGE
+      const captchaImage = await fetchCaptchaImage(jar, budget, landingUrl)
+      const smsTicket = buildSmsTicket(jar, fields && fields.lt, fields && fields.execution, landingUrl)
+      return {
+        code: 0,
+        msg: 'ok',
+        data: {
+          captchaImage: captchaImage,
+          smsTicket: smsTicket,
+        },
+      }
+    }
+
+    if (action === 'smsSend') {
+      const mobile = String(ev.mobile || '').trim()
+      const captcha = String(ev.captcha || '').trim()
+      if (!mobile) return { code: -1, msg: '请输入手机号或学号' }
+      if (!captcha) return { code: -1, msg: '请输入图形验证码' }
+      const ticket = decryptMfaTicket(ev.smsTicket)
+      if (!ticket || ticket.kind !== 'sms') {
+        return { code: -1, msg: '验证码会话已过期，请刷新图形验证码重试' }
+      }
+      const jar = restoreJar(ticket.cookies, ticket.cookieEntries)
+      const form = 'mobile=' + encodeURIComponent(mobile) + '&captcha=' + encodeURIComponent(captcha)
+      const res = await postForm(CAS_BASE + '/dynamicCode/getDynamicCode.htl', form, jar, budget, ticket.landingUrl || CAS_LOGIN_PAGE, MFA_TIMEOUT)
+      if (res.status !== 200) {
+        return { code: -1, msg: '短信验证码发送失败（HTTP ' + res.status + '）' }
+      }
+      const payload = parseJsonBody(res.data)
+      if (!payload || typeof payload !== 'object') {
+        return { code: -1, msg: '短信验证码发送失败，教务未返回有效响应' }
+      }
+      const c = String(payload.code || '')
+      const msg = String(payload.message || payload.msg || '').trim()
+      const waitSec = Number(payload.time) > 0 ? Number(payload.time) : 0
+      if (c === 'success') {
+        const nextTicket = buildSmsTicket(jar, ticket.lt, ticket.execution, ticket.landingUrl)
+        return {
+          code: 0,
+          msg: msg || '短信验证码已发送',
+          data: {
+            smsTicket: nextTicket,
+            retryAfterSec: waitSec || 120,
+          },
+        }
+      }
+      if (c === 'timeExpire') {
+        const nextTicket = buildSmsTicket(jar, ticket.lt, ticket.execution, ticket.landingUrl)
+        return {
+          code: 1001,
+          msg: msg || '发送过于频繁，请稍后再试',
+          data: {
+            rateLimited: true,
+            retryAfterSec: waitSec || 60,
+            smsTicket: nextTicket,
+          },
+        }
+      }
+      // captchaError 或其他错误：自动刷新一张新图形验证码方便用户重输
+      let freshImg = ''
+      try {
+        freshImg = await fetchCaptchaImage(jar, budget, ticket.landingUrl || CAS_LOGIN_PAGE)
+      } catch (e) { /* 刷新失败不影响错误提示 */ }
+      const nextTicket = buildSmsTicket(jar, ticket.lt, ticket.execution, ticket.landingUrl)
+      return {
+        code: -1,
+        msg: msg || (c === 'captchaError' ? '图形验证码错误，请重新输入' : '短信验证码发送失败，请重试'),
+        data: {
+          captchaError: c === 'captchaError',
+          captchaImage: freshImg,
+          smsTicket: nextTicket,
+        },
+      }
+    }
+
+    if (action === 'smsLogin') {
+      const mobile = String(ev.mobile || '').trim()
+      const captcha = String(ev.captcha || '').trim()
+      const dynamicCode = String(ev.dynamicCode || '').trim()
+      if (!mobile) return { code: -1, msg: '请输入手机号或学号' }
+      if (!captcha) return { code: -1, msg: '请输入图形验证码' }
+      if (!dynamicCode) return { code: -1, msg: '请输入短信验证码' }
+      const ticket = decryptMfaTicket(ev.smsTicket)
+      if (!ticket || ticket.kind !== 'sms') {
+        return { code: -1, msg: '验证码会话已过期，请刷新图形验证码重试' }
+      }
+      const jar = restoreJar(ticket.cookies, ticket.cookieEntries)
+      const form = [
+        'username=' + encodeURIComponent(mobile),
+        'captcha=' + encodeURIComponent(captcha),
+        'dynamicCode=' + encodeURIComponent(dynamicCode),
+        '_eventId=submit',
+        'cllt=dynamicLogin',
+        'dllt=generalLogin',
+        'lt=' + encodeURIComponent(ticket.lt || ''),
+        'execution=' + encodeURIComponent(ticket.execution || 'e1s1'),
+      ].join('&')
+      const landed = await followRedirects(CAS_LOGIN_POST, {
+        jar: jar,
+        method: 'POST',
+        data: form,
+        budget: budget,
+        timeoutMs: LOGIN_TIMEOUT,
+        headers: {
+          'User-Agent': UA,
+          'Accept': HTML_ACCEPT,
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'Referer': ticket.landingUrl || CAS_LOGIN_PAGE,
+        },
+      })
+      if (landed.status >= 500 || isGatewayBusyPage(landed)) {
+        console.warn('[getSchedule] smsLogin POST 命中网关异常（HTTP ' + landed.status + '）')
+        return {
+          code: -1,
+          msg: '统一认证网关短暂繁忙（HTTP ' + landed.status + '），请稍后重试',
+        }
+      }
+      const body = typeof landed.data === 'string' ? landed.data : ''
+      const errMsg = extractLoginError(body)
+
+      // 极少数场景仍落入二次认证页：复用 MFA 发码与票据机制
+      const reAuthPage = parseReAuthPage(body)
+      if (reAuthPage) {
+        budget.check()
+        const sent = await sendMfaCode(jar, reAuthPage, budget)
+        const mfaTicket = encryptMfaTicket({
+          reAuthType: reAuthPage.reAuthType,
+          isMultifactor: reAuthPage.isMultifactor,
+          isSleepAccount: reAuthPage.isSleepAccount,
+          service: reAuthPage.service,
+          reAuthUserId: reAuthPage.reAuthUserId,
+          cookies: cookieSnapshot(jar),
+          cookieEntries: jar.toEntries(),
+          issuedAt: Date.now(),
+        })
+        if (!sent.ok && !sent.rateLimited) {
+          return { code: -1, msg: sent.msg }
+        }
+        const mfaData = {
+          mfa: true,
+          reAuthType: reAuthPage.reAuthType,
+          isSleepAccount: reAuthPage.isSleepAccount,
+          mfaTicket: mfaTicket,
+          rateLimited: sent.rateLimited === true,
+        }
+        if (sent.rateLimited) mfaData.retryAfterSec = sent.retryAfterSec
+        return {
+          code: 1001,
+          msg: sent.rateLimited
+            ? '验证码发送过于频繁，请等待 ' + sent.retryAfterSec + ' 秒后点「重发」'
+            : sent.hint,
+          data: mfaData,
+        }
+      }
+
+      if (looksLikeLoginForm(body) || errMsg) {
+        const nextFields = parseLoginFields(body)
+        let freshImg = ''
+        try {
+          freshImg = await fetchCaptchaImage(jar, budget, ticket.landingUrl || CAS_LOGIN_PAGE)
+        } catch (e) { /* 刷新失败不影响错误提示 */ }
+        const nextTicket = buildSmsTicket(
+          jar,
+          (nextFields && nextFields.lt) || ticket.lt,
+          (nextFields && nextFields.execution) || ticket.execution,
+          ticket.landingUrl
+        )
+        return {
+          code: -1,
+          msg: errMsg || '验证码错误或已过期，请重试',
+          data: {
+            captchaImage: freshImg,
+            smsTicket: nextTicket,
+          },
+        }
+      }
+
+      const jwStep = await enterJwHome(jar, budget)
+      const jwLanding = jwStep.landing
+      const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '')
+      if (probe.ok && !probe.fallback) {
+        return await fetchAndBuild(jar, budget, '', probe.payload)
+      }
+      if (probe.ok && probe.fallback) {
+        return await fetchAndBuild(jar, budget, '', null)
+      }
+      const diag = Object.assign({}, probe.diag, {
+        postHops: landed ? landed.hopTrail : [],
+        jwLandingStatus: jwLanding ? jwLanding.status : 0,
+        jwLandingTrail: jwLanding ? jwLanding.cookieTrail : [],
+        jwLandingHops: jwLanding ? jwLanding.hopTrail : [],
+        jwRetried: !!jwStep.retried,
+        jwRetryCount: jwStep.retryCount || 0,
+        jwTimedOut: !!jwStep.timedOut,
+        jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
+      })
+      if (jwStep.retried) diag.jwFirstHops = jwStep.firstHops || []
+      const failInfo = resolveProbeFailMessage(jwLanding, probe.status, false)
+      if (failInfo.blocked) diag.jwBlocked = true
+      console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+      return {
+        code: -1,
+        msg: failInfo.msg,
+        data: { diag: diag },
+      }
+    }
+
+    return { code: -1, msg: '不支持的验证码操作：' + action }
+  } catch (err) {
+    const msg = safeMessage(err, '')
+    console.error('[getSchedule] 验证码登录失败:', msg)
+    return { code: -1, msg: msg }
+  }
+}
+
 exports.main = async function (event, context) {
   const ev = event || {}
   // 入参以 {action:'sync'} 为准；兼容只传 {kind:'schedule'} 的旧调用（仍返回全量四类，前端自取所需键）
@@ -1682,13 +2071,18 @@ exports.main = async function (event, context) {
     })
   }
 
+  // 验证码登录三段式：smsInit / smsSend / smsLogin
+  if (action === 'smsInit' || action === 'smsSend' || action === 'smsLogin') {
+    return await handleSmsAction(action, ev)
+  }
+
   // 二次认证三段式：prelogin / mfaLogin / resendMfa
   if (action === 'prelogin' || action === 'mfaLogin' || action === 'resendMfa') {
     return await handleMfaAction(action, ev, username, password)
   }
 
   if (action !== 'sync') {
-    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/prelogin/mfaLogin/resendMfa）' }
+    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/prelogin/mfaLogin/resendMfa/smsInit/smsSend/smsLogin）' }
   }
   if (!username || !password) {
     // 兼容旧前端只传 {kind} 的调用：给出可操作提示，而不是含糊的「失败」
@@ -1752,6 +2146,10 @@ exports._internal = {
   restoreJar: restoreJar,
   fetchAndBuild: fetchAndBuild,
   handleMfaAction: handleMfaAction,
+  handleSmsAction: handleSmsAction,
+  enterJwHome: enterJwHome,
+  detectJwBlockMessage: detectJwBlockMessage,
+  buildLandingDiag: buildLandingDiag,
   AUTH_CODE_TYPE_MAP: AUTH_CODE_TYPE_MAP,
   REAUTH_TYPE_NAMES: REAUTH_TYPE_NAMES,
   MFA_TICKET_TTL: MFA_TICKET_TTL,

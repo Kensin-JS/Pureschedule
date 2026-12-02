@@ -12,17 +12,26 @@ var sync = require('../../utils/sync.js')
 
 Page({
   data: {
+    loginMode: 'pwd', // 'pwd' 密码登录 | 'sms' 验证码登录
     username: '',
     password: '',
     captcha: '',
     needCaptcha: false, // 是否显示验证码区域（仅登录失败且 msg 提到验证码时置 true）
     captchaUrl: '', // base64 dataURL
-      mfaVisible: false, // 二次认证浮层是否显示
-      mfaHint: '', // 浮层提示文案（教务返回的 hint）
-      mfaCode: '', // 用户输入的验证码
-      mfaTicket: '', // 云函数下发的二次认证票据（内存暂存，用于重发/提交）
-      mfaRateLimited: false, // 发码被限流：浮层「重发」进入倒计时
-      mfaRetryAfter: 0, // 距可重发的剩余秒数（>0 时「重发」显示倒计时）
+    smsMobile: '',
+    smsCaptcha: '',
+    smsCode: '',
+    smsTicket: '',
+    smsCaptchaImg: '',
+    smsCaptchaLoading: false,
+    smsSending: false,
+    smsCountdown: 0,
+    mfaVisible: false, // 二次认证浮层是否显示
+    mfaHint: '', // 浮层提示文案（教务返回的 hint）
+    mfaCode: '', // 用户输入的验证码
+    mfaTicket: '', // 云函数下发的二次认证票据（内存暂存，用于重发/提交）
+    mfaRateLimited: false, // 发码被限流：浮层「重发」进入倒计时
+    mfaRetryAfter: 0, // 距可重发的剩余秒数（>0 时「重发」显示倒计时）
     loading: false, // 登录中
     syncing: false, // 同步中
     statusText: '', // 底部状态行
@@ -52,9 +61,211 @@ Page({
   },
 
   onUnload: function () {
-    // 页面销毁时清内存中的密码引用（输入框数据随页面实例释放）
-      this.stopMfaCountdown()
-      this.setData({ password: '', captcha: '', mfaCode: '', mfaTicket: '' })
+    // 页面销毁时清内存中的密码、验证码及定时器引用
+    this.stopMfaCountdown()
+    this.stopSmsCountdown()
+    this.setData({
+      password: '',
+      captcha: '',
+      mfaCode: '',
+      mfaTicket: '',
+      smsMobile: '',
+      smsCaptcha: '',
+      smsCode: '',
+      smsTicket: '',
+      smsCaptchaImg: '',
+    })
+  },
+
+  onSwitchLoginMode: function (e) {
+    var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
+    if (mode !== 'pwd' && mode !== 'sms') return
+    if (mode === this.data.loginMode) return
+    this.setData({ loginMode: mode, statusText: '' })
+    if (mode === 'sms' && !this.data.smsCaptchaImg && !this.data.smsCaptchaLoading) {
+      this.loadSmsCaptcha()
+    }
+  },
+
+  onSmsMobileInput: function (e) { this.setData({ smsMobile: e.detail.value }) },
+  onSmsCaptchaInput: function (e) { this.setData({ smsCaptcha: e.detail.value }) },
+  onSmsCodeInput: function (e) { this.setData({ smsCode: e.detail.value }) },
+
+  onRefreshSmsCaptcha: function () {
+    if (this.data.smsCaptchaLoading) return
+    this.loadSmsCaptcha()
+  },
+
+  loadSmsCaptcha: function () {
+    var that = this
+    that.setData({ smsCaptchaLoading: true })
+    sync.smsInitViaCloud().then(function (r) {
+      if (!r || !r.ok || !r.data) {
+        that.setData({
+          smsCaptchaLoading: false,
+          statusText: (r && r.msg) || '获取图形验证码失败，请点图片重试',
+        })
+        return
+      }
+      that.setData({
+        smsCaptchaLoading: false,
+        smsCaptchaImg: r.data.captchaImage || '',
+        smsTicket: r.data.smsTicket || '',
+        smsCaptcha: '',
+      })
+    }).catch(function () {
+      that.setData({ smsCaptchaLoading: false, statusText: '获取图形验证码失败，请重试' })
+    })
+  },
+
+  startSmsCountdown: function (sec) {
+    var that = this
+    var s = Number(sec) > 0 ? Number(sec) : 120
+    that.stopSmsCountdown()
+    that.setData({ smsCountdown: s })
+    that._smsTimer = setInterval(function () {
+      var left = Math.max(0, Number(that.data.smsCountdown || 0) - 1)
+      that.setData({ smsCountdown: left })
+      if (left <= 0) {
+        that.stopSmsCountdown()
+      }
+    }, 1000)
+  },
+
+  stopSmsCountdown: function () {
+    if (this._smsTimer) {
+      clearInterval(this._smsTimer)
+      this._smsTimer = null
+    }
+  },
+
+  onSendSmsCode: function () {
+    var that = this
+    if (that.data.smsSending || that.data.smsCountdown > 0 || that.data.loading) return
+    var mobile = (that.data.smsMobile || '').trim()
+    var captcha = (that.data.smsCaptcha || '').trim()
+    var ticket = that.data.smsTicket || ''
+    if (!mobile) { wx.showToast({ title: '请输入手机号/学号', icon: 'none' }); return }
+    if (!captcha) { wx.showToast({ title: '请输入图形验证码', icon: 'none' }); return }
+    if (!ticket) {
+      wx.showToast({ title: '请先加载图形验证码', icon: 'none' })
+      that.loadSmsCaptcha()
+      return
+    }
+    that.setData({ smsSending: true, statusText: '正在发送短信验证码…' })
+    sync.smsSendViaCloud(mobile, captcha, ticket).then(function (r) {
+      that.setData({ smsSending: false })
+      if (r && r.ok) {
+        var d = r.data || {}
+        that.setData({
+          smsTicket: d.smsTicket || ticket,
+          statusText: r.msg || '短信验证码已发送，请查收短信',
+        })
+        that.startSmsCountdown(d.retryAfterSec || 120)
+        wx.showToast({ title: '验证码已发送', icon: 'success' })
+        return
+      }
+      var errData = (r && r.data) || {}
+      var patch = { statusText: (r && r.msg) || '短信验证码发送失败' }
+      if (errData.smsTicket) patch.smsTicket = errData.smsTicket
+      if (errData.captchaImage) {
+        patch.smsCaptchaImg = errData.captchaImage
+        patch.smsCaptcha = ''
+      }
+      that.setData(patch)
+      if (r && r.rateLimited) {
+        that.startSmsCountdown(errData.retryAfterSec || 60)
+      }
+      wx.showToast({ title: '发送失败', icon: 'none' })
+    }).catch(function () {
+      that.setData({ smsSending: false, statusText: '短信验证码发送失败，请重试' })
+      wx.showToast({ title: '发送失败', icon: 'none' })
+    })
+  },
+
+  handleSyncResult: function (r) {
+    var that = this
+    if (!r || !r.ok) {
+      var msg = (r && r.msg) || '同步失败，请重试'
+      var errData = (r && r.data) || {}
+      var patch = { loading: false, statusText: msg, mfaCode: '', mfaTicket: '' }
+      if (errData.smsTicket) patch.smsTicket = errData.smsTicket
+      if (errData.captchaImage) {
+        patch.smsCaptchaImg = errData.captchaImage
+        patch.smsCaptcha = ''
+      }
+      that.setData(patch)
+      wx.showToast({ title: '同步失败', icon: 'none', duration: 3000 })
+      if (that.data.loginMode === 'pwd' && /验证码/.test(msg)) {
+        that.setData({ needCaptcha: true })
+        that.refreshCaptcha()
+      }
+      return
+    }
+    var degraded = (r && r.degraded) || (r && r.data && r.data.degraded) || {}
+    var degradedParts = []
+    if (degraded.grades) degradedParts.push('成绩')
+    if (degraded.exams) degradedParts.push('考试')
+    var clearPatch = {
+      loading: false,
+      syncing: false,
+      password: '',
+      captcha: '',
+      mfaCode: '',
+      mfaTicket: '',
+      smsMobile: '',
+      smsCaptcha: '',
+      smsCode: '',
+      smsTicket: '',
+      smsCaptchaImg: '',
+    }
+    that.stopSmsCountdown()
+    if (degradedParts.length) {
+      clearPatch.statusText = '同步完成（' + that.fmtCount(r.data) + '）；'
+        + degradedParts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试'
+      that.setData(clearPatch)
+      wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
+      setTimeout(function () {
+        wx.navigateBack({
+          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+        })
+      }, 3000)
+      return
+    }
+    clearPatch.statusText = '同步完成（' + that.fmtCount(r.data) + '）'
+    that.setData(clearPatch)
+    wx.showToast({ title: '同步完成', icon: 'success' })
+    setTimeout(function () {
+      wx.navigateBack({
+        fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+      })
+    }, 800)
+  },
+
+  onSmsLoginTap: function () {
+    var that = this
+    var mobile = (that.data.smsMobile || '').trim()
+    var captcha = (that.data.smsCaptcha || '').trim()
+    var code = (that.data.smsCode || '').trim()
+    var ticket = that.data.smsTicket || ''
+    if (!mobile) { wx.showToast({ title: '请输入手机号/学号', icon: 'none' }); return }
+    if (!captcha) { wx.showToast({ title: '请输入图形验证码', icon: 'none' }); return }
+    if (!code) { wx.showToast({ title: '请输入短信验证码', icon: 'none' }); return }
+    if (!ticket) {
+      wx.showToast({ title: '请先刷新图形验证码', icon: 'none' })
+      that.loadSmsCaptcha()
+      return
+    }
+    that.setData({ loading: true, statusText: '正在通过验证码登录并同步数据…' })
+    sync.smsLoginViaCloud(mobile, captcha, code, ticket, function (hint, info) {
+      return that.askMfaCode(hint, info)
+    }).then(function (r) {
+      that.handleSyncResult(r)
+    }).catch(function (err) {
+      var msg = (err && err.message) || '同步失败'
+      that.setData({ loading: false, syncing: false, statusText: msg, mfaCode: '', mfaTicket: '' })
+      wx.showToast({ title: '同步失败，请重试', icon: 'none' })
+    })
   },
 
   onUsernameInput: function (e) { this.setData({ username: e.detail.value }) },
@@ -95,63 +306,18 @@ Page({
   onLoginTap: function () {
     var that = this
     if (that.data.loading || that.data.syncing) return
+    if (that.data.loginMode === 'sms') {
+      that.onSmsLoginTap()
+      return
+    }
     var username = that.data.username.trim()
     var password = that.data.password
     if (!username) { wx.showToast({ title: '请输入账号', icon: 'none' }); return }
     if (!password) { wx.showToast({ title: '请输入密码', icon: 'none' }); return }
-    // 注意：验证码 UI 仍保留（历史逻辑/兼容备用），但云函数链路由服务端直接登录，
-    // 不在这里强制校验验证码；若服务端确实要求验证码，会把原因放在返回的 msg 里。
 
     that.setData({ loading: true, statusText: '正在登录教务并抓取数据…' })
-      sync.syncViaCloudMfa(username, password, function (hint, info) { return that.askMfaCode(hint, info) }, function () { return that.resendMfa() }).then(function (r) {
-      if (!r || !r.ok) {
-        var msg = (r && r.msg) || '同步失败，请重试'
-        // 完整原因写进 statusText（页面底部状态行），toast 只放短文案，避免长文案被截断
-        that.setData({ loading: false, statusText: msg, mfaCode: '', mfaTicket: '' })
-        wx.showToast({ title: '同步失败', icon: 'none', duration: 3000 })
-        // 服务端提示需要验证码时，把验证码区域亮出来（用户可尝试刷新后重试）
-        if (/验证码/.test(msg)) {
-          that.setData({ needCaptcha: true })
-          that.refreshCaptcha()
-        }
-        return
-      }
-      // 降级标记：云函数返回 data.degraded = { grades, exams }。
-      // code=0 但某一类 true = 课表同步成功、成绩/考试端点抓取失败（该项已落盘 null）。
-      // 完整原因写进底部 statusText，toast 只放短文案（避免长文案被截断）。
-      var degraded = (r && r.degraded) || (r && r.data && r.data.degraded) || {}
-      var degradedParts = []
-      if (degraded.grades) degradedParts.push('成绩')
-      if (degraded.exams) degradedParts.push('考试')
-
-      if (degradedParts.length) {
-        that.setData({
-          loading: false,
-          syncing: false,
-          password: '',
-          captcha: '',
-          mfaCode: '',
-          mfaTicket: '',
-          statusText: '同步完成（' + that.fmtCount(r.data) + '）；'
-            + degradedParts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试',
-        })
-        wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
-        setTimeout(function () {
-          wx.navigateBack({
-            fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
-          })
-        }, 3000)
-        return
-      }
-
-      // 成功：立即清掉内存里的密码，再提示并返回
-      that.setData({ loading: false, syncing: false, password: '', captcha: '', mfaCode: '', mfaTicket: '', statusText: '同步完成（' + that.fmtCount(r.data) + '）' })
-      wx.showToast({ title: '同步完成', icon: 'success' })
-      setTimeout(function () {
-        wx.navigateBack({
-          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
-        })
-      }, 800)
+    sync.syncViaCloudMfa(username, password, function (hint, info) { return that.askMfaCode(hint, info) }, function () { return that.resendMfa() }).then(function (r) {
+      that.handleSyncResult(r)
     }).catch(function (err) {
       var msg = (err && err.message) || '同步失败'
       // 同上：完整错误信息留在 statusText，toast 用短文案

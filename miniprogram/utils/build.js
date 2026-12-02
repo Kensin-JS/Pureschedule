@@ -155,17 +155,35 @@ function semesterOf(termInfo) {
   return semester
 }
 
-/** 选课记录（N255010）→ schedule（只保留白名单字段，隐私字段进不来） */
-function buildSchedule(rawItems, termInfo) {
-  var allItems = itemsOf(rawItems)
-  var items = allItems.filter(function (it) {
-    return isCurrentTerm(it)
-  })
+/** 提取一条选课记录的规范化学年与学期元信息（缺失时返回 null） */
+function extractTermMeta(it) {
+  if (!it || typeof it !== 'object') return null
+  var rawYear = String(it.xnmc || '').trim()
+  var ym = /^(\d{4}-\d{4})/.exec(rawYear)
+  var yearText = ym ? ym[1] : ''
+  if (!yearText && it.xnm && /^\d{4}$/.test(String(it.xnm).trim())) {
+    var y0 = parseInt(String(it.xnm).trim(), 10)
+    yearText = y0 + '-' + (y0 + 1)
+  }
+  var rawTerm = String(it.xqmc || '').trim()
+  var tm = /^(\d+)/.exec(rawTerm)
+  var termStr = tm ? tm[1] : ''
+  if (!yearText || !termStr) return null
+  return {
+    key: yearText + '-' + termStr,
+    yearText: yearText,
+    termStr: termStr,
+    term: parseInt(termStr, 10) || 0,
+  }
+}
 
+/** 把一组选课记录转成白名单 courses / unscheduled 及最大周次 */
+function buildScheduleItems(list) {
   var courses = []
   var unscheduled = []
-  for (var i = 0; i < items.length; i++) {
-    var it = items[i]
+  var maxWeek = 0
+  for (var i = 0; i < list.length; i++) {
+    var it = list[i]
     var segs = parseSksj(it.sksj)
     var locs = String(it.jxdd || '').split(';').map(function (s) { return s.trim() }).filter(Boolean)
     var t = teacherOf(it.jsxx)
@@ -186,6 +204,11 @@ function buildSchedule(rawItems, termInfo) {
       continue
     }
     segs.forEach(function (seg, k) {
+      if (Array.isArray(seg.weeks)) {
+        for (var wi = 0; wi < seg.weeks.length; wi++) {
+          if (seg.weeks[wi] > maxWeek) maxWeek = seg.weeks[wi]
+        }
+      }
       courses.push(Object.assign({}, base, {
         day: seg.day,
         sectionStart: seg.start,
@@ -196,16 +219,57 @@ function buildSchedule(rawItems, termInfo) {
       }))
     })
   }
+  return { courses: courses, unscheduled: unscheduled, maxWeek: maxWeek }
+}
+
+/** 选课记录（N255010）→ schedule（只保留白名单字段，隐私字段进不来；附加全学期 terms 数组） */
+function buildSchedule(rawItems, termInfo) {
+  var allItems = itemsOf(rawItems)
+  var items = allItems.filter(function (it) {
+    return isCurrentTerm(it)
+  })
+  var sem = semesterOf(termInfo)
+  var curBuilt = buildScheduleItems(items)
+
+  // 按学年学期分组构建全量 terms（按学年倒序、学期倒序排列，100% 向后兼容顶层字段）
+  var groupMap = {}
+  for (var i = 0; i < allItems.length; i++) {
+    var meta = extractTermMeta(allItems[i])
+    if (!meta) continue
+    if (!groupMap[meta.key]) {
+      groupMap[meta.key] = { meta: meta, list: [] }
+    }
+    groupMap[meta.key].list.push(allItems[i])
+  }
+  var curKey = CURRENT_TERM.xnmc + '-' + CURRENT_TERM.xqmc
+  var terms = Object.keys(groupMap).map(function (k) {
+    var g = groupMap[k]
+    var isCur = g.meta.key === curKey
+    var built = isCur ? curBuilt : buildScheduleItems(g.list)
+    return {
+      key: g.meta.key,
+      yearText: g.meta.yearText,
+      term: g.meta.term,
+      name: g.meta.yearText + '学年第' + g.meta.termStr + '学期',
+      startDate: isCur ? sem.startDate : '',
+      totalWeeks: isCur ? sem.totalWeeks : (built.maxWeek >= 16 ? built.maxWeek : 19),
+      courses: built.courses,
+      unscheduled: built.unscheduled,
+    }
+  }).sort(function (a, b) {
+    return termOrder(b.yearText, b.term) - termOrder(a.yearText, a.term)
+  })
 
   return {
     schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     source: '小程序内登录教务直抓（选课记录 N255010），仅存本人课表',
-    semester: semesterOf(termInfo),
+    semester: sem,
     student: STUDENT,
     sectionTimes: SECTION_TIMES,
-    courses: courses,
-    unscheduled: unscheduled,
+    courses: curBuilt.courses,
+    unscheduled: curBuilt.unscheduled,
+    terms: terms,
   }
 }
 

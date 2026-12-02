@@ -156,16 +156,33 @@ function semesterOf(termInfo) {
   return semester;
 }
 
-/**
- * 选课记录 → schedule（只保留白名单字段，隐私字段进不来）；termInfo 为可选 N2154 真实学期信息。
- * 返回 { schedule, warnings }（warnings 仅用于 main 的汇总日志，不进 schedule 输出）。
- */
-function buildSchedule(rawItems, termInfo) {
-  const courses = [];   // 有固定上课时间/地点的课次（网格渲染数据源）
-  const unscheduled = []; // 无 sksj 的实践/实习环节（不在网格显示，仅存档）
-  let warnings = 0;
+function extractTermMeta(it) {
+  if (!it || typeof it !== 'object') return null;
+  const rawYear = String(it.xnmc || '').trim();
+  const ym = /^(\d{4}-\d{4})/.exec(rawYear);
+  let yearText = ym ? ym[1] : '';
+  if (!yearText && it.xnm && /^\d{4}$/.test(String(it.xnm).trim())) {
+    const y0 = parseInt(String(it.xnm).trim(), 10);
+    yearText = y0 + '-' + (y0 + 1);
+  }
+  const rawTerm = String(it.xqmc || '').trim();
+  const tm = /^(\d+)/.exec(rawTerm);
+  const termStr = tm ? tm[1] : '';
+  if (!yearText || !termStr) return null;
+  return {
+    key: yearText + '-' + termStr,
+    yearText,
+    termStr,
+    term: parseInt(termStr, 10) || 0,
+  };
+}
 
-  for (const it of rawItems) {
+function buildScheduleItems(list) {
+  const courses = [];
+  const unscheduled = [];
+  let warnings = 0;
+  let maxWeek = 0;
+  for (const it of list) {
     const segs = parseSksj(it.sksj);
     const locs = String(it.jxdd || '').split(';').map(s => s.trim()).filter(Boolean);
     const t = teacherOf(it.jsxx);
@@ -181,7 +198,6 @@ function buildSchedule(rawItems, termInfo) {
       classGroup: it.jxbzc || '',
       campus: it.xqhmc || '',
     };
-
     if (!segs.length) {
       unscheduled.push(Object.assign({}, base, { weeksText: it.qsjsz || '' }));
       continue;
@@ -191,6 +207,11 @@ function buildSchedule(rawItems, termInfo) {
       warnings++;
     }
     segs.forEach((seg, i) => {
+      if (Array.isArray(seg.weeks)) {
+        for (let wi = 0; wi < seg.weeks.length; wi++) {
+          if (seg.weeks[wi] > maxWeek) maxWeek = seg.weeks[wi];
+        }
+      }
       courses.push(Object.assign({}, base, {
         day: seg.day,
         sectionStart: seg.start,
@@ -201,19 +222,56 @@ function buildSchedule(rawItems, termInfo) {
       }));
     });
   }
+  return { courses, unscheduled, warnings, maxWeek };
+}
+
+/**
+ * 选课记录 → schedule（只保留白名单字段，隐私字段进不来）；termInfo 为可选 N2154 真实学期信息。
+ * 返回 { schedule, warnings }（warnings 仅用于 main 的汇总日志，不进 schedule 输出）。
+ */
+function buildSchedule(rawItems, termInfo) {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  const sem = semesterOf(termInfo);
+  const builtMain = buildScheduleItems(list);
+  const groupMap = {};
+  for (const it of list) {
+    const meta = extractTermMeta(it);
+    if (!meta) continue;
+    if (!groupMap[meta.key]) groupMap[meta.key] = { meta, list: [] };
+    groupMap[meta.key].list.push(it);
+  }
+  const curKey = CURRENT_TERM.xnmc + '-' + CURRENT_TERM.xqmc;
+  const terms = Object.keys(groupMap).map(function (k) {
+    const g = groupMap[k];
+    const isCur = g.meta.key === curKey;
+    const b = buildScheduleItems(g.list);
+    return {
+      key: g.meta.key,
+      yearText: g.meta.yearText,
+      term: g.meta.term,
+      name: g.meta.yearText + '学年第' + g.meta.termStr + '学期',
+      startDate: isCur ? sem.startDate : '',
+      totalWeeks: isCur ? sem.totalWeeks : (b.maxWeek >= 16 ? b.maxWeek : 19),
+      courses: b.courses,
+      unscheduled: b.unscheduled,
+    };
+  }).sort(function (a, b) {
+    return (parseInt(b.yearText, 10) * 10 + b.term) - (parseInt(a.yearText, 10) * 10 + a.term);
+  });
 
   return {
     schedule: {
       schemaVersion: 2,
       generatedAt: new Date().toISOString(),
       source: '本地代理抓取教务选课记录（选课记录 N255010）与周次接口(N2154)，仅存本人课表',
-      semester: semesterOf(termInfo),
+      semester: sem,
       student: STUDENT,
       sectionTimes: SECTION_TIMES,
-      courses,
-      unscheduled,
+      courses: builtMain.courses,
+      unscheduled: builtMain.unscheduled,
+      terms,
     },
-    warnings,
+    warnings: builtMain.warnings,
   };
 }
 

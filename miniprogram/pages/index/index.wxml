@@ -3,7 +3,10 @@
   <!-- 顶栏：左侧学期信息 + 右侧成绩/公选课/考试入口 -->
   <view class="topbar" wx:if="{{semester}}">
     <view class="topbar-left">
-      <view class="topbar-title">{{semester}}</view>
+      <picker wx:if="{{termLabels.length > 1}}" mode="selector" range="{{termLabels}}" value="{{activeTermIndex}}" bindchange="onTermPick">
+        <view class="topbar-title topbar-title-pick" hover-class="hover-dim">{{semester}}<text class="term-arrow"> ▾</text></view>
+      </picker>
+      <view wx:else class="topbar-title">{{semester}}</view>
       <view class="topbar-sub" wx:if="{{student}}">{{student.className}} · {{student.name}}<text wx:if="{{student.campus}}"> · {{student.campus}}</text></view>
     </view>
     <view class="topbar-nav">
@@ -26,11 +29,11 @@
     <picker mode="selector" range="{{weekOptions}}" value="{{activeWeek - 1}}" bindchange="onWeekPick">
       <view class="week-label">
         {{weekLabel}}
-        <text class="now-tag" wx:if="{{activeWeek === actualWeek}}">本周</text>
+        <text class="now-tag" wx:if="{{actualWeek > 0 && activeWeek === actualWeek}}">本周</text>
       </view>
     </picker>
     <view class="wb" hover-class="hover-dim" bindtap="onWeekPlus">›</view>
-    <view class="back-today" wx:if="{{activeWeek !== actualWeek}}" hover-class="hover-dim" bindtap="onBackToday">回到本周</view>
+    <view class="back-today" wx:if="{{actualWeek > 0 && activeWeek !== actualWeek}}" hover-class="hover-dim" bindtap="onBackToday">回到本周</view>
   </view>
 
   <!-- 加载态：与 grades / gxk / exams 共用 app.wxss 的 .state-box（居中 + CSS 加载圈） -->
@@ -48,8 +51,8 @@
   </view>
 
   <block wx:else>
-    <!-- 课表主体 -->
-    <view class="timetable">
+    <!-- 课表主体（支持左右滑动切周） -->
+    <view class="timetable" bindtouchstart="onTimetableTouchStart" bindtouchend="onTimetableTouchEnd">
       <!-- 左侧节次列 -->
       <view class="sec-col">
         <view class="sec-head corner"></view>
@@ -107,7 +110,7 @@
       </view>
     </view>
 
-    <view class="tips">共 {{totalWeeks}} 周 · 左右箭头换周 · 点周次可跳转 · 点课程卡看详情</view>
+    <view class="tips">共 {{totalWeeks}} 周 · 左右滑动/箭头换周 · 点学期或周次可切换 · 点课程卡看详情</view>
   </block>
 
   <!-- 课程详情弹层 -->

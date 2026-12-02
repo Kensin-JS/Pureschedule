@@ -77,6 +77,15 @@ async function run() {
   kit.ok('S1.8 过滤掉 无学期归属 (NONE101)', codes.indexOf('NONE101') < 0, 'codes=' + JSON.stringify(codes))
   kit.ok('S1.9 无固定时段课进 unscheduled', res.data.schedule.unscheduled.length === 1,
     '实际=' + res.data.schedule.unscheduled.length + ' 课程=' + JSON.stringify(res.data.schedule.unscheduled.map(function (u) { return u.courseCode })))
+  const terms1 = res.data.schedule.terms || []
+  const termKeys1 = terms1.map(function (t) { return t.key })
+  kit.ok('S1.9b schedule.terms 含全部三个学期分组（2026-2027-2 / 2026-2027-1 / 2025-2026-2 倒序）',
+    JSON.stringify(termKeys1) === JSON.stringify(['2026-2027-2', '2026-2027-1', '2025-2026-2']),
+    '实际=' + JSON.stringify(termKeys1))
+  const curTerm1 = terms1.filter(function (t) { return t.key === '2026-2027-1' })[0]
+  kit.ok('S1.9c schedule.terms 中当前学期课表条数与顶层 courses 一致（4 条）',
+    !!curTerm1 && curTerm1.courses.length === 4 && curTerm1.unscheduled.length === 1,
+    '实际=' + JSON.stringify(curTerm1 ? { c: curTerm1.courses.length, u: curTerm1.unscheduled.length } : null))
   kit.ok('S1.10 semester 常量为 2026-2027 第1学期',
     res.data.schedule.semester.yearText === '2026-2027' && res.data.schedule.semester.term === 1,
     '实际=' + JSON.stringify(res.data.schedule.semester))

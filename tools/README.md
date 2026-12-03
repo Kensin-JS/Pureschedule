@@ -11,7 +11,7 @@
 
 ```powershell
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-& 'C:\Program Files (x86)\Tencent\微信web开发者工具\cli.bat' auto --auto-port 9421 --project <PROJECT_ROOT> --port 43483
+& 'C:\Program Files (x86)\Tencent\微信web开发者工具\cli.bat' auto --auto-port 9421 --project <project-root> --port 43483
 ```
 
 `miniprogram-automator` 不装进项目，默认从 `%TEMP%\kb-automator\node_modules` 加载

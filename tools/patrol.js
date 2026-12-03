@@ -341,22 +341,31 @@ function checkArtifacts() {
   const allNull = parts.every(function (k) { return snapObj !== null && snapObj[k] === null; });
   if (!allNull) problems.push('snapshot.js 四分区未全为 null');
 
-  // exams.json：不含 "nature" / "enrolled"
+  // exams.json：不含 "nature" / "enrolled"（server/public 仅本地导出时存在）
   const examsPath = path.join(ROOT, 'server', 'public', 'exams.json');
-  let examsRaw = '';
-  try { examsRaw = fs.readFileSync(examsPath, 'utf8'); } catch (e) { problems.push('exams.json 读取失败：' + e.message); }
-  if (/"nature"/.test(examsRaw)) problems.push('exams.json 含 "nature"');
-  if (/"enrolled"/.test(examsRaw)) problems.push('exams.json 含 "enrolled"');
+  const hasExams = fs.existsSync(examsPath);
+  if (hasExams) {
+    let examsRaw = '';
+    try { examsRaw = fs.readFileSync(examsPath, 'utf8'); } catch (e) { problems.push('exams.json 读取失败：' + e.message); }
+    if (/"nature"/.test(examsRaw)) problems.push('exams.json 含 "nature"');
+    if (/"enrolled"/.test(examsRaw)) problems.push('exams.json 含 "enrolled"');
+  }
 
-  // grades.json：不含 "majorName"
+  // grades.json：不含 "majorName"（server/public 仅本地导出时存在）
   const gradesPath = path.join(ROOT, 'server', 'public', 'grades.json');
-  let gradesRaw = '';
-  try { gradesRaw = fs.readFileSync(gradesPath, 'utf8'); } catch (e) { problems.push('grades.json 读取失败：' + e.message); }
-  if (/"majorName"/.test(gradesRaw)) problems.push('grades.json 含 "majorName"');
+  const hasGrades = fs.existsSync(gradesPath);
+  if (hasGrades) {
+    let gradesRaw = '';
+    try { gradesRaw = fs.readFileSync(gradesPath, 'utf8'); } catch (e) { problems.push('grades.json 读取失败：' + e.message); }
+    if (/"majorName"/.test(gradesRaw)) problems.push('grades.json 含 "majorName"');
+  }
 
   const ok = problems.length === 0;
+  const pubNote = (hasExams || hasGrades)
+    ? 'exams.json 无 nature/enrolled；grades.json 无 majorName'
+    : 'server/public 未生成（已跳过）';
   const detail = ok
-    ? 'snapshot.js ' + snapBytes + 'B 四分区 null；exams.json 无 nature/enrolled；grades.json 无 majorName'
+    ? 'snapshot.js ' + snapBytes + 'B 四分区 null；' + pubNote
     : problems.join('；');
   record('8', '产物一致性 (snapshot.js / exams.json / grades.json)', ok ? 'PASS' : 'FAIL', detail);
 }

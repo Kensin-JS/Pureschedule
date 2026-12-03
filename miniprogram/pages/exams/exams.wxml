@@ -4,7 +4,11 @@
 
   <!-- 同步入口（恒渲染：loading / error / 空态下也可点） -->
   <view class="sync-row">
-    <view class="exam-sync-btn" hover-class="hover-dim" catchtap="onSyncExams">🔄 同步</view>
+    <view class="history-banner" wx:if="{{needHistoryBanner}}" hover-class="hover-dim" bindtap="onSyncAllExams">
+      <text class="history-banner-text">当前仅含本学期考试 · 同步历年考试</text>
+      <text class="history-banner-arrow">›</text>
+    </view>
+    <view class="exam-sync-btn" hover-class="hover-dim" catchtap="onSyncExams"><image class="sync-icon" src="/images/ic-sync.png" mode="aspectFit" /><text>同步</text></view>
   </view>
 
   <!-- 加载中 -->

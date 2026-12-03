@@ -1,6 +1,6 @@
-/* pages/exams/exams.wxss — 考试安排页样式（WakeUp 风格） */
+/* pages/exams/exams.wxss — 考试安排页样式（Material Design 3） */
 page {
-  background: #f2f4f8; /* 与 index/login 页统一 */
+  background: #F5F7FB;
 }
 
 .container {
@@ -10,28 +10,52 @@ page {
 /* —— 数据来源提示（离线快照） —— */
 .source-badge {
   margin-bottom: 16rpx;
-  padding: 8rpx 16rpx;
+  padding: 8rpx 18rpx;
   font-size: 20rpx;
-  color: #8a6d1a;
-  background: #fdf3d7;
-  border-radius: 8rpx;
+  font-weight: 500;
+  color: #92400E;
+  background: #FEF3C7;
+  border-radius: 999rpx;
 }
 
-/* —— 加载 / 错误 / 空状态 ——
-   样式已上收到 app.wxss 的 .state-box / .state-spinner / .state-text / .retry-btn，
-   三页（grades / gxk / exams）共用一份，避免再出现「本页有图标、别页只有灰字」的不一致 */
-
-/* 未登录空态的「去登录」文字链，与 index 页保持一致 */
 .retry {
   margin-top: 16rpx;
-  color: #2c6cb0;
+  color: #1A64B8;
 }
 
 /* 同步入口行（恒渲染，靠右对齐；不用 flex gap） */
 .sync-row {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   margin-bottom: 16rpx;
+}
+
+.history-banner {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 20rpx;
+  background: #EFF4FB;
+  border: 1rpx solid #DCE6F5;
+  border-radius: 999rpx;
+}
+
+.history-banner-text {
+  font-size: 22rpx;
+  color: #365A8C;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.history-banner-arrow {
+  margin-left: 8rpx;
+  font-size: 26rpx;
+  color: #365A8C;
+  flex-shrink: 0;
 }
 
 /* —— 学期筛选条 —— */
@@ -40,11 +64,11 @@ page {
 }
 
 .filter-inner {
-  background: #5b8ff9;
-  border-radius: 16rpx;
-  padding: 24rpx 28rpx;
+  background: linear-gradient(135deg, #1A64B8, #3B7DDD);
+  border-radius: 28rpx;
+  padding: 28rpx 30rpx;
   margin-bottom: 24rpx;
-  box-shadow: 0 4rpx 16rpx rgba(91, 143, 249, 0.25);
+  box-shadow: 0 8rpx 24rpx rgba(26, 100, 184, 0.22);
 }
 
 .filter-label {
@@ -65,9 +89,7 @@ page {
   color: rgba(255, 255, 255, 0.85);
 }
 
-/* 同步按钮（已移入顶部恒渲染 sync-row）
-   原 padding:6rpx 16rpx + 22rpx 字，整块仅约 40rpx 高，是最难点的控件；
-   这里与 grades 的 .sync-btn 对齐到 72rpx（36pt）并保持胶囊外观 */
+/* 同步按钮（M3 色调胶囊） */
 .exam-sync-btn {
   flex-shrink: 0;
   margin-left: 20rpx;
@@ -75,38 +97,47 @@ page {
   padding: 0 32rpx;
   display: flex;
   align-items: center;
-  font-size: 24rpx;
+  font-size: 25rpx;
+  font-weight: 600;
   line-height: 1.2;
-  color: #5b8ff9;
-  background: #fff;
-  border: 1rpx solid #5b8ff9;
-  border-radius: 36rpx;
+  color: #0A366A;
+  background: #D8E7FF;
+  border: none;
+  border-radius: 999rpx;
 }
 
 .exam-sync-btn:active {
-  opacity: 0.8;
+  opacity: 0.78;
+}
+
+.sync-icon {
+  width: 28rpx;
+  height: 28rpx;
+  margin-right: 8rpx;
+  flex-shrink: 0;
 }
 
 .filter-sub {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.88);
 }
 
 /* —— 考试卡片 —— */
 .exam-card {
   position: relative;
-  background: #fff;
-  border-radius: 16rpx;
+  background: #FFFFFF;
+  border-radius: 24rpx;
   padding: 24rpx 28rpx;
   margin-bottom: 20rpx;
-  border-left: 6rpx solid transparent;
-  box-shadow: 0 2rpx 10rpx rgba(40, 60, 90, 0.05);
+  border: 1rpx solid #E8EDF5;
+  border-left: 8rpx solid transparent;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
-/* 即将到来：蓝色左边框高亮 */
+/* 即将到来：M3 主色左强调条 */
 .exam-card.upcoming {
-  border-left-color: #5b8ff9;
+  border-left-color: #1A64B8;
 }
 
 /* 已过去：灰显 */
@@ -121,9 +152,9 @@ page {
   padding: 4rpx 16rpx;
   font-size: 20rpx;
   font-weight: 500;
-  color: #fff;
-  background: #5b8ff9;
-  border-radius: 18rpx;
+  color: #FFFFFF;
+  background: #1A64B8;
+  border-radius: 999rpx;
 }
 
 .exam-top {
@@ -135,7 +166,7 @@ page {
 .exam-name {
   font-size: 32rpx;
   font-weight: 600;
-  color: #333;
+  color: #1A1F29;
   line-height: 1.4;
   flex: 1;
   min-width: 0;
@@ -145,10 +176,11 @@ page {
   flex-shrink: 0;
   margin-left: 12rpx;
   font-size: 20rpx;
-  color: #5b8ff9;
-  background: #e6eefb;
+  font-weight: 500;
+  color: #0A366A;
+  background: #D8E7FF;
   padding: 4rpx 14rpx;
-  border-radius: 18rpx;
+  border-radius: 999rpx;
 }
 
 .exam-date-row {
@@ -160,7 +192,7 @@ page {
 .exam-date {
   font-size: 30rpx;
   font-weight: 600;
-  color: #2c6cb0;
+  color: #1A64B8;
 }
 
 .exam-clock {

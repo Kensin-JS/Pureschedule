@@ -1,7 +1,0 @@
-<!-- pages/jwweb/jwweb.wxml —— 教务系统网页版：全屏 web-view 加载教务站点 + cover-view 返回 / 去同步 -->
-<web-view src="https://wfw.gdou.edu.cn/xtgl/dl_loginForward.html" bindload="onWebLoad" binderror="onWebError"></web-view>
-<cover-view class="jw-bar">
-  <cover-view class="back-btn" bindtap="onBack">‹ 返回</cover-view>
-  <cover-view class="jw-sync-btn" bindtap="onGoCookieSync">✅ 已在电脑登录？去同步</cover-view>
-</cover-view>
-<cover-view class="jw-tip">网页版里的登录态小程序无法读取；请在电脑浏览器登录后复制 Cookie</cover-view>

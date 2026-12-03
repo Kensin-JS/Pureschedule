@@ -1,11 +1,11 @@
-/* pages/login/login.wxss —— 登录页样式（贴合 index 页风格：#f2f4f8 底 / #2c6cb0 主色 / 白卡圆角） */
+/* pages/login/login.wxss —— 登录页样式（Material Design 3，无 flex gap，无中文类名） */
 page {
-  background: #f2f4f8;
+  background: #F5F7FB;
 }
 
 .login-page {
   min-height: 100vh;
-  padding: 60rpx 40rpx 40rpx;
+  padding: 48rpx 32rpx 40rpx;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -14,23 +14,25 @@ page {
 
 .login-card {
   width: 100%;
-  background: #ffffff;
-  border-radius: 16rpx;
-  padding: 48rpx 40rpx;
-  box-shadow: 0 4rpx 20rpx rgba(44, 108, 176, 0.08);
+  background: #FFFFFF;
+  border-radius: 28rpx;
+  padding: 48rpx 36rpx;
+  box-sizing: border-box;
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
 .login-title {
   font-size: 40rpx;
-  font-weight: 600;
-  color: #2c6cb0;
+  font-weight: 700;
+  color: #1A1F29;
   text-align: center;
 }
 
 .login-sub {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #8a94a6;
+  color: #5B6678;
   text-align: center;
   line-height: 1.6;
 }
@@ -38,8 +40,8 @@ page {
 .mode-tabs {
   margin-top: 32rpx;
   padding: 6rpx;
-  background: #f0f3f8;
-  border-radius: 14rpx;
+  background: #EFF3F9;
+  border-radius: 999rpx;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -51,15 +53,15 @@ page {
   line-height: 68rpx;
   text-align: center;
   font-size: 28rpx;
-  color: #5a6472;
-  border-radius: 10rpx;
+  color: #5B6678;
+  border-radius: 999rpx;
 }
 
 .mode-tab-active {
-  background: #ffffff;
-  color: #2c6cb0;
+  background: #FFFFFF;
+  color: #1A64B8;
   font-weight: 600;
-  box-shadow: 0 2rpx 8rpx rgba(44, 108, 176, 0.1);
+  box-shadow: 0 2rpx 8rpx rgba(15, 23, 42, 0.08);
 }
 
 .inline-row {
@@ -77,8 +79,8 @@ page {
 .sms-captcha-img {
   width: 200rpx;
   height: 84rpx;
-  border-radius: 12rpx;
-  background: #f0f3f8;
+  border-radius: 18rpx;
+  background: #EFF3F9;
   flex-shrink: 0;
 }
 
@@ -88,9 +90,10 @@ page {
   line-height: 84rpx;
   text-align: center;
   font-size: 24rpx;
-  color: #2c6cb0;
-  background: #eaf2fb;
-  border-radius: 12rpx;
+  font-weight: 500;
+  color: #0A366A;
+  background: #D8E7FF;
+  border-radius: 18rpx;
   flex-shrink: 0;
 }
 
@@ -98,29 +101,31 @@ page {
   min-width: 200rpx;
   height: 84rpx;
   line-height: 84rpx;
-  padding: 0 16rpx;
+  padding: 0 18rpx;
   box-sizing: border-box;
   text-align: center;
   font-size: 25rpx;
-  color: #2c6cb0;
-  background: #eaf2fb;
-  border-radius: 12rpx;
+  font-weight: 600;
+  color: #0A366A;
+  background: #D8E7FF;
+  border-radius: 999rpx;
   flex-shrink: 0;
 }
 
 .sms-send-btn-disabled {
-  background: #eef1f6;
-  color: #a0a8b4;
+  background: #EFF3F9;
+  color: #8A94A6;
 }
 
 .form-item {
-  margin-top: 36rpx;
+  margin-top: 32rpx;
 }
 
 .form-label {
   display: block;
   font-size: 26rpx;
-  color: #5a6472;
+  font-weight: 500;
+  color: #5B6678;
   margin-bottom: 12rpx;
 }
 
@@ -129,55 +134,56 @@ page {
   height: 84rpx;
   padding: 0 24rpx;
   box-sizing: border-box;
-  background: #f6f8fb;
-  border-radius: 14rpx;
+  background: #EFF3F9;
+  border-radius: 18rpx;
   font-size: 30rpx;
-  color: #2a3342;
+  color: #1A1F29;
 }
 
 .captcha-tip {
   margin-top: 10rpx;
   font-size: 22rpx;
-  color: #a0a8b4;
+  color: #8A94A6;
 }
 
 .login-btn {
-  margin-top: 56rpx;
+  margin-top: 48rpx;
   width: 100%;
-  height: 88rpx;
-  line-height: 88rpx;
-  background: #2c6cb0;
-  color: #ffffff;
+  height: 92rpx;
+  line-height: 92rpx;
+  background: #1A64B8;
+  color: #FFFFFF;
   font-size: 32rpx;
-  border-radius: 14rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  box-shadow: 0 6rpx 16rpx rgba(26, 100, 184, 0.24);
+}
+
+.login-btn::after {
+  border: none;
 }
 
 .login-btn-loading {
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
-/* 原生 button[disabled] 默认灰底会覆盖主色，显式保留主色并压暗，
-   保证「登录中/同步中」时仍是品牌色淡化态，而不是变成灰色禁用块 */
 .login-btn[disabled] {
-  background: #2c6cb0;
-  color: #ffffff;
-  opacity: 0.6;
+  background: #1A64B8;
+  color: #FFFFFF;
+  opacity: 0.65;
 }
 
-/* 跳过 / 网页版入口：文字链样式，但补足命中高度到 72rpx（36pt），
-   否则「暂不登录，返回」这种一行细字很难点中 */
 .skip-link {
-  margin-top: 32rpx;
+  margin-top: 24rpx;
   min-height: 72rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
   font-size: 26rpx;
-  color: #5b8ff9;
+  color: #5B6678;
 }
 
-/* Cookie 同步入口：参考 skip-link，弱区分避免与跳过入口混淆 */
 .jw-link {
   margin-top: 24rpx;
   min-height: 72rpx;
@@ -186,106 +192,113 @@ page {
   justify-content: center;
   text-align: center;
   font-size: 26rpx;
-  color: #2c6cb0;
+  font-weight: 500;
+  color: #1A64B8;
 }
 
 .status-line {
   margin-top: 28rpx;
-  font-size: 26rpx;
-  color: #8a6d1a;
-  background: #fdf3d7;
+  font-size: 25rpx;
+  color: #92400E;
+  background: #FEF3C7;
   padding: 16rpx 28rpx;
-  border-radius: 8rpx;
+  border-radius: 18rpx;
   text-align: center;
+  line-height: 1.5;
 }
 
 .privacy-note {
-  margin-top: 40rpx;
+  margin-top: 36rpx;
   font-size: 22rpx;
-  color: #a0a8b4;
+  color: #8A94A6;
   text-align: center;
   line-height: 1.6;
   padding: 0 40rpx;
 }
 
-  /* 二次认证浮层：全屏遮罩 + 居中卡片 */
-  .mfa-mask {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.45);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
+/* 二次认证浮层：M3 对话框 */
+.mfa-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
 
-  .mfa-panel {
-    width: 560rpx;
-    background: #ffffff;
-    border-radius: 16rpx;
-    padding: 40rpx 36rpx;
-    box-sizing: border-box;
-  }
+.mfa-panel {
+  width: 600rpx;
+  background: #FFFFFF;
+  border-radius: 36rpx;
+  padding: 44rpx 36rpx 36rpx;
+  box-sizing: border-box;
+  box-shadow: 0 24rpx 60rpx rgba(15, 23, 42, 0.18);
+}
 
-  .mfa-title {
-    font-size: 34rpx;
-    font-weight: 600;
-    color: #2c6cb0;
-    text-align: center;
-  }
+.mfa-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #1A1F29;
+  text-align: center;
+}
 
-  .mfa-hint {
-    margin-top: 12rpx;
-    font-size: 24rpx;
-    color: #5a6472;
-    text-align: center;
-    line-height: 1.6;
-  }
+.mfa-hint {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #5B6678;
+  text-align: center;
+  line-height: 1.6;
+}
 
-  .mfa-input {
-    width: 100%;
-    height: 84rpx;
-    padding: 0 24rpx;
-    box-sizing: border-box;
-    background: #f6f8fb;
-    border-radius: 14rpx;
-    font-size: 30rpx;
-    color: #2a3342;
-  }
+.mfa-input {
+  width: 100%;
+  height: 84rpx;
+  padding: 0 24rpx;
+  box-sizing: border-box;
+  background: #EFF3F9;
+  border-radius: 18rpx;
+  font-size: 30rpx;
+  color: #1A1F29;
+}
 
-  .mfa-actions {
-    margin-top: 36rpx;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
+.mfa-actions {
+  margin-top: 36rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 
-  .mfa-btn {
-    min-width: 140rpx;
-    height: 72rpx;
-    line-height: 72rpx;
-    text-align: center;
-    font-size: 28rpx;
-    border-radius: 12rpx;
-  }
+.mfa-btn {
+  min-width: 140rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+}
 
-  .mfa-btn-primary {
-    flex: 1;
-    margin-left: 20rpx;
-    background: #2c6cb0;
-    color: #ffffff;
-  }
+.mfa-btn + .mfa-btn {
+  margin-left: 16rpx;
+}
 
-  .mfa-btn-ghost {
-    background: #f0f3f8;
-    color: #5a6472;
-  }
+.mfa-btn-primary {
+  flex: 1;
+  background: #1A64B8;
+  color: #FFFFFF;
+}
 
-  /* 倒计时未结束时的「重发」禁用态：与可点态明显区分（灰底灰字），不再随 hover 变暗 */
-  .mfa-btn-disabled {
-    background: #eef1f6;
-    color: #a0a8b4;
-  }
+.mfa-btn-ghost {
+  background: #EFF3F9;
+  color: #5B6678;
+  padding: 0 20rpx;
+}
+
+.mfa-btn-disabled {
+  background: #EFF3F9;
+  color: #8A94A6;
+}

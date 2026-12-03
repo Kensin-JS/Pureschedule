@@ -4,15 +4,16 @@ const app = getApp()
 const snapshot = require('../../data/snapshot.js')
 const sync = require('../../utils/sync.js')
 const cas = require('../../utils/cas.js')
+var build = require('../../utils/build.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
-const MAX_SECTION = 12
+var MAX_SECTION = 10
 const ROW_H = 100 // rpx，每节行高
 
-// WakeUp 风格配色（按课程名哈希取色，同一门课恒定同色）
-const PALETTE = [
-  '#5B8FF9', '#61DDAA', '#5D7092', '#F6BF26', '#E8684A',
-  '#6DC8EC', '#9270CA', '#FF9D4D', '#269A64', '#FF99C3',
+// 课程卡高对比配色（按课程名哈希取色，同一门课恒定同色）
+var PALETTE = [
+  '#3B7DDD', '#1F9D7A', '#E06C4A', '#7E57C2', '#D9822B',
+  '#2E8BC0', '#C85A82', '#4F8A4B', '#5C6BC0', '#00897B',
 ]
 
 function pad2(n) { return n < 10 ? '0' + n : '' + n }
@@ -109,6 +110,7 @@ Page({
     loggedIn: false,
     sourceBadge: '', // 数据来源提示（离线快照时非空）
     today: '',     // YYYY-MM-DD，供表头今天高亮
+    currentMonth: '', // 当前周周一所在月份（左上角角标）
     semester: '',
     termLabels: [],
     activeTermIndex: 0,
@@ -128,12 +130,12 @@ Page({
     unschedOthers: [],   // 其它课程（跨多周等）：{name,teacher,totalWeeks,weeksText,text}
     detail: null,  // 课程详情弹层内容
     detailShow: false,
+    hasData: false,
   },
 
   onLoad() {
     this.setData({ loggedIn: cas.hasLogin() })
     this.loadSchedule()
-    sync.guideFirstUse(this, () => this.loadSchedule())
   },
 
   /**
@@ -156,34 +158,52 @@ Page({
     // 缓存优先：localData → 代理 /api/schedule（开发调试）→ 内置快照兜底
     this.setData({ loading: true, error: '', loggedIn: cas.hasLogin() })
     const that = this
-    sync.loadDataFor(this, 'schedule', (page, data, badge) => {
+    sync.loadDataFor(this, 'schedule', function (page, data, badge) {
       that.applyScheduleData(data, badge)
-    }).catch(() => {
-      that.setData({ loading: false, error: '暂无可用数据' })
+    }).catch(function () {
+      that.applyScheduleData(null, '')
     })
   },
 
   /** 统一处理课表数据（来自缓存、云函数或空快照），badge 非空时页面顶部显示数据来源提示 */
   applyScheduleData(data, badge) {
     if (!data) {
+      var emptyCfg = sync.loadTermConfig()
+      var emptySem = build.SEMESTER || {}
+      var emptyToday = fmtDate(new Date())
+      var emptySections = []
+      var en
+      for (en = 1; en <= MAX_SECTION; en++) {
+        var et = (build.SECTION_TIMES && build.SECTION_TIMES[en]) || null
+        emptySections.push({ no: en, t1: (et && et[0]) || '', t2: (et && et[1]) || '' })
+      }
+      var emptyStart = emptyCfg.semesterStartDate || emptySem.startDate || ''
+      var emptyWeeks = emptyCfg.semesterTotalWeeks || emptySem.totalWeeks || 19
+      var emptyTerm = {
+        key: (emptySem.yearText && emptySem.term) ? (emptySem.yearText + '-' + emptySem.term) : 'current',
+        yearText: emptySem.yearText || '',
+        term: emptySem.term || 1,
+        name: emptySem.name || '',
+        startDate: emptyStart,
+        totalWeeks: emptyWeeks,
+        courses: [],
+        unscheduled: [],
+      }
       this.raw = {}
-      this._terms = []
+      this._terms = [emptyTerm]
       this._activeCourses = []
-      this._activeStartDate = ''
+      this._activeStartDate = emptyStart
       this.setData({
+        hasData: false,
         loading: false,
-        error: '暂无数据，请登录后同步',
-        sourceBadge: '',
-        semester: '',
-        termLabels: [],
-        activeTermIndex: 0,
+        error: '',
+        today: emptyToday,
         student: null,
-        days: [],
-        sections: [],
-        dayColumns: [[], [], [], [], [], [], []],
-        unschedPractice: [],
-        unschedOthers: [],
+        sections: emptySections,
+        termLabels: [emptyTerm.name || ''],
+        sourceBadge: '暂未同步数据',
       })
+      this.applyActiveTerm(0)
       return
     }
     const d = data
@@ -224,7 +244,9 @@ Page({
     }
     this._terms = terms
     this.setData({
+      hasData: true,
       loading: false,
+      error: '',
       today: today,
       student: d.student || null,
       sections: sections,
@@ -298,10 +320,12 @@ Page({
 
     // 表头：周一~周日 + 日期（无 startDate 时仅显示星期，不高亮今天）
     const days = []
+    var currentMonth = ''
     for (var d = 1; d <= 7; d++) {
       if (start) {
         var dt = new Date(start + 'T00:00:00')
         dt.setDate(dt.getDate() + (week - 1) * 7 + (d - 1))
+        if (d === 1) currentMonth = String(dt.getMonth() + 1)
         var dateStr = fmtDate(dt)
         days.push({
           label: WEEKDAY_HEAD[d - 1],
@@ -334,13 +358,15 @@ Page({
       //   显示出来比藏起来好，用户至少看得到这门课存在。
       const hasWeeks = Array.isArray(c.weeks) && c.weeks.length > 0
       const active = hasWeeks ? c.weeks.indexOf(week) >= 0 : false
-      const s = c.sectionStart || 1
-      const e = c.sectionEnd || s
-      const key = `${c.name}|${dayIdx}|${s}|${e}|${c.weeksText}|${c.location}`
+      var s = c.sectionStart || 1
+      var e = c.sectionEnd || s
+      if (s > MAX_SECTION) return
+      var visEnd = e > MAX_SECTION ? MAX_SECTION : e
+      var key = c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + c.weeksText + '|' + c.location
       if (seen.has(key)) return
       seen.add(key)
       cols[dayIdx].push({
-        key,
+        key: key,
         name: c.name,
         location: c.location || '',
         teacher: c.teacher || '',
@@ -351,18 +377,18 @@ Page({
         weeksText: c.weeksText || '',
         sectionStart: s,
         sectionEnd: e,
-        dayIdx,
+        dayIdx: dayIdx,
         dayLabel: WEEKDAY_HEAD[dayIdx],
-        active,
+        active: active,
         color: PALETTE[colorIndexOf(c.name)],
         top: (s - 1) * ROW_H,
-        height: (e - s + 1) * ROW_H - 4,
+        height: (visEnd - s + 1) * ROW_H - 4,
       })
     })
     // 灰卡(非本周)在下层，本周卡在上层；同层按节次排
     cols.forEach((arr) => arr.sort((a, b) => (a.active === b.active ? a.top - b.top : a.active ? 1 : -1)))
 
-    this.setData({ days, dayColumns: cols, weekLabel: `第${week}周` })
+    this.setData({ days: days, dayColumns: cols, weekLabel: '第' + week + '周', currentMonth: currentMonth })
   },
 
   onWeekPick(e) {
@@ -457,10 +483,38 @@ Page({
     })
   },
 
+  onGoClassroom: function () {
+    wx.navigateTo({
+      url: '/pages/classroom/classroom',
+      fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+    })
+  },
+
+  onSemesterTap: function () {
+    var that = this
+    wx.showModal({
+      title: '切换学期课表',
+      content: '当前缓存仅含本学期课表。是否立即同步历年全部学期课表？',
+      confirmText: '立即同步',
+      cancelText: '暂不',
+      success: function (res) {
+        if (res && res.confirm) {
+          sync.runSyncFlow(that, '历年课表', function () {
+            that.loadSchedule()
+          }, { scope: 'full' }).catch(function () {})
+        }
+      },
+      fail: function () {
+        wx.showToast({ title: '请点右上角同步后重试', icon: 'none' })
+      },
+    })
+  },
+
   // ── 同步课表：小程序内登录教务直抓（未登录引导去登录页）──
   onSyncSchedule() {
+    var that = this
     // runSyncFlow 在用户取消/失败时 reject，这里兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '课表', () => this.loadSchedule()).catch(function () {})
+    sync.runSyncFlow(this, '课表', function () { that.loadSchedule() }).catch(function () {})
   },
 
   // ── 设置页入口 ──

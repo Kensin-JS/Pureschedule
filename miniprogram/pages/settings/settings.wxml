@@ -21,6 +21,17 @@
         <text class="row-arrow">›</text>
       </view>
     </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onSyncAllHistory">
+      <view class="row-main">
+        <view class="row-label">同步全部历史数据</view>
+        <view class="row-sub">补全历年课表、各学期成绩明细与考试</view>
+      </view>
+      <view class="row-right">
+        <text class="row-status {{historySynced ? 'status-ok' : ''}}">{{historyStatusText}}</text>
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
   </view>
 
   <view class="section-title">数据与缓存</view>
@@ -46,13 +57,52 @@
 
   <view class="section-title">其他</view>
   <view class="menu-card">
+    <view class="menu-row readonly-row">
+      <view class="row-main">
+        <view class="row-label">当前版本</view>
+      </view>
+      <view class="row-right">
+        <text class="row-version-pill">{{versionTag}}</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onOpenChangelog">
+      <view class="row-main">
+        <view class="row-label">更新日志</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
     <view class="menu-row" hover-class="hover-dim" bindtap="onGoAbout">
       <view class="row-main">
         <view class="row-label">关于</view>
       </view>
       <view class="row-right">
+        <text class="row-value-sub">{{versionTag}}</text>
         <text class="row-arrow">›</text>
       </view>
+    </view>
+  </view>
+
+  <!-- 更新日志弹窗（M3 对话框） -->
+  <view class="changelog-mask" wx:if="{{showChangelog}}" bindtap="onCloseChangelog">
+    <view class="changelog-panel" catchtap="noop">
+      <view class="changelog-head">
+        <view class="changelog-title">更新日志</view>
+        <view class="changelog-ver">{{versionTag}}</view>
+      </view>
+      <scroll-view scroll-y class="changelog-scroll">
+        <view class="cl-group" wx:for="{{changelog}}" wx:key="version" wx:for-item="ver">
+          <view class="cl-ver-row">
+            <text class="cl-ver-pill">{{ver.version}}</text>
+            <text class="cl-ver-tag" wx:if="{{ver.tag}}">{{ver.tag}}</text>
+          </view>
+          <view class="cl-item" wx:for="{{ver.items}}" wx:key="index" wx:for-item="line">• {{line}}</view>
+        </view>
+      </scroll-view>
+      <view class="changelog-close" hover-class="hover-dim" bindtap="onCloseChangelog">关闭</view>
     </view>
   </view>
 </view>

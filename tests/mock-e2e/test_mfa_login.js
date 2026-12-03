@@ -223,8 +223,8 @@ async function run() {
     mfaCode: '123456', mfaTicket: ticket, trustDevice: false,
   })
   kit.ok('M2.1 mfaLogin 提交成功 -> code===0', r2.code === 0, '实际 code=' + r2.code + ' msg=' + JSON.stringify(r2.msg))
-  kit.ok('M2.2 data 含四类数据键 + degraded',
-    !!(r2.data && Object.keys(r2.data).sort().join(',') === 'degraded,exams,grades,gxk,schedule'),
+  kit.ok('M2.2 data 含四类数据键 + degraded + sessionTicket',
+    !!(r2.data && Object.keys(r2.data).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket'),
     '实际 keys=' + JSON.stringify(r2.data && Object.keys(r2.data).sort()))
   kit.ok('M2.3 课表非空(4条)', !!(r2.data && r2.data.schedule && r2.data.schedule.courses.length === 4),
     '实际=' + (r2.data && r2.data.schedule ? r2.data.schedule.courses.length : 'n/a'))

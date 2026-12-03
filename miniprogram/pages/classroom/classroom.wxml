@@ -1,0 +1,163 @@
+<!-- pages/classroom/classroom.wxml — 空教室实时查询（Material Design 3） -->
+<view class="container">
+  <!-- 会话缺失/过期引导卡片 -->
+  <view wx:if="{{needReauth}}" class="reauth-card">
+    <image class="reauth-icon" src="/images/ic-classroom.png" mode="aspectFit" />
+    <view class="reauth-title">需要教务会话</view>
+    <view class="reauth-desc">{{reauthMsg}}</view>
+    <view class="reauth-actions">
+      <view class="btn-primary" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+      <view class="btn-tonal" hover-class="hover-dim" bindtap="onGoCookieImport">Cookie 同步</view>
+    </view>
+  </view>
+
+  <!-- 正常查询主视图 -->
+  <block wx:else>
+    <!-- 查询后收起状态的摘要条 -->
+    <view wx:if="{{queried && !filterExpanded}}" class="summary-card">
+      <view class="summary-main">
+        <view class="summary-text">{{summaryText}}</view>
+        <view class="summary-sub">共找到 {{totalCount}} 间空闲教室</view>
+      </view>
+      <view class="summary-toggle" hover-class="hover-dim" bindtap="onToggleFilter">修改条件</view>
+    </view>
+
+    <!-- 筛选条件卡片 -->
+    <view wx:if="{{filterExpanded || !queried}}" class="filter-card">
+      <view class="filter-head">
+        <view class="filter-term">{{termLabel}}</view>
+        <view wx:if="{{queried}}" class="collapse-btn" hover-class="hover-dim" bindtap="onToggleFilter">收起</view>
+      </view>
+
+      <!-- 周次 -->
+      <view class="field-block">
+        <view class="field-head">
+          <text class="field-label">周次</text>
+          <view class="quick-group">
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onQuickThisWeek">本周</view>
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onClearWeeks">清空</view>
+          </view>
+        </view>
+        <view class="chip-grid">
+          <view wx:for="{{weekOptions}}" wx:key="num"
+                class="chip-item {{item.selected ? 'chip-active' : ''}}"
+                hover-class="hover-dim"
+                data-idx="{{index}}"
+                bindtap="onToggleWeek">{{item.num}}</view>
+        </view>
+      </view>
+
+      <!-- 星期 -->
+      <view class="field-block">
+        <view class="field-head">
+          <text class="field-label">星期</text>
+          <view class="quick-group">
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onQuickToday">今天</view>
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onClearDays">清空</view>
+          </view>
+        </view>
+        <view class="chip-row">
+          <view wx:for="{{dayOptions}}" wx:key="num"
+                class="chip-day {{item.selected ? 'chip-active' : ''}}"
+                hover-class="hover-dim"
+                data-idx="{{index}}"
+                bindtap="onToggleDay">{{item.label}}</view>
+        </view>
+      </view>
+
+      <!-- 节次 -->
+      <view class="field-block">
+        <view class="field-head">
+          <text class="field-label">节次</text>
+          <view class="quick-group">
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onQuickMorning">上午</view>
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onQuickAfternoon">下午</view>
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onQuickEvening">晚上</view>
+            <view class="quick-pill" hover-class="hover-dim" bindtap="onClearSections">清空</view>
+          </view>
+        </view>
+        <view class="chip-grid">
+          <view wx:for="{{sectionOptions}}" wx:key="num"
+                class="chip-item {{item.selected ? 'chip-active' : ''}}"
+                hover-class="hover-dim"
+                data-idx="{{index}}"
+                bindtap="onToggleSection">{{item.label}}</view>
+        </view>
+      </view>
+
+      <!-- 下拉选择器：校区 / 楼栋 / 场地类别 -->
+      <view class="picker-group">
+        <picker mode="selector" range="{{campuses}}" range-key="label" value="{{campusIndex}}" bindchange="onCampusChange">
+          <view class="picker-row" hover-class="hover-dim">
+            <text class="picker-key">校区</text>
+            <text class="picker-val">{{campuses[campusIndex] ? campuses[campusIndex].label : '湖光校区'}}</text>
+            <text class="picker-arrow">›</text>
+          </view>
+        </picker>
+        <picker mode="selector" range="{{buildings}}" range-key="label" value="{{buildingIndex}}" bindchange="onBuildingChange">
+          <view class="picker-row" hover-class="hover-dim">
+            <text class="picker-key">楼栋</text>
+            <text class="picker-val">{{buildings[buildingIndex] ? buildings[buildingIndex].label : '全部'}}</text>
+            <text class="picker-arrow">›</text>
+          </view>
+        </picker>
+        <picker mode="selector" range="{{categories}}" range-key="label" value="{{categoryIndex}}" bindchange="onCategoryChange">
+          <view class="picker-row picker-row-last" hover-class="hover-dim">
+            <text class="picker-key">类别</text>
+            <text class="picker-val">{{categories[categoryIndex] ? categories[categoryIndex].label : '全部'}}</text>
+            <text class="picker-arrow">›</text>
+          </view>
+        </picker>
+      </view>
+
+      <!-- 关键词 & 最小座位数 -->
+      <view class="input-row">
+        <view class="input-wrap input-wrap-left">
+          <input class="m3-input" placeholder="教室关键词（如 兴教）" value="{{cdmc}}" bindinput="onCdmcInput" />
+        </view>
+        <view class="input-wrap input-wrap-right">
+          <input class="m3-input" type="number" placeholder="最少座位数" value="{{qszws}}" bindinput="onQszwsInput" />
+        </view>
+      </view>
+
+      <!-- 查询主按钮 -->
+      <view class="query-btn {{loading ? 'query-btn-disabled' : ''}}" hover-class="hover-dim" bindtap="onQueryTap">
+        {{loading ? '查询中...' : '查询空教室'}}
+      </view>
+    </view>
+
+    <!-- 错误提示 -->
+    <view wx:if="{{errorMsg}}" class="error-banner">{{errorMsg}}</view>
+
+    <!-- 查询结果列表 -->
+    <block wx:if="{{queried}}">
+      <view class="result-bar">
+        <text class="result-count">共 {{totalCount}} 间空闲教室</text>
+        <text class="result-shown">已显示 {{rooms.length}} 间</text>
+      </view>
+
+      <view wx:if="{{!loading && rooms.length === 0}}" class="empty-card">
+        <view class="empty-title">暂无空闲教室</view>
+        <view class="empty-desc">当前筛选条件下没有空闲教室，可调整周次、节次或楼栋后重试。</view>
+      </view>
+
+      <view wx:for="{{rooms}}" wx:key="id" class="room-card">
+        <view class="room-top">
+          <text class="room-name">{{item.name || item.code}}</text>
+          <text wx:if="{{item.category}}" class="room-cat">{{item.category}}</text>
+        </view>
+        <view class="room-meta">
+          <text wx:if="{{item.campus}}" class="meta-pill">{{item.campus}}</text>
+          <text wx:if="{{item.building}}" class="meta-pill">{{item.building}}</text>
+          <text wx:if="{{item.seats > 0}}" class="meta-pill">座位 {{item.seats}}</text>
+          <text wx:if="{{item.examSeats > 0}}" class="meta-pill">考位 {{item.examSeats}}</text>
+        </view>
+        <view wx:if="{{item.note}}" class="room-note">备注：{{item.note}}</view>
+      </view>
+
+      <view wx:if="{{hasMore}}" class="more-btn" hover-class="hover-dim" bindtap="onLoadMoreTap">
+        {{loadingMore ? '加载中...' : '加载更多'}}
+      </view>
+    </block>
+  </block>
+</view>

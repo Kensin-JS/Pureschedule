@@ -26,6 +26,8 @@ const FILES = [
   'test_cookie_sync.js',
   'test_mfa_login.js',
   'test_sms_login.js',
+  'test_empty_rooms.js',
+  'test_perf_sync.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES

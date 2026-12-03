@@ -37,7 +37,8 @@ Page({
     statusText: '', // 底部状态行
   },
 
-  onLoad: function () {
+  onLoad: function (options) {
+    this._syncScope = (options && options.scope === 'full') ? 'full' : 'current'
     this.setData({ statusText: '' })
     // 页面栈长度 ==1 说明是首屏（首页）自动跳转过来的，给出「为什么进到这里」的提示；
     // 用 navigateTo 打开时栈长度 >=2，此时不覆盖状态行。
@@ -49,6 +50,8 @@ Page({
     }
     if (stackLen === 1) {
       this.setData({ statusText: '还没有同步过数据，请登录教务后自动抓取课表、成绩、考试' })
+    } else if (this._syncScope === 'full') {
+      this.setData({ statusText: '将同步全部历史学年数据，耗时略长请耐心等待' })
     }
   },
 
@@ -259,7 +262,7 @@ Page({
     that.setData({ loading: true, statusText: '正在通过验证码登录并同步数据…' })
     sync.smsLoginViaCloud(mobile, captcha, code, ticket, function (hint, info) {
       return that.askMfaCode(hint, info)
-    }).then(function (r) {
+    }, that._syncScope || 'current').then(function (r) {
       that.handleSyncResult(r)
     }).catch(function (err) {
       var msg = (err && err.message) || '同步失败'
@@ -316,7 +319,7 @@ Page({
     if (!password) { wx.showToast({ title: '请输入密码', icon: 'none' }); return }
 
     that.setData({ loading: true, statusText: '正在登录教务并抓取数据…' })
-    sync.syncViaCloudMfa(username, password, function (hint, info) { return that.askMfaCode(hint, info) }, function () { return that.resendMfa() }).then(function (r) {
+    sync.syncViaCloudMfa(username, password, function (hint, info) { return that.askMfaCode(hint, info) }, function () { return that.resendMfa() }, that._syncScope || 'current').then(function (r) {
       that.handleSyncResult(r)
     }).catch(function (err) {
       var msg = (err && err.message) || '同步失败'
@@ -477,8 +480,9 @@ Page({
 
   /** Cookie 同步：跳转到 Cookie 导入页（已在电脑登录教务时导入 Cookie 完成同步） */
   onGoCookieSync: function () {
+    var scope = this._syncScope || 'current'
     wx.navigateTo({
-      url: '/pages/cookieimport/cookieimport',
+      url: '/pages/cookieimport/cookieimport?scope=' + scope,
       fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
     })
   },

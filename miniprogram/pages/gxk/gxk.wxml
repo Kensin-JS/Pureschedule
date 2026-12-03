@@ -4,7 +4,7 @@
 
   <!-- 同步入口（恒渲染：loading / error / 空态下也可点） -->
   <view class="sync-row">
-    <view class="stat-sync-btn" hover-class="hover-dim" bindtap="onSyncGxk">🔄 同步</view>
+    <view class="stat-sync-btn" hover-class="hover-dim" bindtap="onSyncGxk"><image class="sync-icon" src="/images/ic-sync.png" mode="aspectFit" /><text>同步</text></view>
   </view>
 
   <!-- 加载中 -->

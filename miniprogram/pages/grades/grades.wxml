@@ -20,7 +20,13 @@
     </picker>
   </view>
   <!-- 独立一行，避免遮挡学年/学期选择器 -->
-  <view class="sync-btn" hover-class="hover-dim" bindtap="onSyncGrades">🔄 同步</view>
+  <view class="sync-row">
+    <view class="sync-btn" hover-class="hover-dim" bindtap="onSyncGrades"><image class="sync-icon" src="/images/ic-sync.png" mode="aspectFit" /><text>同步</text></view>
+    <view class="history-banner" wx:if="{{needHistoryBanner}}" hover-class="hover-dim" bindtap="onSyncAllHistory">
+      <text class="history-banner-text">当前仅同步本学期成绩明细 · 同步全部分项</text>
+      <text class="history-banner-arrow">›</text>
+    </view>
+  </view>
 
   <!-- 加载 / 错误（含重试）：与 gxk / exams 共用 app.wxss 的 .state-box 布局（居中 + 大按钮） -->
   <view class="state-box" wx:if="{{loading}}">
@@ -106,7 +112,10 @@
           <view class="comp-col comp-col-score">{{item.score}}</view>
         </view>
       </view>
-      <view class="detail-comp-empty" wx:else>暂无平时/期末分项明细（重新同步后查看）</view>
+      <view class="detail-comp-empty-box" wx:else>
+        <view class="detail-comp-empty">暂无平时/期末分项明细</view>
+        <view class="detail-fetch-btn {{fetchingDetails ? 'detail-fetch-disabled' : ''}}" hover-class="hover-dim" bindtap="onFetchTermDetails">{{fetchingDetails ? '获取中…' : '获取本学期明细'}}</view>
+      </view>
       <view class="dt-row" wx:for="{{detail.fields}}" wx:key="label">
         <view class="dt-label">{{item.label}}</view>
         <view class="dt-value" style="{{item.color ? 'color:' + item.color + ';font-weight:600' : ''}}">{{item.value}}</view>

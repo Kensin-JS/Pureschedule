@@ -1,22 +1,26 @@
 # 无印简化课表 (Pureschedule)
 
-面向广东海洋大学学生的个人课表、成绩、公选课与考试查询微信小程序。
+面向广东海洋大学学生的个人课表、成绩、公选课、考试与空教室查询微信小程序。
 
 > **⚠️ 许可重要提醒（源码公开，部署需授权）**
 > 本项目采用 **Source-Available 许可协议（见 [`LICENSE`](./LICENSE)）**：
 > - **允许**：公开查看源码、学习交流、代码安全与隐私审计、提交 Issue / PR。
 > - **禁止**：**未经版权人书面许可，禁止任何形式的二次部署、上线发布（含重新部署小程序/云函数/代理服务）、二次分发或商业用途。**
-> - 如需申请部署授权，请联系邮箱 `invaidjiang@gmail.com` 或微信 `TalosJiangYi`。
+> - 如需申请部署授权，请联系邮箱 `invaidjiang@gmail.com`。
 
 ---
 
-## 核心功能
+## 核心功能（v1.0.3 – v1.0.6）
 
-- **周课表视图与交互**：按周次展示课程网格、今日高亮、节次时间、非本周课程灰显、实践/无固定时段课程尾注与课程详情弹层；支持**历年学年/学期课表切换**与**左右滑动切周**。
-- **成绩与分项明细**：按学年学期筛选、加权 GPA 统计，点击课程可查看**平时分 / 期末分 / 占比**分项构成与完整课程信息。
-- **通识公选课与考试安排**：独立展示通识选修课学分汇总与考试时间、考场、座位号。
+- **Material Design 3 课表网格**：精简为 1–10 节周课表视图，支持当前月份角标、今日高亮、非本周课程灰显、实践/无固定时段课程尾注与详情弹层；支持**历年学年/学期切换**与**左右滑动切周**。
+- **空教室实时查询（N2155）**：`pages/classroom/` 支持按周次、星期、节次、校区、楼栋与类别多条件实时检索，自动带入当前周次与时段并支持分页加载、关键词/座位数筛选及跨校区楼栋隔离。
+- **快速按需同步与 6 小时票据静默刷新**：
+  - 默认首次/日常同步采用本学期快速模式（`scope: 'current'`），优先抓取本学期课表与考试并保持总学分/GPA 与通识公选课（`gxk`）完整，大幅缩短等待耗时。
+  - 引入 6 小时加密会话票据（`sessionTicket` / `syncWithTicket`），有效期内查空教室或刷新数据无需重复输入密码与二次认证。
+  - 成绩详情支持按学期按需补全分项明细（`gradeDetail`），设置页与功能页横幅提供一键「同步全部历史数据」入口。
+- **成绩、通识公选与考试日程**：按学年学期筛选成绩、加权 GPA 统计、平时分/期末分/占比分项构成、通识选修学分汇总与考试时间/考场/座位号展示。
 - **多方式同步与高可用容错**：支持**账号密码登录**（兼容教务二次认证 MFA）、**短信验证码登录**（含图形验证码）与**电脑浏览器 Cookie 导入同步**；内置教务强制确认拦截智能提示与统一认证网关 502 自动重试。
-- **设置与关于页**：同步状态查看、一键清除本地缓存与隐私说明。
+- **设置与关于页**：`pages/settings/` 与 `pages/about/` 提供同步状态管理、历史全量同步、更新日志（`changelog.js`）、一键清除本地缓存，以及微信官方喜欢开发者 `<reward>` 组件与原生 `<button open-type="feedback">` 意见反馈入口。
 
 ## 架构与隐私承诺
 
@@ -31,18 +35,18 @@
 ```
 
 - **服务端零存储**：由于小程序平台限制，登录与数据抓取通过腾讯云云函数完成；云函数**不建数据库、不落盘、不记录账号密码或 Cookie 原文**，所有个人数据仅缓存在用户本机微信存储中。
-- **字段白名单**：构建模块（`build.js`）严格按白名单提取课表/成绩/考试字段，主动丢弃手机号、证件号、学号、姓名等敏感字段。
+- **字段白名单**：构建模块（`build.js`）严格按白名单提取课表/成绩/考试/空教室字段，主动丢弃或脱敏手机号、证件号、学号、姓名等敏感字段。
 - **零内置个人数据**：仓库中的 `miniprogram/data/snapshot.js` 仅为空占位结构（四分区均为 `null`）。
 
 ## 目录结构
 
 ```text
 ├── miniprogram/                 # 微信小程序前端（严格 ES5 规范）
-│   ├── pages/                   # index / grades / gxk / exams / login / cookieimport / jwweb / settings / about
-│   ├── utils/                   # build.js / sync.js / cas.js / aes.js / cookie.js / jwdata.js / request.js
+│   ├── pages/                   # index / grades / gxk / exams / classroom / login / cookieimport / settings / about
+│   ├── utils/                   # build.js / sync.js / cas.js / aes.js / cookie.js / jwdata.js / request.js / changelog.js
 │   ├── data/snapshot.js         # 空占位快照（不含任何个人数据）
-│   └── images/                  # 应用 Logo 与赞赏码
-├── cloudfunctions/getSchedule/  # 微信云函数（CAS + MFA 登录、Cookie 同步、成绩明细抓取）
+│   └── images/                  # 应用 Logo 与功能图标
+├── cloudfunctions/getSchedule/  # 微信云函数（CAS + MFA 登录、Cookie 同步、票据刷新、成绩明细与空教室查询）
 ├── server/                      # 构建一致性校验与纯函数单测脚本
 ├── tests/mock-e2e/              # 全离线 Mock 端到端测试套件（不发起真实网络请求）
 ├── tools/                       # 一键巡检脚本 (patrol.js) 与模拟器冒烟脚本
@@ -56,7 +60,10 @@
 在仓库根目录执行（需 Node.js 16+）：
 
 ```bash
-# 运行全部 Mock 端到端测试（含云函数、Cookie 罐 Path 隔离、MFA、成绩分项明细等）
+# 运行一键离线巡检（含 Mock 端到端、构建一致性、隐私护栏等）
+node tools/patrol.js --skip-sim
+
+# 单独运行全部 Mock 端到端测试
 node tests/mock-e2e/run_all.js
 
 # 校验前端与云函数构建脚本一致性
@@ -71,4 +78,3 @@ node server/check_build_parity.js
 ## 意见反馈与许可联系
 
 - 邮箱：`invaidjiang@gmail.com`
-- 微信：`TalosJiangYi`

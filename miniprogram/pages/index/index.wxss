@@ -1,141 +1,345 @@
-/* pages/index/index.wxss —— WakeUp 风格周课表样式 */
+/* pages/index/index.wxss —— 周课表样式（Material Design 3） */
 page {
-  background: #f2f4f8;
+  background: #F5F7FB;
 }
 
 .container {
   padding: 0 0 40rpx;
 }
 
-/* ── 顶栏 ── */
-.topbar {
-  padding: 20rpx 28rpx 6rpx;
+/* ── 统一白色顶栏（M3 三行排布，无 flex gap，无中文类名）── */
+.header-wrap {
+  background: #FFFFFF;
+  border-radius: 0 0 28rpx 28rpx;
+  padding: 14rpx 24rpx 22rpx;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  margin-bottom: 16rpx;
 }
 
-.topbar-title {
-  font-size: 30rpx;
+.header-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.week-cluster {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-right: 12rpx;
+}
+
+.wb {
+  width: 54rpx;
+  height: 54rpx;
+  line-height: 50rpx;
+  text-align: center;
+  font-size: 34rpx;
+  color: #1A64B8;
+  background: #EFF3F9;
+  border-radius: 999rpx;
+  flex-shrink: 0;
+}
+
+.week-picker {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 4rpx 10rpx;
+  margin: 0 4rpx;
+}
+
+.week-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #1A1F29;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.week-caret {
+  font-size: 24rpx;
+  color: #1A64B8;
+  margin-left: 6rpx;
+  line-height: 1;
+}
+
+.now-tag {
+  display: inline-block;
+  margin-left: 10rpx;
+  padding: 0 12rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  font-size: 20rpx;
   font-weight: 600;
-  color: #2c6cb0;
-  /* 窄屏下学期名较长，右侧还有成绩/公选课/考试三个胶囊，加省略号防止溢出换行 */
+  color: #0A366A;
+  background: #D8E7FF;
+  border-radius: 999rpx;
+  flex-shrink: 0;
+}
+
+.back-today {
+  margin-left: 10rpx;
+  display: flex;
+  align-items: center;
+  height: 44rpx;
+  padding: 0 14rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #1A64B8;
+  background: #D8E7FF;
+  border-radius: 999rpx;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.header-utils {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.util-btn {
+  height: 58rpx;
+  padding: 0 18rpx;
+  background: #EFF3F9;
+  color: #1A1F29;
+  border-radius: 999rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.util-btn + .util-btn {
+  margin-left: 10rpx;
+}
+
+.util-sync {
+  background: #D8E7FF;
+  color: #0A366A;
+}
+
+.util-icon {
+  width: 28rpx;
+  height: 28rpx;
+  flex-shrink: 0;
+}
+
+.util-label {
+  margin-left: 6rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ── 第二行：学期切换胶囊 + 右侧状态/提示 ── */
+.semester-row {
+  margin-top: 14rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+}
+
+.semester-pick {
+  display: inline-flex;
+  align-items: center;
+  background: #EFF3F9;
+  color: #1A64B8;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.term-arrow {
+  font-size: 20rpx;
+  color: #1A64B8;
+}
+
+.semester-sub {
+  font-size: 22rpx;
+  color: #8A94A6;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  margin-left: 6rpx;
+}
+
+.header-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  margin-left: 12rpx;
+}
+
+.header-badge {
+  max-width: 100%;
+  font-size: 19rpx;
+  font-weight: 500;
+  color: #92400E;
+  background: #FEF3C7;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.topbar-title-pick {
-  display: inline-block;
-  max-width: 100%;
+.header-hint {
+  font-size: 20rpx;
+  font-weight: 500;
+  color: #5B6678;
+  background: #F3F6FC;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  white-space: nowrap;
 }
 
-.term-arrow {
-  font-size: 24rpx;
-  color: #5b8ff9;
-  font-weight: 400;
+/* ── 第三行：四等分 M3 图标卡片栏 ── */
+.quick-grid {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #EDF1F7;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
 }
 
-.topbar-sub {
-  margin-top: 4rpx;
+.quick-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4rpx 0;
+}
+
+.quick-icon-box {
+  width: 72rpx;
+  height: 72rpx;
+  background: #F3F6FC;
+  border-radius: 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quick-icon {
+  width: 46rpx;
+  height: 46rpx;
+}
+
+.quick-label {
+  margin-top: 8rpx;
   font-size: 22rpx;
-  color: #8892a0;
+  font-weight: 500;
+  color: #475569;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
-/* ── 周次条 ── */
-.source-badge {
-  margin: 8rpx 28rpx 0;
-  padding: 8rpx 16rpx;
-  font-size: 20rpx;
-  color: #8a6d1a;
-  background: #fdf3d7;
-  border-radius: 8rpx;
-}
-
-.week-bar {
-  display: flex;
-  align-items: center;
-  padding: 12rpx 20rpx 12rpx 12rpx;
-}
-
-.wb {
-  width: 76rpx;
-  height: 76rpx;
-  line-height: 72rpx;
-  text-align: center;
-  font-size: 40rpx;
-  color: #2c6cb0;
-  background: #e6eefb;
-  border-radius: 14rpx;
-  flex-shrink: 0;
-}
-
-.week-label {
-  min-width: 200rpx;
-  text-align: center;
-  font-size: 32rpx;
-  font-weight: 600;
-  color: #333;
-  padding: 8rpx 12rpx;
-  border-radius: 10rpx;
-}
-
-.now-tag {
-  display: inline-block;
-  margin-left: 8rpx;
-  padding: 0 10rpx;
-  height: 34rpx;
-  line-height: 34rpx;
-  font-size: 20rpx;
-  font-weight: 400;
-  color: #fff;
-  background: #5b8ff9;
-  border-radius: 17rpx;
-  vertical-align: 4rpx;
-}
-
-.back-today {
-  margin-left: auto;
-  /* 与左右「‹ ›」按钮对齐到同样的命中高度，避免只有中间一小条可点 */
-  display: flex;
-  align-items: center;
-  min-height: 64rpx;
-  padding: 0 24rpx;
-  font-size: 24rpx;
-  color: #5b8ff9;
-  background: #e6eefb;
-  border-radius: 24rpx;
-}
-
-/* ── 错误态（加载态已改用 app.wxss 的 .state-box）── */
+/* ── 空态卡片（M3）── */
 .error {
+  margin: 72rpx 32rpx 0;
+  padding: 56rpx 36rpx;
+  background: #FFFFFF;
+  border-radius: 28rpx;
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   text-align: center;
-  color: #999;
-  padding: 80rpx 0;
-  font-size: 26rpx;
 }
 
-.retry {
-  margin-top: 16rpx;
-  color: #2c6cb0;
+.error-msg {
+  font-size: 28rpx;
+  color: #5B6678;
+  line-height: 1.6;
+  margin-bottom: 36rpx;
+}
+
+.error-primary {
+  height: 80rpx;
+  line-height: 80rpx;
+  background: #1A64B8;
+  color: #FFFFFF;
+  font-size: 30rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  box-shadow: 0 4rpx 12rpx rgba(26, 100, 184, 0.22);
+}
+
+.error-sub-row {
+  margin-top: 24rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-tonal {
+  flex: 1;
+  height: 72rpx;
+  line-height: 72rpx;
+  background: #EFF3F9;
+  color: #1A64B8;
+  font-size: 26rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+}
+
+.error-tonal + .error-tonal {
+  margin-left: 20rpx;
 }
 
 /* ── 课表主体 ── */
 .timetable {
   display: flex;
-  background: #fff;
-  border-radius: 16rpx;
-  margin: 8rpx 16rpx 0;
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  margin: 0 16rpx;
   overflow: hidden;
-  box-shadow: 0 2rpx 10rpx rgba(40, 70, 120, 0.06);
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
 /* 左侧节次列 */
 .sec-col {
-  flex: 0 0 110rpx;
-  background: #f7f9fc;
-  border-right: 1rpx solid #eceff4;
+  flex: 0 0 90rpx;
+  background: #F8FAFD;
+  border-right: 1rpx solid #EDF1F7;
 }
 
 .sec-head.corner {
   height: 88rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.corner-month {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1A64B8;
+  line-height: 1.1;
+}
+
+.corner-unit {
+  font-size: 18rpx;
+  color: #8A94A6;
+  line-height: 1.2;
 }
 
 .sec-cell {
@@ -199,13 +403,84 @@ page {
 }
 
 .day-head.today {
-  background: #5b8ff9;
+  background: #1A64B8;
+  border-radius: 16rpx;
+  margin: 8rpx 4rpx;
+  box-shadow: 0 4rpx 10rpx rgba(26, 100, 184, 0.24);
 }
 
 /* 网格主体（绝对定位课程卡） */
 .grid-body {
   position: relative;
   display: flex;
+}
+
+.empty-grid-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32rpx;
+  z-index: 5;
+  pointer-events: auto;
+}
+
+.empty-grid-card {
+  width: 100%;
+  max-width: 480rpx;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1rpx solid #E8EDF5;
+  border-radius: 28rpx;
+  padding: 40rpx 32rpx;
+  box-shadow: 0 12rpx 32rpx rgba(15, 23, 42, 0.08);
+  text-align: center;
+}
+
+.empty-grid-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1A1F29;
+}
+
+.empty-grid-desc {
+  margin-top: 10rpx;
+  font-size: 23rpx;
+  color: #5B6678;
+  line-height: 1.5;
+}
+
+.empty-grid-actions {
+  margin-top: 28rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.empty-grid-primary {
+  flex: 1;
+  height: 72rpx;
+  line-height: 72rpx;
+  border-radius: 999rpx;
+  background: #1A64B8;
+  color: #FFFFFF;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.empty-grid-tonal {
+  flex: 1;
+  margin-left: 14rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  border-radius: 999rpx;
+  background: #EFF3F9;
+  color: #1A64B8;
+  font-size: 24rpx;
+  font-weight: 500;
 }
 
 .day-col {
@@ -225,16 +500,20 @@ page {
   position: absolute;
   left: 4rpx;
   right: 4rpx;
-  border-radius: 10rpx;
-  padding: 8rpx 8rpx;
+  border-radius: 14rpx;
+  padding: 8rpx 7rpx;
   box-sizing: border-box;
   overflow: hidden;
-  color: #fff;
+  color: #FFFFFF;
+  box-shadow: 0 2rpx 6rpx rgba(15, 23, 42, 0.08);
 }
 
 .course-card.inactive {
-  background: #c8cdd4 !important;
-  opacity: 0.85;
+  background: #EDF1F7 !important;
+  color: #7B8798;
+  border: 1rpx solid #DCE3EE;
+  box-shadow: none;
+  opacity: 1;
 }
 
 /* 卡片宽度只有约 80rpx（7 天分栏），字号过小难辨认：
@@ -274,9 +553,11 @@ page {
 /* ── 实践环节 ── */
 .unsched {
   margin: 16rpx 16rpx 0;
-  background: #fff;
-  border-radius: 14rpx;
-  padding: 18rpx 22rpx;
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  padding: 22rpx 26rpx;
 }
 
 .unsched-item {
@@ -314,70 +595,6 @@ page {
   word-break: break-all;
 }
 
-/* ── 第二行入口：同步课表 / 设置 ── */
-.topbar-actions {
-  display: flex;
-  padding: 12rpx 28rpx 0;
-}
-
-/* flex gap 兼容（WXSS 不支持 gap）：改用相邻兄弟 margin */
-.topbar-actions .action-btn + .action-btn {
-  margin-left: 16rpx;
-}
-
-.action-btn {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 80rpx;
-  background: #fff;
-  border: 1rpx solid #e5e9f0;
-  border-radius: 14rpx;
-  font-size: 26rpx;
-  color: #444;
-  box-shadow: 0 2rpx 8rpx rgba(40, 60, 90, 0.04);
-}
-
-.action-btn:active {
-  background: #f0f5ff;
-  border-color: #5b8ff9;
-}
-
-/* ── 顶栏右上角入口按钮组 ── */
-.topbar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-}
-
-.topbar-left {
-  flex: 1;
-  min-width: 0;
-}
-
-.topbar-nav {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  margin-top: 4rpx;
-}
-
-.nav-pill {
-  /* 顶栏三个入口：原 padding 6rpx 时整块仅约 40rpx 高，横向点击区也偏窄；
-     给足 64rpx 高（32pt）并略加宽水平内边距，视觉上仍是小胶囊 */
-  display: flex;
-  align-items: center;
-  min-height: 64rpx;
-  padding: 0 20rpx;
-  margin-left: 10rpx;
-  font-size: 22rpx;
-  color: #5b8ff9;
-  background: #e6eefb;
-  border-radius: 24rpx;
-  white-space: nowrap;
-}
-
 /* ── 课程详情弹层 ── */
 .detail-mask {
   position: fixed;
@@ -393,20 +610,23 @@ page {
 }
 
 .detail-card {
-  width: 600rpx;
+  width: 620rpx;
   max-height: 78vh;
   overflow-y: auto;
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 36rpx 32rpx 28rpx;
+  background: #FFFFFF;
+  border-radius: 36rpx;
+  padding: 40rpx 36rpx 32rpx;
   box-sizing: border-box;
+  box-shadow: 0 24rpx 60rpx rgba(15, 23, 42, 0.18);
 }
 
 .detail-name {
   font-size: 34rpx;
-  font-weight: 600;
-  color: #2c6cb0;
+  font-weight: 700;
+  color: #1A64B8;
+  padding-bottom: 18rpx;
   margin-bottom: 20rpx;
+  border-bottom: 1rpx solid #EDF1F7;
   word-break: break-all;
 }
 
@@ -440,15 +660,16 @@ page {
   line-height: 84rpx;
   text-align: center;
   font-size: 27rpx;
-  color: #fff;
-  background: #5b8ff9;
-  border-radius: 38rpx;
+  font-weight: 500;
+  color: #FFFFFF;
+  background: #1A64B8;
+  border-radius: 999rpx;
 }
 
 .detail-btn.close {
   margin-left: 20rpx;
-  color: #5b8ff9;
-  background: #e6eefb;
+  color: #0A366A;
+  background: #D8E7FF;
 }
 
 .tips {

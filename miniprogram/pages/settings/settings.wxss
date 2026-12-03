@@ -1,21 +1,27 @@
-/* pages/settings/settings.wxss —— 设置页样式（无 flex gap，无中文类名） */
+/* pages/settings/settings.wxss —— 设置页样式（Material Design 3，无 flex gap，无中文类名） */
+page {
+  background: #F5F7FB;
+}
+
 .settings-page {
   min-height: 100vh;
-  background: #f2f4f8;
+  background: #F5F7FB;
   padding: 20rpx 24rpx 48rpx;
   box-sizing: border-box;
 }
 
 .section-title {
   font-size: 24rpx;
-  color: #7a869a;
-  margin: 24rpx 0 12rpx 12rpx;
+  font-weight: 600;
+  color: #5B6678;
+  margin: 28rpx 0 12rpx 16rpx;
 }
 
 .menu-card {
-  background: #ffffff;
-  border-radius: 16rpx;
-  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
 
@@ -25,7 +31,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 28rpx 28rpx;
-  background: #ffffff;
+  background: #FFFFFF;
 }
 
 .readonly-row {
@@ -35,7 +41,7 @@
 
 .row-divider {
   height: 1rpx;
-  background: #eef1f6;
+  background: #EDF1F7;
   margin-left: 28rpx;
 }
 
@@ -47,13 +53,13 @@
 
 .row-label {
   font-size: 30rpx;
-  color: #222222;
+  color: #1A1F29;
   line-height: 1.4;
 }
 
 .row-sub {
   font-size: 24rpx;
-  color: #8c95a4;
+  color: #8A94A6;
   margin-top: 6rpx;
   line-height: 1.4;
 }
@@ -66,27 +72,154 @@
 }
 
 .row-status {
-  font-size: 26rpx;
-  color: #8c95a4;
+  font-size: 24rpx;
+  color: #5B6678;
+  background: #EFF3F9;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
   margin-right: 12rpx;
 }
 
 .status-ok {
-  color: #2c6cb0;
+  color: #0A366A;
+  background: #D8E7FF;
+  font-weight: 500;
 }
 
 .row-value {
   font-size: 25rpx;
-  color: #8c95a4;
+  color: #5B6678;
   text-align: right;
 }
 
 .row-arrow {
   font-size: 36rpx;
-  color: #c0c7d4;
+  color: #8A94A6;
   line-height: 1;
 }
 
 .danger-text {
-  color: #e04f4f;
+  color: #BA1A1A;
+  font-weight: 500;
+}
+
+.row-version-pill {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #0A366A;
+  background: #D8E7FF;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+}
+
+.row-value-sub {
+  font-size: 24rpx;
+  color: #8A94A6;
+  margin-right: 10rpx;
+}
+
+/* ── 更新日志弹窗（M3 对话框）── */
+.changelog-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.changelog-panel {
+  width: 620rpx;
+  max-height: 76vh;
+  background: #FFFFFF;
+  border-radius: 36rpx;
+  padding: 40rpx 36rpx 32rpx;
+  box-sizing: border-box;
+  box-shadow: 0 24rpx 60rpx rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+
+.changelog-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 18rpx;
+  border-bottom: 1rpx solid #EDF1F7;
+}
+
+.changelog-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #1A1F29;
+}
+
+.changelog-ver {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #0A366A;
+  background: #D8E7FF;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+}
+
+.changelog-scroll {
+  max-height: 48vh;
+  margin-top: 16rpx;
+}
+
+.cl-group {
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid #EDF1F7;
+}
+
+.cl-group:last-child {
+  border-bottom: none;
+}
+
+.cl-ver-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.cl-ver-pill {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #1A64B8;
+}
+
+.cl-ver-tag {
+  margin-left: 12rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  color: #0A366A;
+  background: #D8E7FF;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+}
+
+.cl-item {
+  font-size: 25rpx;
+  color: #5B6678;
+  line-height: 1.65;
+  margin-top: 4rpx;
+}
+
+.changelog-close {
+  margin-top: 24rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #FFFFFF;
+  background: #1A64B8;
+  border-radius: 999rpx;
 }

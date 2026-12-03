@@ -6,16 +6,16 @@
     "pages/exams/exams",
     "pages/login/login",
     "pages/cookieimport/cookieimport",
-    "pages/jwweb/jwweb",
     "pages/settings/settings",
-    "pages/about/about"
+    "pages/about/about",
+    "pages/classroom/classroom"
   ],
   "window": {
-    "backgroundTextStyle": "light",
-    "navigationBarBackgroundColor": "#2c6cb0",
+    "backgroundTextStyle": "dark",
+    "navigationBarBackgroundColor": "#FFFFFF",
     "navigationBarTitleText": "我的课表",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#f2f4f8"
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F5F7FB"
   },
   "style": "v2",
   "sitemapLocation": "sitemap.json",

@@ -89,9 +89,12 @@ exports.handle = async function (ev, h) {
     }
 
     var budget = h.createBudget(h.TOTAL_TIMEOUT)
+    var isCurrent = e.scope === 'current'
+    var electivesBody = (isCurrent && h.CUR_ELECTIVES_BODY) ? h.CUR_ELECTIVES_BODY : h.ELECTIVES_BODY
+    var examsBody = (isCurrent && h.CUR_QUERY_BODY) ? h.CUR_QUERY_BODY : h.QUERY_BODY
 
     // 选课记录（课表源）：失败 = 整体失败
-    var scheduleRes = await h.postJwJson(h.ENDPOINTS.electives, h.ELECTIVES_BODY, jar, budget)
+    var scheduleRes = await h.postJwJson(h.ENDPOINTS.electives, electivesBody, jar, budget)
       .then(function (p) { return { items: h.itemsOf(p), err: null } })
       .catch(function (err) { return { items: null, err: err } })
     budget.check()
@@ -105,7 +108,7 @@ exports.handle = async function (ev, h) {
       h.postJwJson(h.ENDPOINTS.grades, h.QUERY_BODY, jar, budget)
         .then(function (p) { return { items: h.itemsOf(p), err: null } })
         .catch(function (err) { return { items: null, err: err } }),
-      h.postJwJson(h.ENDPOINTS.exams, h.QUERY_BODY, jar, budget)
+      h.postJwJson(h.ENDPOINTS.exams, examsBody, jar, budget)
         .then(function (p) { return { items: h.itemsOf(p), err: null } })
         .catch(function (err) { return { items: null, err: err } }),
       h.fetchTermInfo(jar, budget)
@@ -121,9 +124,9 @@ exports.handle = async function (ev, h) {
 
     var degraded = { grades: !!pair[0].err, exams: !!pair[1].err }
 
-    // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过）
+    // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；current 模式仅拉本学期）
     if (Array.isArray(rawGrades) && rawGrades.length > 0 && typeof h.fetchGradeDetails === 'function') {
-      await h.fetchGradeDetails(rawGrades, jar, budget)
+      await h.fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
     }
 
     // 构建四类数据（逻辑与 miniprogram/utils/build.js 完全同源）；
@@ -169,6 +172,7 @@ exports.handle = async function (ev, h) {
         gxk: built.gxk,
         exams: built.exams,
         degraded: degraded,
+        sessionTicket: (typeof h.buildSessionTicket === 'function') ? h.buildSessionTicket(jar) : '',
       },
     }
   } catch (err) {

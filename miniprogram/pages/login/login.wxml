@@ -2,7 +2,7 @@
 <view class="login-page">
   <view class="login-card">
     <view class="login-title">登录教务系统</view>
-    <view class="login-sub">通过学校 WebVPN 统一认证，登录后自动抓取课表、成绩、考试数据</view>
+    <view class="login-sub">通过 gdou WebVPN 统一认证，登录后自动抓取课表、成绩、考试数据</view>
 
     <!-- 登录方式切换 Tab：默认密码登录 -->
     <view class="mode-tabs">

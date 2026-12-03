@@ -1,54 +1,74 @@
-// pages/about/about.js —— 关于页
-var REPO_URL = 'https://github.com/mingweichen069-eng/gdou-shiguang-tools'
+// pages/about/about.js —— 关于页（严格 ES5）
+var cl = require('../../utils/changelog.js')
 var FEEDBACK_EMAIL = 'invaidjiang@gmail.com'
-var FEEDBACK_WECHAT = 'TalosJiangYi'
 
 function resolveVersionText() {
+  var base = cl.VERSION_TAG
   try {
     if (typeof wx !== 'undefined' && typeof wx.getAccountInfoSync === 'function') {
       var info = wx.getAccountInfoSync()
       var mp = info && info.miniProgram
-      if (mp && mp.version) {
-        return 'v' + mp.version
-      }
       if (mp && mp.envVersion === 'develop') {
-        return '开发版'
+        return base + ' · 开发版'
       }
       if (mp && mp.envVersion === 'trial') {
-        return '体验版'
+        return base + ' · 体验版'
       }
     }
   } catch (e) {
     /* 容错回退 */
   }
-  return 'v1.0'
+  return base
+}
+
+function compareSemver(a, b) {
+  var pa = String(a || '').split('.')
+  var pb = String(b || '').split('.')
+  var len = Math.max(pa.length, pb.length)
+  var i
+  for (i = 0; i < len; i++) {
+    var na = parseInt(pa[i], 10) || 0
+    var nb = parseInt(pb[i], 10) || 0
+    if (na > nb) return 1
+    if (na < nb) return -1
+  }
+  return 0
+}
+
+function checkRewardSupport() {
+  try {
+    if (typeof wx !== 'undefined' && typeof wx.canIUse === 'function' && wx.canIUse('reward')) {
+      return true
+    }
+    var sdk = ''
+    if (typeof wx !== 'undefined' && typeof wx.getAppBaseInfo === 'function') {
+      var baseInfo = wx.getAppBaseInfo()
+      if (baseInfo && baseInfo.SDKVersion) sdk = baseInfo.SDKVersion
+    }
+    if (!sdk && typeof wx !== 'undefined' && typeof wx.getSystemInfoSync === 'function') {
+      var sysInfo = wx.getSystemInfoSync()
+      if (sysInfo && sysInfo.SDKVersion) sdk = sysInfo.SDKVersion
+    }
+    if (sdk && compareSemver(sdk, '3.17.5') >= 0) {
+      return true
+    }
+  } catch (e) {
+    /* 容错回退 */
+  }
+  return false
 }
 
 Page({
   data: {
-    versionText: 'v1.0',
-    repoUrl: REPO_URL,
+    versionText: cl.VERSION_TAG,
     feedbackEmail: FEEDBACK_EMAIL,
-    feedbackWechat: FEEDBACK_WECHAT,
-    donateQr: '/images/donate-qr.jpg',
-    icpNo: '备案号待补充',
+    canReward: false,
   },
 
   onLoad: function () {
     this.setData({
       versionText: resolveVersionText(),
-    })
-  },
-
-  onCopyRepo: function () {
-    wx.setClipboardData({
-      data: REPO_URL,
-      success: function () {
-        wx.showToast({ title: '已复制链接', icon: 'success' })
-      },
-      fail: function () {
-        wx.showToast({ title: '复制失败，请重试', icon: 'none' })
-      },
+      canReward: checkRewardSupport(),
     })
   },
 
@@ -61,27 +81,6 @@ Page({
       fail: function () {
         wx.showToast({ title: '复制失败，请重试', icon: 'none' })
       },
-    })
-  },
-
-  onCopyWechat: function () {
-    wx.setClipboardData({
-      data: FEEDBACK_WECHAT,
-      success: function () {
-        wx.showToast({ title: '已复制微信号', icon: 'success' })
-      },
-      fail: function () {
-        wx.showToast({ title: '复制失败，请重试', icon: 'none' })
-      },
-    })
-  },
-
-  onPreviewDonateQr: function () {
-    var qr = this.data.donateQr
-    if (!qr) return
-    wx.previewImage({
-      current: qr,
-      urls: [qr],
     })
   },
 })

@@ -68,8 +68,8 @@ async function run() {
   if (!res.data) res.data = {}
   kit.ok('S1.1 返回 code===0', res.code === 0, '实际 code=' + res.code + ' msg=' + JSON.stringify(res.msg))
   kit.ok('S1.2 返回 msg===\'success\'', res.msg === 'success', '实际 msg=' + JSON.stringify(res.msg))
-  kit.ok('S1.3 data 含四类数据键 + degraded 元数据键',
-    Object.keys(res.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule',
+  kit.ok('S1.3 data 含四类数据键 + degraded + sessionTicket',
+    Object.keys(res.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket',
     '实际=' + Object.keys(res.data || {}).sort().join(','))
   kit.ok('S1.4 data.schedule.courses 非空',
     !!(res.data.schedule && Array.isArray(res.data.schedule.courses) && res.data.schedule.courses.length > 0),

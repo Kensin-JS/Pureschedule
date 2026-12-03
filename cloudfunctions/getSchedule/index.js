@@ -82,6 +82,10 @@ const ENDPOINTS = {
   termInfo: JW_BASE + '/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154',
   // 成绩明细（平时/期末/占比 HTML 表格）
   gradeDetail: JW_BASE + '/cjcx/cjcx_cxCjxqGjh.html?gnmkdm=N305005',
+  // 空闲教室元数据页（N2155，对齐浏览器实抓地址）
+  roomIndex: JW_BASE + '/cdjy/cdjy_cxCdjyIndex.html?gnmkdm=N2155&layout=default',
+  // 空闲教室查询端点（N2155）
+  emptyRooms: JW_BASE + '/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155',
 }
 
 // 成绩/考试的公共请求体（xnm/xqm 留空 = 拉全量，当前学期过滤交给 build.js）
@@ -96,6 +100,9 @@ const XQM_CODE = { 1: '3', 2: '12', 3: '16' }
  *  （xnmc '2026-2027' → xnm 2026；xqmc '1'→3 / '2'→12 / '3'→16） */
 const TERM_BODY = 'xnm=' + encodeURIComponent(String(build.CURRENT_TERM.xnmc || '').split('-')[0].slice(0, 4))
   + '&xqm=' + (XQM_CODE[parseInt(build.CURRENT_TERM.xqmc, 10)] || '3')
+// 当前学期按需抓取请求体（scope === 'current' 时用于选课记录与考试，大幅减少教务侧返回体积）
+const CUR_QUERY_BODY = TERM_BODY + '&queryModel.showCount=1000&queryModel.currentPage=1'
+const CUR_ELECTIVES_BODY = TERM_BODY + '&kzlx=ck&queryModel.showCount=1000&queryModel.currentPage=1'
 
 const TIMEOUT = 10000 // 单请求 10s（登录链路之外的落地 GET、数据端点等常规一跳）
 const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码接口偶发超过 10s，给到 20s
@@ -625,11 +632,23 @@ const TERM_XQM_MAP = { '1': '3', '2': '12', '3': '16' }
 /**
  * 并发抓取每门课的成绩分项明细（平时/期末/占比），仅在内存挂到 it.cjfx 传给 buildAll。
  * 容错原则：绝不导致整体或成绩降级失败；超 36s 预算即停止发新请求，留足余量。
+ * optFilter: 可选 { currentOnly: true }，仅抓取当前学期课程明细以提速。
  * 隐私原则：xh_id 仅在内存拼 POST 表单，绝不打日志、绝不落盘、绝不返回前端。
  */
-async function fetchGradeDetails(rawGrades, jar, budget) {
+async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
   if (!Array.isArray(rawGrades) || rawGrades.length === 0) return
-  const tasks = rawGrades.filter(function (it) { return it && it.jxb_id })
+  const curYear = String((build.CURRENT_TERM && build.CURRENT_TERM.xnmc) || '').trim()
+  const curTerm = String((build.CURRENT_TERM && build.CURRENT_TERM.xqmc) || '').trim()
+  const tasks = rawGrades.filter(function (it) {
+    if (!it || !it.jxb_id) return false
+    if (optFilter && optFilter.currentOnly) {
+      const yr = String(it.xnmmc != null ? it.xnmmc : (it.xnmc != null ? it.xnmc : '')).trim()
+      const tm = String(it.xqmmc != null ? it.xqmmc : (it.xqmc != null ? it.xqmc : '')).trim()
+      if (!curYear || yr.indexOf(curYear) !== 0) return false
+      if (tm !== curTerm && tm.indexOf('第' + curTerm + '学期') < 0) return false
+    }
+    return true
+  })
   if (tasks.length === 0) return
   tasks.sort(function (a, b) {
     const ya = parseInt(a.xnm || String(a.xnmmc || '').slice(0, 4), 10) || 0
@@ -795,6 +814,7 @@ const REAUTH_TYPE_NAMES = {
 
 // MFA 票据有效期（10 分钟）
 const MFA_TICKET_TTL = 10 * 60 * 1000
+const SESSION_TICKET_TTL = 6 * 60 * 60 * 1000 // 教务会话票据有效期 6 小时（用于空教室实时查询）
 
 // ────────────────────────────── 二次认证（MFA）辅助 ──────────────────────────────
 
@@ -1030,7 +1050,7 @@ async function sendMfaCode(jar, page, budget) {
  *   其它（901/302/403 等）→ { ok:false, jar, msg, diag }（会话未建立，不再硬走数据端点）
  * 提交阶段失败 → { ok:false, msg }。
  */
-async function submitMfaCode(jar, page, code, trustDevice, budget) {
+async function submitMfaCode(jar, page, code, trustDevice, budget, opts) {
   const form = [
     'service=' + encodeURIComponent(page.service == null ? '' : page.service),
     'reAuthType=' + encodeURIComponent(page.reAuthType || ''),
@@ -1080,7 +1100,7 @@ async function submitMfaCode(jar, page, code, trustDevice, budget) {
   }
   const jwStep = await enterJwHome(jar, budget)
   const landing = jwStep.landing
-  const probe = await probeSession(jar, budget, landing && landing.data, landing ? landing.url : '')
+  const probe = await probeSession(jar, budget, landing && landing.data, landing ? landing.url : '', opts)
   if (probe.ok && !probe.fallback) {
     // 探针 200：会话已建立，且已拿到选课记录 payload，直接透传给 fetchAndBuild 复用
     return { ok: true, jar: jar, schedulePayload: probe.payload }
@@ -1163,8 +1183,8 @@ function encryptMfaTicket(payload) {
   return Buffer.concat([iv, body]).toString('base64')
 }
 
-/** 解密并校验 MFA 票据；无效 / 被篡改 / 过期一律返回 null */
-function decryptMfaTicket(ticket) {
+/** 解密并校验票据；支持可选 maxAgeMs（缺省 MFA_TICKET_TTL）；无效/被篡改/过期一律返回 null */
+function decryptMfaTicket(ticket, maxAgeMs) {
   try {
     const raw = Buffer.from(String(ticket || ''), 'base64')
     if (raw.length <= 16) return null
@@ -1175,11 +1195,22 @@ function decryptMfaTicket(ticket) {
     const payload = JSON.parse(out)
     if (!payload || typeof payload !== 'object') return null
     if (typeof payload.issuedAt !== 'number') return null
-    if (Date.now() - payload.issuedAt > MFA_TICKET_TTL) return null
+    const ttl = (typeof maxAgeMs === 'number' && maxAgeMs > 0) ? maxAgeMs : MFA_TICKET_TTL
+    if (Date.now() - payload.issuedAt > ttl) return null
     return payload
   } catch (e) {
     return null
   }
+}
+
+/** 构造加密教务会话票据（仅含 Path 隔离的 cookieEntries 与 issuedAt，绝不含学号/姓名/密码） */
+function buildSessionTicket(jar) {
+  if (!jar || typeof jar.toEntries !== 'function') return ''
+  return encryptMfaTicket({
+    kind: 'jwSession',
+    cookieEntries: jar.toEntries(),
+    issuedAt: Date.now(),
+  })
 }
 
 /** 把 cookie 罐快照成普通对象（供票据携带）。罐是闭包对象，必须走 toObject 取内部变量 */
@@ -1310,16 +1341,17 @@ function resolveProbeFailMessage(landing, probeStatus, isMfa) {
  *   服务端异常(5xx) { ok:true, fallback:true, status } —— 不足以判定会话无效，交由抓取阶段呈现真实错误
  *   会话未建立      { ok:false, status, diag }
  */
-async function probeSession(jar, budget, landingBody, landingUrl) {
+async function probeSession(jar, budget, landingBody, landingUrl, opts) {
   if (budget) budget.check()
   let status = 0
   let payload = null
   let setCookieNames = []
+  const probeBody = (opts && opts.scope === 'current') ? CUR_ELECTIVES_BODY : ELECTIVES_BODY
   try {
     const res = await axios.request({
       url: ENDPOINTS.electives,
       method: 'POST',
-      data: ELECTIVES_BODY,
+      data: probeBody,
       timeout: TIMEOUT,
       maxRedirects: 0,
       validateStatus: function () { return true },
@@ -1372,7 +1404,7 @@ async function probeSession(jar, budget, landingBody, landingUrl) {
  * 完整登录：GET 登录页 → 加密密码 → POST → 手动跟 302。
  * 返回 { ok, message, jar, needCaptcha }
  */
-async function casLogin(username, password, budget, mfaCtx, _retryAttempt) {
+async function casLogin(username, password, budget, mfaCtx, _retryAttempt, opts) {
   const jar = createJar()
 
   // 优先走 JW_HOME 入口：实测匿名 GET https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/ 会直接返回
@@ -1448,7 +1480,7 @@ async function casLogin(username, password, budget, mfaCtx, _retryAttempt) {
         await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
       }
       if (budget) budget.check()
-      return await casLogin(username, password, budget, mfaCtx, 1)
+      return await casLogin(username, password, budget, mfaCtx, 1, opts)
     }
     return {
       ok: false,
@@ -1473,7 +1505,7 @@ async function casLogin(username, password, budget, mfaCtx, _retryAttempt) {
         message: '教务要求完成二次认证',
       }
     }
-    const sub = await submitMfaCode(jar, reAuthPage, mfaCtx.code, mfaCtx.trustDevice, budget)
+    const sub = await submitMfaCode(jar, reAuthPage, mfaCtx.code, mfaCtx.trustDevice, budget, opts)
     if (!sub.ok) {
       // 透传 submitMfaCode 的诊断（含落地 URL/罐内 cookie 名，不含个人信息）
       return { ok: false, needMfa: false, jar: sub.jar || jar, message: sub.msg, needCaptcha: false, diag: sub.diag }
@@ -1504,7 +1536,7 @@ async function casLogin(username, password, budget, mfaCtx, _retryAttempt) {
   // 选课记录端点做探针，拿到 JSON 才算真会话。探针只做一次，复用 TIMEOUT，失败只用于判定。
   const jwStep = await enterJwHome(jar, budget)
   const jwLanding = jwStep.landing
-  const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '')
+  const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '', opts)
   if (probe.ok && !probe.fallback) {
     return { ok: true, message: '登录成功', jar: jar, needCaptcha: false, schedulePayload: probe.payload }
   }
@@ -1556,12 +1588,15 @@ function safeMessage(err, password) {
  * N2154 失败回落内置 SEMESTER 常量，不影响整体成功。
  * 返回成功体，或课表为空的 { code:-1, msg }。
  */
-async function fetchAndBuild(jar, budget, password, schedulePayload) {
+async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
+  const isCurrent = !!(opts && opts.scope === 'current')
+  const electivesBody = isCurrent ? CUR_ELECTIVES_BODY : ELECTIVES_BODY
+  const examsBody = isCurrent ? CUR_QUERY_BODY : QUERY_BODY
   // 选课记录（课表源）：失败 = 整体失败
   // schedulePayload 是登录探针已取到的选课记录，复用可避免重复打一次端点
   const scheduleRes = schedulePayload
     ? { items: itemsOf(schedulePayload), err: null }
-    : await postJwJson(ENDPOINTS.electives, ELECTIVES_BODY, jar, budget)
+    : await postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
       .then(function (p) { return { items: itemsOf(p), err: null } })
       .catch(function (e) { return { items: null, err: e } })
   budget.check()
@@ -1574,7 +1609,7 @@ async function fetchAndBuild(jar, budget, password, schedulePayload) {
     postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
       .then(function (p) { return { items: itemsOf(p), err: null } })
       .catch(function (e) { return { items: null, err: e } }),
-    postJwJson(ENDPOINTS.exams, QUERY_BODY, jar, budget)
+    postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
       .then(function (p) { return { items: itemsOf(p), err: null } })
       .catch(function (e) { return { items: null, err: e } }),
     // N2154 学期信息：与成绩/考试并行发起（不增加总时长）；失败返回 null，由 build.js 回落内置常量
@@ -1591,9 +1626,9 @@ async function fetchAndBuild(jar, budget, password, schedulePayload) {
 
   const degraded = { grades: !!pair[0].err, exams: !!pair[1].err }
 
-  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过）
+  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；current 模式仅拉本学期）
   if (Array.isArray(rawGrades) && rawGrades.length > 0) {
-    await fetchGradeDetails(rawGrades, jar, budget)
+    await fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
   }
 
   // 真实学期起始日/总周数（N2154）覆盖内置 SEMESTER 常量；termInfo=null 时 build 内部回落内置
@@ -1638,6 +1673,7 @@ async function fetchAndBuild(jar, budget, password, schedulePayload) {
       gxk: built.gxk,
       exams: built.exams,
       degraded: degraded,
+      sessionTicket: buildSessionTicket(jar),
     },
   }
 }
@@ -1650,15 +1686,16 @@ async function fetchAndBuild(jar, budget, password, schedulePayload) {
 async function handleMfaAction(action, ev, username, password) {
   try {
     const budget = createBudget(TOTAL_TIMEOUT)
+    const scope = ev.scope === 'current' ? 'current' : 'full'
 
     if (action === 'prelogin') {
       if (!username || !password) {
         return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
       }
-      const login = await casLogin(username, password, budget, null)
+      const login = await casLogin(username, password, budget, null, 0, { scope: scope })
       budget.check()
       if (login.ok) {
-        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload)
+        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope })
       }
       if (login.diag) {
         return { code: -1, msg: login.message, data: { diag: login.diag } }
@@ -1714,12 +1751,12 @@ async function handleMfaAction(action, ev, username, password) {
         isSleepAccount: ticket.isSleepAccount,
         service: ticket.service,
         reAuthUserId: ticket.reAuthUserId,
-      }, String(ev.mfaCode || ''), ev.trustDevice === true, budget)
+      }, String(ev.mfaCode || ''), ev.trustDevice === true, budget, { scope: scope })
       if (!sub.ok) {
         // 二次认证已通过但会话未建立：透传 msg 与诊断（含落地 URL/罐内 cookie 名，不含个人信息）
         return { code: -1, msg: sub.msg, data: { diag: sub.diag } }
       }
-      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload)
+      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload, { scope: scope })
     }
 
     if (action === 'resendMfa') {
@@ -2016,14 +2053,15 @@ async function handleSmsAction(action, ev) {
         }
       }
 
+      const scope = ev.scope === 'current' ? 'current' : 'full'
       const jwStep = await enterJwHome(jar, budget)
       const jwLanding = jwStep.landing
-      const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '')
+      const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '', { scope: scope })
       if (probe.ok && !probe.fallback) {
-        return await fetchAndBuild(jar, budget, '', probe.payload)
+        return await fetchAndBuild(jar, budget, '', probe.payload, { scope: scope })
       }
       if (probe.ok && probe.fallback) {
-        return await fetchAndBuild(jar, budget, '', null)
+        return await fetchAndBuild(jar, budget, '', null, { scope: scope })
       }
       const diag = Object.assign({}, probe.diag, {
         postHops: landed ? landed.hopTrail : [],
@@ -2054,6 +2092,383 @@ async function handleSmsAction(action, ev) {
   }
 }
 
+// ────────────────────────────── 空闲教室查询（N2155） ──────────────────────────────
+
+/** 周次/节次位掩码计算：去重并校验 1..30 整数，sum(Math.pow(2, n - 1))，空数组返回 '' */
+function calcBitmask(arr) {
+  if (!Array.isArray(arr) || arr.length === 0) return ''
+  const seen = Object.create(null)
+  let sum = 0
+  for (let i = 0; i < arr.length; i++) {
+    const n = parseInt(arr[i], 10)
+    if (isNaN(n) || n < 1 || n > 30) continue
+    if (seen[n]) continue
+    seen[n] = true
+    sum += Math.pow(2, n - 1)
+  }
+  return sum > 0 ? String(sum) : ''
+}
+
+function decodeHtmlText(s) {
+  return String(s || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 从 HTML 中解析指定 id/name 的 <select> 下拉选项（兼容属性含 >、空白与常见 cx 别名） */
+function parseSelectOptions(html, key) {
+  const src = String(html || '')
+  const out = { options: [], defaultValue: '' }
+  if (!src || !key) return out
+  const k = String(key)
+  const candidates = [k, k + '_cx', 'cx_' + k]
+  if (k === 'lh') candidates.push('jxlh', 'lh_id')
+  else if (k === 'cdlb_id') candidates.push('cdlb')
+  else if (k === 'xqh_id') candidates.push('xqh')
+
+  const selRe = /<select\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/select>/gi
+  const allSelects = []
+  let sm
+  while ((sm = selRe.exec(src)) !== null) {
+    allSelects.push({ attrs: sm[1] || '', inner: sm[2] || '' })
+  }
+
+  let matchedInner = null
+  for (let c = 0; c < candidates.length && matchedInner === null; c++) {
+    const esc = candidates[c].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const attrRe = new RegExp('(?:^|\\s)(?:id|name)\\s*=\\s*["\']?' + esc + '["\']?(?=[\\s>]|$)', 'i')
+    for (let i = 0; i < allSelects.length; i++) {
+      if (attrRe.test(allSelects[i].attrs)) {
+        matchedInner = allSelects[i].inner
+        break
+      }
+    }
+  }
+  if (matchedInner === null) return out
+
+  const optRe = /<option\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)(?=<\/option>|<option\b|$)/gi
+  let om
+  while ((om = optRe.exec(matchedInner)) !== null) {
+    const attrs = om[1] || ''
+    const label = decodeHtmlText(om[2])
+    const vm = /value\s*=\s*["']([^"']*)["']/i.exec(attrs) || /value\s*=\s*([^\s>]+)/i.exec(attrs)
+    const val = vm ? vm[1].trim() : ''
+    if (!label && !val) continue
+    out.options.push({ value: val, label: label || val })
+    if (/\bselected\b/i.test(attrs) && !out.defaultValue) {
+      out.defaultValue = val
+    }
+  }
+  if (!out.defaultValue && out.options.length > 0) {
+    out.defaultValue = out.options[0].value
+  }
+  return out
+}
+
+function extractSelectKeys(html) {
+  const src = String(html || '')
+  const keys = []
+  const selRe = /<select\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
+  let sm
+  while ((sm = selRe.exec(src)) !== null) {
+    const attrs = sm[1] || ''
+    const idm = /(?:^|\s)id\s*=\s*["']?([^\s"'>]+)["']?/i.exec(attrs)
+    const nm = /(?:^|\s)name\s*=\s*["']?([^\s"'>]+)["']?/i.exec(attrs)
+    const tag = (idm ? idm[1] : '') + (nm && (!idm || nm[1] !== idm[1]) ? ('/' + nm[1]) : '')
+    if (tag) keys.push(tag)
+  }
+  return keys
+}
+
+function ensureAllOption(list) {
+  const arr = Array.isArray(list) ? list.slice() : []
+  const hasAll = arr.some(function (o) { return o && o.value === '' })
+  if (!hasAll) {
+    arr.unshift({ value: '', label: '全部' })
+  }
+  return arr
+}
+
+/** 解析空教室元数据页 HTML，提取校区/楼号/场地类别/学年/学期下拉项及合理兜底 */
+function parseRoomMetaHtml(html) {
+  const c = parseSelectOptions(html, 'xqh_id')
+  const b = parseSelectOptions(html, 'lh')
+  const cat = parseSelectOptions(html, 'cdlb_id')
+  const y = parseSelectOptions(html, 'xnm')
+  const t = parseSelectOptions(html, 'xqm')
+
+  const campuses = c.options.length > 0 ? c.options : [{ value: '1', label: '湖光校区' }]
+  const buildings = ensureAllOption(b.options)
+  const rawCats = ensureAllOption(cat.options)
+  const categories = rawCats.length > 1
+    ? rawCats
+    : [{ value: '', label: '全部' }, { value: '01', label: '多媒体教室' }]
+  const defaultCampus = c.defaultValue || (campuses[0] ? campuses[0].value : '1')
+  const defaultCategory = cat.defaultValue || ''
+  return {
+    campuses: campuses,
+    buildings: buildings,
+    categories: categories,
+    years: y.options,
+    terms: t.options,
+    defaultCampus: defaultCampus,
+    defaultBuilding: b.defaultValue || '',
+    defaultCategory: defaultCategory,
+    defaultYear: y.defaultValue || '',
+    defaultTerm: t.defaultValue || '',
+  }
+}
+
+/** 仅按白名单提取空教室字段，严禁收录管理员姓名/联系方式，并脱敏备注中可能出现的 11 位手机号 */
+function buildRoomsPayload(payload) {
+  const raw = (payload && typeof payload === 'object') ? payload : {}
+  const items = itemsOf(raw)
+  const rooms = []
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (!it || typeof it !== 'object') continue
+    const rawNote = String(it.cdbz || it.cdjybz || it.bz || '').trim()
+    const cleanNote = /^[01]{8,}$/.test(rawNote) ? '' : rawNote
+    const safeNote = cleanNote.replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, '***')
+    rooms.push({
+      id: String(it.cd_id || it.cdbh || i),
+      code: String(it.cdbh || ''),
+      name: String(it.cdmc || it.cdbh || ''),
+      campus: String(it.xqmc || it.xqhmc || ''),
+      category: String(it.cdlbmc || ''),
+      seats: parseInt(it.zws, 10) || 0,
+      examSeats: parseInt(it.kszws1 != null ? it.kszws1 : it.kszws, 10) || 0,
+      building: String(it.jxlmc || it.lhmc || it.lh || ''),
+      note: safeNote,
+    })
+  }
+  const totalCount = parseInt(raw.totalCount != null ? raw.totalCount : raw.totalResult, 10)
+  const totalPage = parseInt(raw.totalPage, 10)
+  const currentPage = parseInt(raw.currentPage, 10) || 1
+  return {
+    totalCount: isNaN(totalCount) ? rooms.length : totalCount,
+    totalPage: isNaN(totalPage) ? (rooms.length > 0 ? 1 : 0) : totalPage,
+    currentPage: currentPage,
+    rooms: rooms,
+  }
+}
+
+function isSessionExpiredError(err) {
+  const msg = String((err && err.message) || err || '')
+  return /403|302|登录态已失效|重定向|HTTP 901/.test(msg)
+}
+
+/** 拉取空教室元数据页，检查会话是否失效 */
+async function fetchRoomMetaPage(jar, budget) {
+  const res = await getPage(ENDPOINTS.roomIndex, jar, { Referer: WFW_REFERER }, budget, TIMEOUT)
+  if (!res || res.status === 403 || (res.status >= 300 && res.status < 400) || res.status === 901) {
+    return { expired: true, meta: null }
+  }
+  const html = typeof res.data === 'string' ? res.data : ''
+  if (looksLikeLoginForm(html) || /authserver\/login/i.test(String(res.url || ''))) {
+    return { expired: true, meta: null }
+  }
+  if (res.status !== 200) {
+    return { expired: false, meta: null }
+  }
+  const meta = parseRoomMetaHtml(html)
+  if (meta.campuses.length <= 1 || meta.buildings.length <= 1 || meta.categories.length <= 1) {
+    console.warn('[getSchedule] roomMeta 选项偏少:', JSON.stringify({
+      status: res.status,
+      len: html.length,
+      selects: extractSelectKeys(html),
+      counts: { c: meta.campuses.length, b: meta.buildings.length, cat: meta.categories.length },
+    }))
+  }
+  return { expired: false, meta: meta }
+}
+
+/** 空教室查询 action 处理：roomMeta / queryRooms */
+async function handleRoomAction(action, ev) {
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
+  if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
+    return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
+  }
+  const jar = restoreJar(null, ticket.cookieEntries)
+  const budget = createBudget(TOTAL_TIMEOUT)
+
+  try {
+    if (action === 'roomMeta') {
+      const mRes = await fetchRoomMetaPage(jar, budget)
+      if (mRes.expired) {
+        return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
+      }
+      return {
+        code: 0,
+        msg: 'success',
+        data: {
+          meta: mRes.meta || parseRoomMetaHtml(''),
+          sessionTicket: buildSessionTicket(jar),
+        },
+      }
+    }
+
+    if (action === 'queryRooms') {
+      let meta = null
+      if (ev.needMeta) {
+        try {
+          const mRes = await fetchRoomMetaPage(jar, budget)
+          if (mRes.expired) {
+            return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
+          }
+          meta = mRes.meta || parseRoomMetaHtml('')
+        } catch (e) {
+          if (isSessionExpiredError(e)) {
+            return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
+          }
+          meta = parseRoomMetaHtml('')
+        }
+      }
+
+      const zcd = Array.isArray(ev.weeks) ? calcBitmask(ev.weeks) : String(ev.zcd || '').trim()
+      const jcd = Array.isArray(ev.sections) ? calcBitmask(ev.sections) : String(ev.jcd || '').trim()
+      const xqj = Array.isArray(ev.days)
+        ? ev.days.map(function (d) { return parseInt(d, 10) }).filter(function (n) { return n >= 1 && n <= 7 }).join(',')
+        : String(ev.xqj || '').trim()
+
+      if (!zcd || !jcd || !xqj) {
+        return { code: -1, msg: '请至少选择周次、星期和节次后再查询' }
+      }
+
+      const defaultYear = String(build.CURRENT_TERM.xnmc || '').split('-')[0].slice(0, 4)
+      const defaultTerm = XQM_CODE[parseInt(build.CURRENT_TERM.xqmc, 10)] || '3'
+      const xnm = String(ev.xnm || (meta && meta.defaultYear) || defaultYear)
+      const xqm = String(ev.xqm || (meta && meta.defaultTerm) || defaultTerm)
+      const xqhId = String(ev.xqh_id != null ? ev.xqh_id : ((meta && meta.defaultCampus) || '1'))
+      const cdlbId = String(ev.cdlb_id != null ? ev.cdlb_id : '')
+      const lh = String(ev.lh != null ? ev.lh : '')
+      const qszws = String(ev.qszws != null ? ev.qszws : '')
+      const jszws = String(ev.jszws != null ? ev.jszws : '')
+      const cdmc = String(ev.cdmc != null ? ev.cdmc : '').trim()
+      const showCount = Math.min(200, Math.max(10, parseInt(ev.pageSize || ev.showCount, 10) || 50))
+      const currentPage = Math.max(1, parseInt(ev.page || ev.currentPage, 10) || 1)
+
+      const form = [
+        'xqh_id=' + encodeURIComponent(xqhId),
+        'xnm=' + encodeURIComponent(xnm),
+        'xqm=' + encodeURIComponent(xqm),
+        'cdlb_id=' + encodeURIComponent(cdlbId),
+        'cdejlb_id=',
+        'qszws=' + encodeURIComponent(qszws),
+        'jszws=' + encodeURIComponent(jszws),
+        'cdmc=' + encodeURIComponent(cdmc),
+        'lh=' + encodeURIComponent(lh),
+        'jyfs=0',
+        'cdjylx=',
+        'zcd=' + encodeURIComponent(zcd),
+        'xqj=' + encodeURIComponent(xqj),
+        'jcd=' + encodeURIComponent(jcd),
+        '_search=false',
+        'nd=' + Date.now(),
+        'queryModel.showCount=' + showCount,
+        'queryModel.currentPage=' + currentPage,
+        'queryModel.sortName=cdbh',
+        'queryModel.sortOrder=asc',
+        'time=0',
+      ].join('&')
+
+      let payload
+      try {
+        payload = await postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
+      } catch (e) {
+        if (isSessionExpiredError(e)) {
+          return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
+        }
+        throw e
+      }
+      const built = buildRoomsPayload(payload)
+      const data = {
+        totalCount: built.totalCount,
+        totalPage: built.totalPage,
+        currentPage: built.currentPage,
+        rooms: built.rooms,
+        sessionTicket: buildSessionTicket(jar),
+      }
+      if (meta) data.meta = meta
+      return { code: 0, msg: 'success', data: data }
+    }
+
+    return { code: -1, msg: '不支持的空教室操作：' + action }
+  } catch (err) {
+    const msg = safeMessage(err, '')
+    console.error('[getSchedule] 空教室查询失败:', msg)
+    return { code: -1, msg: msg }
+  }
+}
+
+/** 复用 6 小时会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail） */
+async function handleSyncWithTicket(ev) {
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
+  if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
+    return { code: 1002, msg: '登录态已过期，请重新登录', data: null }
+  }
+  const jar = restoreJar(null, ticket.cookieEntries)
+  const budget = createBudget(TOTAL_TIMEOUT)
+
+  try {
+    if (ev.scope === 'gradeDetail') {
+      const yearStr = String(ev.yearText || '').trim()
+      const xnm = yearStr.split('-')[0].slice(0, 4)
+      const xqm = XQM_CODE[parseInt(ev.term, 10)] || ''
+      if (!/^\d{4}$/.test(xnm) || !xqm) {
+        return { code: -1, msg: '缺少有效的学年或学期参数', data: null }
+      }
+      const queryBody = 'xnm=' + encodeURIComponent(xnm)
+        + '&xqm=' + encodeURIComponent(xqm)
+        + '&queryModel.showCount=1000&queryModel.currentPage=1'
+      let payload
+      try {
+        payload = await postJwJson(ENDPOINTS.grades, queryBody, jar, budget)
+      } catch (e) {
+        if (isSessionExpiredError(e)) {
+          return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
+        }
+        throw e
+      }
+      const rawGrades = itemsOf(payload)
+      if (rawGrades.length > 0) {
+        await fetchGradeDetails(rawGrades, jar, budget)
+      }
+      const builtGrades = build.buildGrades(rawGrades)
+      return {
+        code: 0,
+        msg: 'ok',
+        data: {
+          courses: (builtGrades && builtGrades.courses) || [],
+          sessionTicket: buildSessionTicket(jar),
+        },
+      }
+    }
+
+    const scope = ev.scope === 'current' ? 'current' : 'full'
+    const probe = await probeSession(jar, budget, '', '', { scope: scope })
+    if (!probe.ok) {
+      return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
+    }
+    const schedulePayload = (!probe.fallback && probe.payload) ? probe.payload : null
+    return await fetchAndBuild(jar, budget, '', schedulePayload, { scope: scope })
+  } catch (err) {
+    if (isSessionExpiredError(err)) {
+      return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
+    }
+    const msg = safeMessage(err, '')
+    console.error('[getSchedule] 票据同步失败:', msg)
+    return { code: -1, msg: msg, data: null }
+  }
+}
+
 exports.main = async function (event, context) {
   const ev = event || {}
   // 入参以 {action:'sync'} 为准；兼容只传 {kind:'schedule'} 的旧调用（仍返回全量四类，前端自取所需键）
@@ -2065,10 +2480,21 @@ exports.main = async function (event, context) {
   if (action === 'syncCookie') {
     return require('./cookie_sync.js').handle(ev, {
       postJwJson: postJwJson, itemsOf: itemsOf, ENDPOINTS: ENDPOINTS, QUERY_BODY: QUERY_BODY,
-      ELECTIVES_BODY: ELECTIVES_BODY, build: build, createBudget: createBudget,
+      ELECTIVES_BODY: ELECTIVES_BODY, CUR_QUERY_BODY: CUR_QUERY_BODY, CUR_ELECTIVES_BODY: CUR_ELECTIVES_BODY,
+      build: build, createBudget: createBudget,
       TOTAL_TIMEOUT: TOTAL_TIMEOUT, createJar: createJar, fetchTermInfo: fetchTermInfo,
-      fetchGradeDetails: fetchGradeDetails,
+      fetchGradeDetails: fetchGradeDetails, buildSessionTicket: buildSessionTicket,
     })
+  }
+
+  // 会话票据静默同步（current / full / gradeDetail）
+  if (action === 'syncWithTicket') {
+    return await handleSyncWithTicket(ev)
+  }
+
+  // 空闲教室实时查询（N2155）：roomMeta / queryRooms
+  if (action === 'roomMeta' || action === 'queryRooms') {
+    return await handleRoomAction(action, ev)
   }
 
   // 验证码登录三段式：smsInit / smsSend / smsLogin
@@ -2082,7 +2508,7 @@ exports.main = async function (event, context) {
   }
 
   if (action !== 'sync') {
-    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/prelogin/mfaLogin/resendMfa/smsInit/smsSend/smsLogin）' }
+    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/syncWithTicket/prelogin/mfaLogin/resendMfa/smsInit/smsSend/smsLogin/roomMeta/queryRooms）' }
   }
   if (!username || !password) {
     // 兼容旧前端只传 {kind} 的调用：给出可操作提示，而不是含糊的「失败」
@@ -2092,9 +2518,10 @@ exports.main = async function (event, context) {
   try {
     // 总时长护栏：平台 60s 硬杀之前，先自己抛可读错误（见 createBudget）
     const budget = createBudget(TOTAL_TIMEOUT)
+    const scope = ev.scope === 'current' ? 'current' : 'full'
 
     // 1~4. 服务端 CAS 登录
-    const login = await casLogin(username, password, budget, null)
+    const login = await casLogin(username, password, budget, null, 0, { scope: scope })
     budget.check()
     if (!login.ok) {
       // diag 只含落地页结构特征，绝不带账号/密码/cookie 值
@@ -2104,7 +2531,7 @@ exports.main = async function (event, context) {
     }
 
     // 5~6. 抓三端点 + 构建四类数据（与 mfaLogin 共用 fetchAndBuild，不复制两份）
-    return await fetchAndBuild(login.jar, budget, password, login.schedulePayload)
+    return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope })
   } catch (err) {
     const msg = safeMessage(err, password) // 兜底脱敏：即使异常文本意外夹带密码也不会外泄
     console.error('[getSchedule] 失败:', msg) // 只打错误信息，绝不打账号密码
@@ -2127,6 +2554,9 @@ exports._internal = {
   normalizeStartDate: normalizeStartDate,
   fetchTermInfo: fetchTermInfo,
   TERM_BODY: TERM_BODY,
+  CUR_QUERY_BODY: CUR_QUERY_BODY,
+  CUR_ELECTIVES_BODY: CUR_ELECTIVES_BODY,
+  handleSyncWithTicket: handleSyncWithTicket,
   createJar: createJar,
   resolveUrl: resolveUrl,
   safeMessage: safeMessage,
@@ -2153,4 +2583,11 @@ exports._internal = {
   AUTH_CODE_TYPE_MAP: AUTH_CODE_TYPE_MAP,
   REAUTH_TYPE_NAMES: REAUTH_TYPE_NAMES,
   MFA_TICKET_TTL: MFA_TICKET_TTL,
+  SESSION_TICKET_TTL: SESSION_TICKET_TTL,
+  buildSessionTicket: buildSessionTicket,
+  calcBitmask: calcBitmask,
+  parseSelectOptions: parseSelectOptions,
+  parseRoomMetaHtml: parseRoomMetaHtml,
+  buildRoomsPayload: buildRoomsPayload,
+  handleRoomAction: handleRoomAction,
 }

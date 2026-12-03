@@ -1,6 +1,6 @@
-/* pages/gxk/gxk.wxss — 公选课页样式（WakeUp 风格） */
+/* pages/gxk/gxk.wxss — 公选课页样式（Material Design 3） */
 page {
-  background: #f2f4f8; /* 与 index/login 页统一 */
+  background: #F5F7FB;
 }
 
 .container {
@@ -10,32 +10,28 @@ page {
 /* —— 数据来源提示（离线快照） —— */
 .source-badge {
   margin-bottom: 16rpx;
-  padding: 8rpx 16rpx;
+  padding: 8rpx 18rpx;
   font-size: 20rpx;
-  color: #8a6d1a;
-  background: #fdf3d7;
-  border-radius: 8rpx;
+  font-weight: 500;
+  color: #92400E;
+  background: #FEF3C7;
+  border-radius: 999rpx;
 }
 
-/* —— 加载 / 错误 / 空状态 ——
-   样式已上收到 app.wxss 的 .state-box / .state-spinner / .state-text / .retry-btn，
-   三页（grades / gxk / exams）共用一份，避免再出现「本页有图标、别页只有灰字」的不一致 */
-
-/* 未登录空态的「去登录」文字链，与 index 页保持一致 */
 .retry {
   margin-top: 16rpx;
-  color: #2c6cb0;
+  color: #1A64B8;
 }
 
-/* —— 顶部统计条 —— */
+/* —— 顶部统计头图卡（M3 Primary 渐变） —— */
 .stats-bar {
   display: flex;
   align-items: center;
-  background: #5b8ff9;
-  border-radius: 16rpx;
-  padding: 28rpx 20rpx;
+  background: linear-gradient(135deg, #1A64B8, #3B7DDD);
+  border-radius: 28rpx;
+  padding: 32rpx 20rpx;
   margin-bottom: 24rpx;
-  box-shadow: 0 4rpx 16rpx rgba(91, 143, 249, 0.25);
+  box-shadow: 0 8rpx 24rpx rgba(26, 100, 184, 0.22);
 }
 
 .stat-item {
@@ -71,27 +67,38 @@ page {
   margin-bottom: 16rpx;
 }
 
-/* 同步按钮（已移出统计条，恒渲染于页面顶部 sync-row 内，蓝字白底保证可读） */
+/* 同步按钮（M3 色调胶囊） */
 .stat-sync-btn {
-  font-size: 28rpx;
-  color: #5b8ff9;
-  background: #fff;
-  padding: 20rpx 36rpx;
-  border: 1rpx solid #5b8ff9;
-  border-radius: 40rpx;
+  display: inline-flex;
+  align-items: center;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0A366A;
+  background: #D8E7FF;
+  padding: 18rpx 34rpx;
+  border: none;
+  border-radius: 999rpx;
 }
 
 .stat-sync-btn:active {
-  background: #e6eefb;
+  opacity: 0.78;
+}
+
+.sync-icon {
+  width: 28rpx;
+  height: 28rpx;
+  margin-right: 8rpx;
+  flex-shrink: 0;
 }
 
 /* —— 学期卡片 —— */
 .term-card {
-  background: #fff;
-  border-radius: 16rpx;
+  background: #FFFFFF;
+  border-radius: 24rpx;
   margin-bottom: 24rpx;
   padding: 24rpx 28rpx;
-  box-shadow: 0 2rpx 10rpx rgba(40, 60, 90, 0.05);
+  border: 1rpx solid #E8EDF5;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
 .term-head {
@@ -99,21 +106,21 @@ page {
   align-items: center;
   justify-content: space-between;
   padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #eef1f5;
+  border-bottom: 1rpx solid #EDF1F7;
 }
 
 .term-title {
   font-size: 30rpx;
   font-weight: 600;
-  color: #333;
+  color: #1A1F29;
 }
 
 .term-count {
   font-size: 22rpx;
-  color: #8892a0;
-  background: #f0f3f8;
+  color: #5B6678;
+  background: #EFF3F9;
   padding: 4rpx 16rpx;
-  border-radius: 20rpx;
+  border-radius: 999rpx;
 }
 
 /* —— 课程行 —— */
@@ -159,11 +166,11 @@ page {
   line-height: 56rpx;
   text-align: center;
   font-size: 30rpx;
-  font-weight: 600;
-  color: #fff;
-  background: #5b8ff9;
-  border-radius: 12rpx;
-  padding: 0 12rpx;
+  font-weight: 700;
+  color: #0A366A;
+  background: #D8E7FF;
+  border-radius: 14rpx;
+  padding: 0 14rpx;
 }
 
 .meta-item {

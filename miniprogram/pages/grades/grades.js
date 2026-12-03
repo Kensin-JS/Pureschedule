@@ -147,6 +147,8 @@ Page({
     subtotal: null,           // {count, avgScore, avgGp, totalCredit}
     gpaSummary: null,         // {totalGpa, totalCredit, totalCount, byTerm[], byYear[]}
     yearGpa: '—',             // 底部栏：当前选中学年 GPA
+    needHistoryBanner: false, // 是否提示补全历年成绩明细
+    fetchingDetails: false,   // 按学期拉取明细请求中
     showDetail: false,
     detail: null,             // {courseName, fields:[{label,value,color?}]}
   },
@@ -187,6 +189,7 @@ Page({
         loading: false,
         error: '暂无数据，请登录后同步',
         sourceBadge: '',
+        needHistoryBanner: false,
         rows: [],
         subtotal: null,
         gpaSummary: null,
@@ -233,6 +236,7 @@ Page({
     this.setData({
       loading: false,
       sourceBadge: badge || '',
+      needHistoryBanner: !sync.hasRecentHistorySync(30),
       gpaSummary,
       yearOptions,
       yearDisplayOptions,
@@ -285,8 +289,17 @@ Page({
 
   /* 同步成绩：小程序内登录教务直抓（未登录引导去登录页） */
   onSyncGrades() {
+    var that = this
     // runSyncFlow 在用户取消/失败时 reject，兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '成绩', () => this.loadGrades()).catch(function () {})
+    sync.runSyncFlow(this, '成绩', function () { that.loadGrades() }).catch(function () {})
+  },
+
+  /* 补全全部历史成绩分项明细 */
+  onSyncAllHistory: function () {
+    var that = this
+    sync.runSyncFlow(this, '全部成绩明细', function () {
+      that.loadGrades()
+    }, { scope: 'full' }).catch(function () {})
   },
 
   // 未登录空态：拉起登录入口
@@ -314,8 +327,9 @@ Page({
   /* 详情弹层：只展示 build 实际产出的字段；恒为「—」的字段（学时/考试性质/重修）已移除 */
   onShowDetail(e) {
     const idx = parseInt(e.currentTarget.dataset.idx, 10)
-    const c = (this.data.rows || [])[idx]
+    var c = (this.data.rows || [])[idx]
     if (!c) return
+    this._detailCourse = c
     const value = this.detailValue.bind(this)
     // 开课学院：教学班文本里带学院名时推导，没有就不臆造
     const college = value(c.college || this.collegeFromTeachingClass(c.teachingClass))
@@ -359,7 +373,85 @@ Page({
 
   /* 关闭弹层（关闭按钮 / 点击遮罩共用） */
   onHideDetail() {
-    this.setData({ showDetail: false, detail: null })
+    this._detailCourse = null
+    this.setData({ showDetail: false, detail: null, fetchingDetails: false })
+  },
+
+  /* 详情弹层内按学期获取分项明细 */
+  onFetchTermDetails: function () {
+    var that = this
+    if (that.data.fetchingDetails) return
+    var cur = that._detailCourse || {}
+    var yearText = cur.yearText || that.data.selYear || ''
+    var term = cur.term || that.data.selTerm || ''
+    if (!yearText || !term) {
+      wx.showToast({ title: '请先选择具体学年学期', icon: 'none' })
+      return
+    }
+    that.setData({ fetchingDetails: true })
+    sync.fetchTermGradeDetailsViaTicket(yearText, term).then(function (r) {
+      that.setData({ fetchingDetails: false })
+      if (r && r.ok) {
+        var local = sync.loadLocalData()
+        if (local && local.grades && Array.isArray(local.grades.courses)) {
+          that.rawCourses = local.grades.courses
+          that.applyFilter()
+        }
+        var courses = Array.isArray(r.courses) ? r.courses : []
+        var matched = null
+        var i
+        for (i = 0; i < courses.length; i++) {
+          var fc = courses[i]
+          if (!fc) continue
+          if ((cur.courseCode && fc.courseCode === cur.courseCode) || fc.courseName === cur.courseName) {
+            matched = fc
+            break
+          }
+        }
+        var nextItems = []
+        if (matched && Array.isArray(matched.details)) {
+          for (var di = 0; di < matched.details.length; di++) {
+            var d = matched.details[di]
+            if (!d || !d.name) continue
+            nextItems.push({
+              name: String(d.name),
+              ratio: d.ratio ? String(d.ratio) : '—',
+              score: d.score ? String(d.score) : '—',
+              isTotal: String(d.name).indexOf('总评') >= 0,
+            })
+          }
+        }
+        if (that.data.detail) {
+          that.setData({ 'detail.detailItems': nextItems })
+        }
+        wx.showToast({ title: nextItems.length ? '已获取明细' : '暂无明细数据', icon: nextItems.length ? 'success' : 'none' })
+        return
+      }
+      if (r && (r.needLogin || r.code === 1002)) {
+        wx.showModal({
+          title: '登录态已过期',
+          content: '当前会话已过期，需要重新登录后获取本学期成绩明细。',
+          confirmText: '去登录',
+          cancelText: '取消',
+          success: function (res) {
+            if (res && res.confirm) {
+              wx.navigateTo({
+                url: '/pages/login/login?scope=full',
+                fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+              })
+            }
+          },
+          fail: function () {
+            wx.showToast({ title: '请点右上角同步后重试', icon: 'none' })
+          },
+        })
+        return
+      }
+      wx.showToast({ title: (r && r.msg) || '获取明细失败', icon: 'none' })
+    }).catch(function () {
+      that.setData({ fetchingDetails: false })
+      wx.showToast({ title: '获取明细失败，请重试', icon: 'none' })
+    })
   },
 })
 

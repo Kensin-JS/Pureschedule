@@ -1,39 +1,70 @@
 <!-- pages/index/index.wxml —— WakeUp 风格周课表 -->
 <view class="container">
-  <!-- 顶栏：左侧学期信息 + 右侧成绩/公选课/考试入口 -->
-  <view class="topbar" wx:if="{{semester}}">
-    <view class="topbar-left">
-      <picker wx:if="{{termLabels.length > 1}}" mode="selector" range="{{termLabels}}" value="{{activeTermIndex}}" bindchange="onTermPick">
-        <view class="topbar-title topbar-title-pick" hover-class="hover-dim">{{semester}}<text class="term-arrow"> ▾</text></view>
-      </picker>
-      <view wx:else class="topbar-title">{{semester}}</view>
-      <view class="topbar-sub" wx:if="{{student}}">{{student.className}} · {{student.name}}<text wx:if="{{student.campus}}"> · {{student.campus}}</text></view>
-    </view>
-    <view class="topbar-nav">
-      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoGrades">成绩</view>
-      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoGxk">公选课</view>
-      <view class="nav-pill" hover-class="hover-dim" bindtap="onGoExams">考试</view>
-    </view>
-  </view>
-
-  <!-- 第二行入口：同步课表 / 设置（带汉字的按钮，设置项待定义） -->
-  <view class="topbar-actions" wx:if="{{semester}}">
-    <view class="action-btn" hover-class="hover-dim" bindtap="onSyncSchedule">🔄 同步课表</view>
-    <view class="action-btn" hover-class="hover-dim" bindtap="onOpenSettings">⚙️ 设置</view>
-  </view>
-
-  <!-- 周次条：‹ 第N周(本周) › -->
-  <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
-  <view class="week-bar" wx:if="{{!error}}">
-    <view class="wb" hover-class="hover-dim" bindtap="onWeekMinus">‹</view>
-    <picker mode="selector" range="{{weekOptions}}" value="{{activeWeek - 1}}" bindchange="onWeekPick">
-      <view class="week-label">
-        {{weekLabel}}
+  <!-- 统一白色顶栏：周次步进与工具 + 学期切换 + 四等分快捷入口 -->
+  <view class="header-wrap" wx:if="{{!error}}">
+    <view class="header-top">
+      <view class="week-cluster">
+        <view class="wb" hover-class="hover-dim" bindtap="onWeekMinus">‹</view>
+        <picker mode="selector" range="{{weekOptions}}" value="{{activeWeek - 1}}" bindchange="onWeekPick">
+          <view class="week-picker" hover-class="hover-dim">
+            <text class="week-title">{{weekLabel}}</text>
+            <text class="week-caret">▾</text>
+          </view>
+        </picker>
+        <view class="wb" hover-class="hover-dim" bindtap="onWeekPlus">›</view>
         <text class="now-tag" wx:if="{{actualWeek > 0 && activeWeek === actualWeek}}">本周</text>
+        <view class="back-today" wx:if="{{actualWeek > 0 && activeWeek !== actualWeek}}" hover-class="hover-dim" bindtap="onBackToday">回到本周</view>
       </view>
-    </picker>
-    <view class="wb" hover-class="hover-dim" bindtap="onWeekPlus">›</view>
-    <view class="back-today" wx:if="{{actualWeek > 0 && activeWeek !== actualWeek}}" hover-class="hover-dim" bindtap="onBackToday">回到本周</view>
+      <view class="header-utils">
+        <view class="util-btn util-sync" hover-class="hover-dim" bindtap="onSyncSchedule">
+          <image class="util-icon" src="/images/ic-sync.png" mode="aspectFit" />
+          <text class="util-label">同步</text>
+        </view>
+        <view class="util-btn" hover-class="hover-dim" bindtap="onOpenSettings">
+          <image class="util-icon" src="/images/ic-settings.png" mode="aspectFit" />
+          <text class="util-label">设置</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="semester-row" wx:if="{{semester}}">
+      <picker wx:if="{{termLabels.length > 1}}" mode="selector" range="{{termLabels}}" value="{{activeTermIndex}}" bindchange="onTermPick">
+        <view class="semester-pick" hover-class="hover-dim">{{semester}}<text class="term-arrow"> ▾</text></view>
+      </picker>
+      <view wx:else class="semester-pick" hover-class="hover-dim" bindtap="onSemesterTap">{{semester}}<text class="term-arrow"> ▾</text></view>
+      <text class="semester-sub" wx:if="{{student}}"> · {{student.name}}</text>
+      <view class="header-meta">
+        <view class="header-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
+        <view class="header-hint" wx:elif="{{termLabels.length > 1}}">可切 {{termLabels.length}} 学期</view>
+      </view>
+    </view>
+
+    <view class="quick-grid" wx:if="{{semester}}">
+      <view class="quick-item" hover-class="hover-dim" bindtap="onGoGrades">
+        <view class="quick-icon-box">
+          <image class="quick-icon" src="/images/ic-grades.png" mode="aspectFit" />
+        </view>
+        <view class="quick-label">成绩查询</view>
+      </view>
+      <view class="quick-item" hover-class="hover-dim" bindtap="onGoExams">
+        <view class="quick-icon-box">
+          <image class="quick-icon" src="/images/ic-exams.png" mode="aspectFit" />
+        </view>
+        <view class="quick-label">考试日程</view>
+      </view>
+      <view class="quick-item" hover-class="hover-dim" bindtap="onGoGxk">
+        <view class="quick-icon-box">
+          <image class="quick-icon" src="/images/ic-gxk.png" mode="aspectFit" />
+        </view>
+        <view class="quick-label">公选计分</view>
+      </view>
+      <view class="quick-item" hover-class="hover-dim" bindtap="onGoClassroom">
+        <view class="quick-icon-box">
+          <image class="quick-icon" src="/images/ic-classroom.png" mode="aspectFit" />
+        </view>
+        <view class="quick-label">空教室</view>
+      </view>
+    </view>
   </view>
 
   <!-- 加载态：与 grades / gxk / exams 共用 app.wxss 的 .state-box（居中 + CSS 加载圈） -->
@@ -43,11 +74,13 @@
   </view>
 
   <view class="error" wx:elif="{{error}}">
-    <view>{{error}}</view>
-    <view class="retry" wx:if="{{loggedIn}}" hover-class="hover-dim" bindtap="loadSchedule">点击重试</view>
-    <view class="retry" wx:else hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
-    <view class="retry cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
-    <view class="retry" hover-class="hover-dim" bindtap="onOpenSettings">设置</view>
+    <view class="error-msg">{{error}}</view>
+    <view class="error-primary" wx:if="{{loggedIn}}" hover-class="hover-dim" bindtap="loadSchedule">点击重试</view>
+    <view class="error-primary" wx:else hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+    <view class="error-sub-row">
+      <view class="error-tonal cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
+      <view class="error-tonal" hover-class="hover-dim" bindtap="onOpenSettings">设置</view>
+    </view>
   </view>
 
   <block wx:else>
@@ -55,7 +88,12 @@
     <view class="timetable" bindtouchstart="onTimetableTouchStart" bindtouchend="onTimetableTouchEnd">
       <!-- 左侧节次列 -->
       <view class="sec-col">
-        <view class="sec-head corner"></view>
+        <view class="sec-head corner">
+          <block wx:if="{{currentMonth}}">
+            <view class="corner-month">{{currentMonth}}</view>
+            <view class="corner-unit">月</view>
+          </block>
+        </view>
         <view class="sec-cell" wx:for="{{sections}}" wx:key="no" wx:for-item="s">
           <view class="sec-no">{{s.no}}</view>
           <view class="sec-time" wx:if="{{s.t1}}">{{s.t1}}</view>
@@ -90,6 +128,16 @@
               <view class="cc-week" wx:if="{{!c.active}}">[非本周]</view>
             </view>
           </view>
+          <view class="empty-grid-overlay" wx:if="{{!hasData}}">
+            <view class="empty-grid-card">
+              <view class="empty-grid-title">暂无个人课表</view>
+              <view class="empty-grid-desc">登录后自动同步课表、成绩、考试，并支持查询空教室</view>
+              <view class="empty-grid-actions">
+                <view class="empty-grid-primary" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+                <view class="empty-grid-tonal cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
+              </view>
+            </view>
+          </view>
         </view>
       </view>
     </view>
@@ -110,7 +158,7 @@
       </view>
     </view>
 
-    <view class="tips">共 {{totalWeeks}} 周 · 左右滑动/箭头换周 · 点学期或周次可切换 · 点课程卡看详情</view>
+    <view class="tips">共 {{totalWeeks}} 周 · 左右滑动换周 · 点课程卡看详情</view>
   </block>
 
   <!-- 课程详情弹层 -->

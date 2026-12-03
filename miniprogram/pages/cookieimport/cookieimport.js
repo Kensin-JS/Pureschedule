@@ -16,6 +16,10 @@ Page({
     statusText: '',
   },
 
+  onLoad: function (options) {
+    this._syncScope = (options && options.scope === 'full') ? 'full' : 'current'
+  },
+
   onCookieInput: function (e) {
     this.setData({ cookie: e.detail.value })
   },
@@ -35,12 +39,13 @@ Page({
       return
     }
 
+    var scope = that._syncScope || 'current'
     that.setData({ loading: true, statusText: '正在用 Cookie 同步数据…' })
     var call
     try {
       call = wx.cloud.callFunction({
         name: 'getSchedule',
-        data: { action: 'syncCookie', cookie: cookie },
+        data: { action: 'syncCookie', cookie: cookie, scope: scope },
       })
     } catch (e) {
       // Cookie 用完即清：调用失败也清空输入框，不留内存残留
@@ -62,28 +67,16 @@ Page({
         wx.showToast({ title: '同步失败', icon: 'none', duration: 3000 })
         return
       }
-      var data = r.data || {}
-      if (!sync.isValidSchedule(data.schedule)) {
-        that.setData({ statusText: '云端返回的课表数据不完整，请稍后重试' })
+      var saved = sync.saveCloudResult(r, scope)
+      if (!saved || !saved.ok) {
+        that.setData({ statusText: (saved && saved.msg) || '同步失败，请重试' })
         wx.showToast({ title: '数据不完整', icon: 'none' })
         return
       }
-      // 学期起止/周数优先取云端 schedule.semester，缺失时留 null 走页面 fallback
-      var sem = data.schedule.semester || {}
-      var termInfo = {
-        semesterStartDate: sem.startDate || null,
-        semesterTotalWeeks: sem.totalWeeks || null,
-      }
-      // 与 syncViaCloud 同构的降级落盘：抓取失败的类落 null，避免被当成「有数据」
-      var degraded = (data.degraded && typeof data.degraded === 'object') ? data.degraded : {}
+      var payload = saved.data
+      var degraded = saved.degraded || {}
       var degradedGrades = !!degraded.grades
       var degradedExams = !!degraded.exams
-      var payload = sync.saveLocalData({
-        schedule: data.schedule,
-        grades: degradedGrades ? null : (data.grades || null),
-        gxk: degradedGrades ? null : (data.gxk || null),
-        exams: degradedExams ? null : (data.exams || null),
-      }, termInfo, { grades: degradedGrades, exams: degradedExams })
 
       var parts = []
       if (degradedGrades) parts.push('成绩')

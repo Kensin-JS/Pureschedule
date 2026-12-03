@@ -20,8 +20,10 @@ function run() {
   }
   const A = JSON.parse(fs.readFileSync(f1, 'utf8'))
   const B = JSON.parse(fs.readFileSync(f2, 'utf8'))
-  const diffs = kit.deepDiff(A, B, '', { ignoreGeneratedAt: true })
-  kit.ok('P1 两条路径输出 deep-equal（忽略 generatedAt）', diffs.length === 0,
+  const A2 = Object.assign({}, A); delete A2.sessionTicket
+  const B2 = Object.assign({}, B); delete B2.sessionTicket
+  const diffs = kit.deepDiff(A2, B2, '', { ignoreGeneratedAt: true })
+  kit.ok('P1 两条路径输出 deep-equal（忽略 generatedAt 与随机 sessionTicket）', diffs.length === 0,
     '差异数=' + diffs.length + (diffs.length ? ' | ' + diffs.slice(0, 10).join(' ;; ') : ''))
   kit.ok('P2 键集合一致', Object.keys(A).sort().join(',') === Object.keys(B).sort().join(','),
     '正则=' + Object.keys(A).sort().join(',') + ' cheerio=' + Object.keys(B).sort().join(','))

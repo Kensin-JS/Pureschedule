@@ -56,9 +56,9 @@ async function run() {
 
   kit.ok('S1.1 返回 code===0', res.code === 0, '实际 code=' + res.code + ' msg=' + res.msg)
   kit.ok('S1.2 返回 msg===\'success\'', res.msg === 'success', '实际 msg=' + JSON.stringify(res.msg))
-  // 新契约：成功返回恒含 5 键 —— 四类数据键(schedule/grades/gxk/exams) + degraded 元数据键
-  kit.ok('S1.3 data 含四类数据键 + degraded 元数据键',
-    Object.keys(res.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule',
+  // 新契约：成功返回恒含 6 键 —— 四类数据键(schedule/grades/gxk/exams) + degraded + sessionTicket
+  kit.ok('S1.3 data 含四类数据键 + degraded + sessionTicket',
+    Object.keys(res.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket',
     '实际=' + Object.keys(res.data || {}).sort().join(','))
   kit.ok('S1.3b degraded 恒存在且类型为 {grades:boolean, exams:boolean}',
     !!(res.data && res.data.degraded && typeof res.data.degraded === 'object' && !Array.isArray(res.data.degraded)

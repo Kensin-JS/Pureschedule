@@ -1,0 +1,238 @@
+'use strict'
+/**
+ * 测试：v1.0.6 性能优化与 UX 改造
+ *   - 云函数 scope:'current' vs 'full'（按需抓取选课/考试/本学期明细，保留全量成绩与公选课）
+ *   - syncWithTicket（current / full / gradeDetail / 1002 过期处理与零 PII）
+ *   - 前端 sync.js：mergeLocalData / patchCourseDetails / historySyncedAt / syncViaTicket / runSyncFlow
+ *   - 文案、版本号、ES5 与 WXSS 规范校验
+ */
+const fs = require('fs')
+const path = require('path')
+const kit = require('./lib/kit.js')
+const paths = require('./lib/paths.js')
+const createWxStub = require('./lib/wxstub.js').createWxStub
+
+const axiosStub = require('axios')
+const cf = require(path.join(paths.CF_DIR, 'index.js'))
+const internal = cf._internal
+
+const FAKE_USER = '202600000000'
+const FAKE_PWD = 'MockPass!2026'
+const FORBIDDEN_KEYS = ['sjhm', 'zjhm', 'xh', 'xm', 'xh_id']
+const FORBIDDEN_VALUES = ['13800000000', '202600000000', '测试同学', '000000000000000000']
+
+async function run() {
+  kit.out('=== 测试：v1.0.6 按需同步、票据续抓与本地合并 ===')
+
+  // ── 1. scope: 'current' vs 'full' ──
+  const idx0 = axiosStub.__reqLog.length
+  const curRes = await cf.main({ action: 'sync', username: FAKE_USER, password: FAKE_PWD, scope: 'current' })
+  const curLogs = axiosStub.__reqLog.slice(idx0)
+  const curElectiveLog = curLogs.find(function (l) { return l.url.indexOf('/xkcx/xkmdcx_cxXkmdcxIndex.html') >= 0 })
+  const curGradesLog = curLogs.find(function (l) { return l.url.indexOf('/cjcx/cjcx_cxXsgrcj.html') >= 0 })
+  const curExamsLog = curLogs.find(function (l) { return l.url.indexOf('/kwgl/kscx_cxXsksxxIndex.html') >= 0 })
+  const curDetailLogs = curLogs.filter(function (l) { return l.url.indexOf('/cjcx/cjcx_cxCjxqGjh.html') >= 0 })
+
+  kit.ok('P1.1 sync(current) 成功且返回标准 6 键',
+    curRes.code === 0 && Object.keys(curRes.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket',
+    'keys=' + JSON.stringify(Object.keys(curRes.data || {})))
+  kit.ok('P1.2 sync(current) 选课与考试请求带当前学期 xnm=2026&xqm=3',
+    !!(curElectiveLog && String(curElectiveLog.body).indexOf('xnm=2026&xqm=3') >= 0
+      && curExamsLog && String(curExamsLog.body).indexOf('xnm=2026&xqm=3') >= 0),
+    'elective=' + (curElectiveLog && curElectiveLog.body) + ' exams=' + (curExamsLog && curExamsLog.body))
+  kit.ok('P1.3 sync(current) 成绩请求仍拉全量（保障总GPA与公选课完整）',
+    !!(curGradesLog && String(curGradesLog.body).indexOf('xnm=&xqm=') >= 0
+      && curRes.data.grades.courses.length === 3 && curRes.data.gxk.courses.length === 1),
+    'grades=' + (curRes.data.grades && curRes.data.grades.courses.length) + ' gxk=' + (curRes.data.gxk && curRes.data.gxk.courses.length))
+  kit.ok('P1.4 sync(current) 仅抓当前学期成绩明细 (MOCK_JXB_002)',
+    curDetailLogs.length === 1 && String(curDetailLogs[0].body).indexOf('MOCK_JXB_002') >= 0,
+    'detailCount=' + curDetailLogs.length)
+  kit.ok('P1.5 sync(current) schedule.terms 仅含当前学期 1 个 term',
+    curRes.data.schedule.terms.length === 1 && curRes.data.schedule.terms[0].key === '2026-2027-1',
+    'terms=' + JSON.stringify(curRes.data.schedule.terms.map(function (t) { return t.key })))
+
+  const idx1 = axiosStub.__reqLog.length
+  const fullRes = await cf.main({ action: 'sync', username: FAKE_USER, password: FAKE_PWD })
+  const fullDetailLogs = axiosStub.__reqLog.slice(idx1).filter(function (l) { return l.url.indexOf('/cjcx/cjcx_cxCjxqGjh.html') >= 0 })
+  kit.ok('P1.6 sync(省略scope) 默认 full，拉取全部学期课表与全部成绩明细',
+    fullRes.code === 0 && fullRes.data.schedule.terms.length >= 2 && fullDetailLogs.length === 2,
+    'terms=' + fullRes.data.schedule.terms.length + ' details=' + fullDetailLogs.length)
+
+  // ── 2. syncWithTicket ──
+  const ticket = curRes.data.sessionTicket
+  const badTkRes = await cf.main({ action: 'syncWithTicket', sessionTicket: 'invalid-ticket', scope: 'current' })
+  kit.ok('P2.1 syncWithTicket 无效票据返回 code=1002', badTkRes.code === 1002, 'code=' + badTkRes.code)
+
+  const expiredTicket = internal.encryptMfaTicket({
+    kind: 'jwSession',
+    cookieEntries: [{ name: 'WFWSESSID', value: 'MOCK', path: '/' }],
+    issuedAt: Date.now() - internal.SESSION_TICKET_TTL - 10000,
+  })
+  const expTkRes = await cf.main({ action: 'syncWithTicket', sessionTicket: expiredTicket, scope: 'current' })
+  kit.ok('P2.2 syncWithTicket 过期票据返回 code=1002', expTkRes.code === 1002, 'code=' + expTkRes.code)
+
+  const tkCur = await cf.main({ action: 'syncWithTicket', sessionTicket: ticket, scope: 'current' })
+  kit.ok('P2.3 syncWithTicket(current) 成功且返回标准 6 键',
+    tkCur.code === 0 && Object.keys(tkCur.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket',
+    'code=' + tkCur.code)
+
+  const tkFull = await cf.main({ action: 'syncWithTicket', sessionTicket: ticket, scope: 'full' })
+  kit.ok('P2.4 syncWithTicket(full) 成功且包含历年学期',
+    tkFull.code === 0 && tkFull.data.schedule.terms.length >= 2,
+    'terms=' + (tkFull.data && tkFull.data.schedule ? tkFull.data.schedule.terms.length : 0))
+
+  const tkDetail = await cf.main({
+    action: 'syncWithTicket',
+    sessionTicket: ticket,
+    scope: 'gradeDetail',
+    yearText: '2025-2026',
+    term: '2',
+  })
+  const detailKeys = kit.collectKeys(tkDetail.data)
+  const leakedDetail = FORBIDDEN_KEYS.filter(function (k) { return detailKeys[k] })
+  const detailStr = JSON.stringify(tkDetail.data || {})
+  const leakedVals = FORBIDDEN_VALUES.filter(function (v) { return detailStr.indexOf(v) >= 0 })
+  kit.ok('P2.5 syncWithTicket(gradeDetail) 成功返回明细且零 PII 泄漏',
+    tkDetail.code === 0 && Array.isArray(tkDetail.data.courses) && tkDetail.data.courses.length === 2
+      && Array.isArray(tkDetail.data.courses[0].details) && tkDetail.data.courses[0].details.length === 3
+      && leakedDetail.length === 0 && leakedVals.length === 0 && !!tkDetail.data.sessionTicket,
+    'courses=' + (tkDetail.data && tkDetail.data.courses ? tkDetail.data.courses.length : 0) + ' leaked=' + JSON.stringify(leakedDetail))
+
+  // ── 3. 前端 sync.js：mergeLocalData / syncViaTicket / runSyncFlow / historySyncedAt ──
+  let cloudHandler = function (o) {
+    return cf.main(o.data).then(function (r) { return { result: r } })
+  }
+  let modalCalls = 0
+  const wxStub = createWxStub({
+    callFunction: function (o) { return cloudHandler(o) },
+  })
+  wxStub.showLoading = function () {}
+  wxStub.hideLoading = function () {}
+  wxStub.showModal = function (o) {
+    modalCalls++
+    if (o && typeof o.success === 'function') o.success({ confirm: false, cancel: true })
+  }
+  const prevWx = global.wx
+  global.wx = wxStub
+
+  delete require.cache[require.resolve(paths.SYNC_FILE)]
+  const sync = require(paths.SYNC_FILE)
+
+  // 先做一次 full 同步，落盘多学期数据与 historySyncedAt
+  const fullSync = await sync.syncViaCloud(FAKE_USER, FAKE_PWD, 'full')
+  kit.ok('P3.1 syncViaCloud("full") 写入 historySyncedAt 与 syncScope="full"',
+    fullSync.ok && !!sync.getHistorySyncedAt() && sync.hasRecentHistorySync(30)
+      && fullSync.data.config.syncScope === 'full',
+    'config=' + JSON.stringify(fullSync.data && fullSync.data.config))
+
+  // 制造历史考试与历史学期课表、历史成绩明细
+  const seeded = sync.loadLocalData()
+  seeded.exams.exams.push({
+    courseName: '高等数学A(旧)',
+    courseCode: 'OLD101',
+    examName: '期末考试',
+    yearText: '2025-2026',
+    term: '2',
+    date: '2026-06-20',
+    time: '09:00-11:00',
+    location: '理学楼A201',
+    teacher: '旧老师',
+    campus: '湖光校区',
+  })
+  wxStub.setStorageSync('localData', seeded)
+
+  // 再做一次 current 同步（只抓本学期，但应保留历史 terms / 历史 exams / 旧课程 details / historySyncedAt）
+  const curSync = await sync.syncViaCloud(FAKE_USER, FAKE_PWD, 'current')
+  const afterCur = sync.loadLocalData()
+  const oldGradeAfter = afterCur.grades.courses.find(function (c) { return c.yearText === '2025-2026' && c.courseCode === 'CS101' })
+  kit.ok('P3.2 current 同步保留历史课表 terms、历史考试、旧成绩 details 与 historySyncedAt',
+    curSync.ok
+      && afterCur.schedule.terms.length >= 2
+      && afterCur.exams.exams.some(function (e) { return e.yearText === '2025-2026' })
+      && !!(oldGradeAfter && Array.isArray(oldGradeAfter.details) && oldGradeAfter.details.length === 3)
+      && !!afterCur.config.historySyncedAt
+      && afterCur.config.syncScope === 'current',
+    'terms=' + afterCur.schedule.terms.length + ' exams=' + afterCur.exams.exams.length)
+
+  // 验证 saveLocalData 顶层键集合未被破坏
+  kit.ok('P3.3 合并后 localData 顶层键保持为 7 个契约键',
+    Object.keys(afterCur).sort().join(',') === 'config,degraded,exams,grades,gxk,schedule,syncedAt',
+    'keys=' + Object.keys(afterCur).sort().join(','))
+
+  // 测试 syncViaTicket 静默刷新 & runSyncFlow 命中票据不弹登录 modal
+  modalCalls = 0
+  let reloaded = false
+  await sync.runSyncFlow({}, '课表', function () { reloaded = true })
+  kit.ok('P3.4 有有效 sessionTicket 时 runSyncFlow 静默同步成功且不弹登录框',
+    reloaded === true && modalCalls === 0,
+    'reloaded=' + reloaded + ' modalCalls=' + modalCalls)
+
+  // 测试 1002 清票据并回落 modal
+  sync.saveSessionTicket(expiredTicket)
+  modalCalls = 0
+  await sync.runSyncFlow({}, '课表', function () {}).catch(function () {})
+  kit.ok('P3.5 票据过期(1002)时清除本地票据并回落登录弹窗',
+    sync.loadSessionTicket() === '' && modalCalls === 1,
+    'ticket=' + JSON.stringify(sync.loadSessionTicket()) + ' modalCalls=' + modalCalls)
+
+  // 测试 fetchTermGradeDetailsViaTicket(1002) 与成功路径
+  const gdExpired = await sync.fetchTermGradeDetailsViaTicket('2025-2026', '2')
+  kit.ok('P3.6 fetchTermGradeDetailsViaTicket 无票据返回 needLogin:true, code:1002',
+    gdExpired.ok === false && gdExpired.needLogin === true && gdExpired.code === 1002,
+    JSON.stringify(gdExpired))
+
+  sync.saveSessionTicket(ticket)
+  // 清掉 2025-2026 details 后按需补回
+  const localForPatch = sync.loadLocalData()
+  localForPatch.grades.courses.forEach(function (c) { if (c.yearText === '2025-2026') delete c.details })
+  wxStub.setStorageSync('localData', localForPatch)
+  const gdOk = await sync.fetchTermGradeDetailsViaTicket('2025-2026', '2')
+  const patchedLocal = sync.loadLocalData()
+  const patchedCourse = patchedLocal.grades.courses.find(function (c) { return c.yearText === '2025-2026' && c.courseCode === 'CS101' })
+  kit.ok('P3.7 fetchTermGradeDetailsViaTicket 成功后回填本地课程 details',
+    gdOk.ok === true && !!(patchedCourse && Array.isArray(patchedCourse.details) && patchedCourse.details.length === 3),
+    JSON.stringify(gdOk && gdOk.ok))
+
+  global.wx = prevWx
+
+  // ── 4. 文案、版本与工程红线校验 ──
+  const aboutWxml = fs.readFileSync(path.join(paths.PAGES_DIR, 'about', 'about.wxml'), 'utf8')
+  const donateCopy = '利用课余时间打磨与维护，保持简洁无广告、不存密码。如果查课表和成绩还顺心，欢迎捐助鼓励一下，金额大小都是心意~'
+  kit.ok('P4.1 about.wxml 更新打赏文案完整匹配', aboutWxml.indexOf(donateCopy) >= 0, '')
+
+  const clSrc = fs.readFileSync(path.join(paths.PROJECT_ROOT, 'miniprogram', 'utils', 'changelog.js'), 'utf8')
+  kit.ok('P4.2 changelog.js 已更新至 v1.0.6', clSrc.indexOf("'1.0.6'") >= 0 && clSrc.indexOf("'v1.0.6'") >= 0, '')
+
+  const es5Files = [
+    paths.SYNC_FILE,
+    path.join(paths.PAGES_DIR, 'login', 'login.js'),
+    path.join(paths.PAGES_DIR, 'cookieimport', 'cookieimport.js'),
+    path.join(paths.PAGES_DIR, 'settings', 'settings.js'),
+    path.join(paths.PROJECT_ROOT, 'miniprogram', 'utils', 'changelog.js'),
+  ]
+  const es5Violations = []
+  es5Files.forEach(function (f) {
+    const s = fs.readFileSync(f, 'utf8')
+    if (/\b(const|let)\s+/.test(s) || /=>/.test(s) || /`/.test(s)) {
+      es5Violations.push(path.basename(f))
+    }
+  })
+  kit.ok('P4.3 本次修改的核心 ES5 文件无 const/let/=>/模板字符串', es5Violations.length === 0, JSON.stringify(es5Violations))
+
+  const wxssFiles = ['grades', 'exams', 'settings', 'about'].map(function (p) {
+    return path.join(paths.PAGES_DIR, p, p + '.wxss')
+  })
+  const gapViolations = []
+  wxssFiles.forEach(function (f) {
+    const s = fs.readFileSync(f, 'utf8')
+    if (/(?:^|[^\w-])gap\s*:/m.test(s)) gapViolations.push(path.basename(f))
+  })
+  kit.ok('P4.4 WXSS 文件无 flex gap 属性', gapViolations.length === 0, JSON.stringify(gapViolations))
+
+  kit.finish('v1.0.6 性能优化与 UX 改造')
+}
+
+run().catch(function (e) {
+  kit.out('TEST HARNESS ERROR: ' + (e && e.stack ? e.stack : e))
+  process.exitCode = 1
+})

@@ -102,6 +102,7 @@ Page({
     termLabel: '',
     rows: [],
     upcomingCount: 0,
+    needHistoryBanner: false,
   },
 
   onLoad() {
@@ -149,6 +150,7 @@ Page({
         termLabel: '全部学期',
         rows: [],
         upcomingCount: 0,
+        needHistoryBanner: false,
       })
       return
     }
@@ -157,6 +159,7 @@ Page({
     this.setData({
       loading: false,
       sourceBadge: badge || '',
+      needHistoryBanner: !sync.hasRecentHistorySync(30),
       termOptions: options,
       termDisplayOptions: buildTermDisplayOptions(options),
       termIndex: options.length > 1 ? 1 : 0, // 默认最新学期
@@ -185,8 +188,17 @@ Page({
 
   /* 同步考试：小程序内登录教务直抓（未登录引导去登录页） */
   onSyncExams() {
+    var that = this
     // runSyncFlow 在用户取消/失败时 reject，兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '考试', () => this.loadExams()).catch(function () {})
+    sync.runSyncFlow(this, '考试', function () { that.loadExams() }).catch(function () {})
+  },
+
+  /* 补全历年全部考试记录 */
+  onSyncAllExams: function () {
+    var that = this
+    sync.runSyncFlow(this, '历年考试', function () {
+      that.loadExams()
+    }, { scope: 'full' }).catch(function () {})
   },
 
   onRetry() {

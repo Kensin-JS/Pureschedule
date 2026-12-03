@@ -25,8 +25,8 @@ async function run() {
   const cloudKeys = Object.keys(res.data || {}).sort()
   const DATA_KINDS = ['exams', 'grades', 'gxk', 'schedule']   // 四类「数据」键
   const cloudDataKeys = cloudKeys.filter(function (k) { return DATA_KINDS.indexOf(k) >= 0 })
-  kit.ok('K1 云函数返回 data 的键 = 四类数据键 + degraded 元数据键',
-    res.code === 0 && cloudKeys.join(',') === 'degraded,exams,grades,gxk,schedule' && cloudDataKeys.join(',') === DATA_KINDS.join(','),
+  kit.ok('K1 云函数返回 data 的键 = 四类数据键 + degraded + sessionTicket',
+    res.code === 0 && cloudKeys.join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket' && cloudDataKeys.join(',') === DATA_KINDS.join(','),
     '实际=' + JSON.stringify(cloudKeys))
   kit.ok('K1b 云函数 data.degraded 存在且类型为 {grades:boolean, exams:boolean}',
     !!(res.data && res.data.degraded && typeof res.data.degraded === 'object' && !Array.isArray(res.data.degraded)

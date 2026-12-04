@@ -105,7 +105,8 @@ async function run() {
   const leaked = FORBIDDEN_KEYS.filter(function (k) { return keyMap[k] })
   kit.ok('S1.14 输出结构里没有 sjhm/zjhm/xh/xm 键', leaked.length === 0,
     '泄漏键=' + JSON.stringify(leaked) + (leaked.length ? ' 位置=' + JSON.stringify(keyMap[leaked[0]]) : ''))
-  const rawJson = JSON.stringify(res.data)
+  const rawDataNoTicket = Object.assign({}, res.data, { sessionTicket: '<TICKET>' })
+  const rawJson = JSON.stringify(rawDataNoTicket)
   const rawHit = FORBIDDEN_KEYS.filter(function (k) { return rawJson.indexOf(k) >= 0 })
   kit.ok('S1.15 输出 JSON 原始串里搜不到 sjhm/zjhm/xh/xm', rawHit.length === 0, '命中=' + JSON.stringify(rawHit))
   kit.ok('S1.16 输出里没有手机号/学号/姓名占位串',

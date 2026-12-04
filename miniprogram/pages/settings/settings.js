@@ -3,6 +3,7 @@ var sync = require('../../utils/sync.js')
 var cas = require('../../utils/cas.js')
 var cl = require('../../utils/changelog.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 function pad2(n) {
   return n < 10 ? '0' + n : '' + n
@@ -175,5 +176,13 @@ Page({
         wx.showToast({ title: '请返回首页重试', icon: 'none' })
       },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

@@ -1,5 +1,6 @@
 // pages/appearance/appearance.js —— 主题配色与自定义背景设置页（严格 ES5）
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 function buildThemeCards(activeId, customPrimary) {
   var list = theme.getThemePresets()
@@ -399,5 +400,13 @@ Page({
         wx.showToast({ title: '操作失败，请重试', icon: 'none' })
       },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

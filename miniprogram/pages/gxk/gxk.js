@@ -3,6 +3,7 @@ const app = getApp()
 const snapshot = require('../../data/snapshot.js')
 const sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 /** 课程种类 key：group 字段（如"信息技术及应用类(大数据及信息技术类)"），空归为"未分类" */
 function groupKey(c) {
@@ -143,6 +144,14 @@ Page({
       url: '/pages/login/login',
       fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })
 

@@ -10,8 +10,9 @@
 
 ---
 
-## 核心功能（v1.0.3 – v1.0.7）
+## 核心功能（v1.0.3 – v1.0.8）
 
+- **全站转发与朋友圈分享（v1.0.8）**：全站 10 个页面统一接入右上角转发给朋友与分享到朋友圈（`utils/share.js`），统一落地首页 `/pages/index/index`，并使用无隐私空课表封面图（`share-card.png`）与 1:1 居中徽标图（`share-timeline.png`）；设置页与关于页新增「分享给好友」快捷按钮，云函数同步补充脱敏网关 5xx 诊断日志（`formatGatewayDiag`）。
 - **全局主题配色与自定义背景（v1.0.7）**：`pages/appearance/` 与 `utils/theme.js` 提供 6 套全局 Material Design 3 配色方案（海大蔚蓝、薄荷森绿、鸢尾淡紫、琥珀暖橘、绯樱莓粉、极简石墨），支持推荐色点与 HSL/HEX 精确自定义调色（联动全局组件与课程卡），并支持相册选图持久化与 4 套渐变背景壁纸（可调不透明度、柔雾遮罩浓度、模糊度与作用范围开关）。
 - **Material Design 3 课表网格**：精简为 1–10 节周课表视图，支持当前月份角标、今日高亮、非本周课程灰显、实践/无固定时段课程尾注与详情弹层；支持**历年学年/学期切换**与**左右滑动切周**。
 - **空教室实时查询（N2155）**：`pages/classroom/` 支持按周次、星期、节次、校区、楼栋与类别多条件实时检索，自动带入当前周次与时段并支持分页加载、关键词/座位数筛选及跨校区楼栋隔离。
@@ -44,7 +45,7 @@
 ```text
 ├── miniprogram/                 # 微信小程序前端（严格 ES5 规范）
 │   ├── pages/                   # index / grades / gxk / exams / classroom / appearance / login / cookieimport / settings / about
-│   ├── utils/                   # build.js / sync.js / theme.js / cas.js / aes.js / cookie.js / jwdata.js / request.js / changelog.js
+│   ├── utils/                   # build.js / sync.js / theme.js / share.js / cas.js / aes.js / cookie.js / jwdata.js / request.js / changelog.js
 │   ├── data/snapshot.js         # 空占位快照（不含任何个人数据）
 │   └── images/                  # 应用 Logo 与功能图标
 ├── cloudfunctions/getSchedule/  # 微信云函数（CAS + MFA 登录、Cookie 同步、票据刷新、成绩明细与空教室查询）

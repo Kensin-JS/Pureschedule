@@ -9,6 +9,7 @@
 
 var sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 Page({
   data: {
@@ -116,5 +117,13 @@ Page({
     var g = (payload.grades && payload.grades.courses || []).length
     var e = (payload.exams && payload.exams.exams || []).length
     return '课表' + n + '门·成绩' + g + '条·考试' + e + '场'
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

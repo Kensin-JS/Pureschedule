@@ -4,6 +4,7 @@ const snapshot = require('../../data/snapshot.js')
 const build = require('../../utils/build.js')
 const sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 /* ── 纯函数区（module.exports 导出，供 Node 冒烟测试复用） ── */
 
@@ -455,6 +456,14 @@ Page({
       that.setData({ fetchingDetails: false })
       wx.showToast({ title: '获取明细失败，请重试', icon: 'none' })
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })
 

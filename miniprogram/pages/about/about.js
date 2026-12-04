@@ -1,6 +1,7 @@
 // pages/about/about.js —— 关于页（严格 ES5）
 var cl = require('../../utils/changelog.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 var FEEDBACK_EMAIL = 'invaidjiang@gmail.com'
 
 function resolveVersionText() {
@@ -88,5 +89,13 @@ Page({
         wx.showToast({ title: '复制失败，请重试', icon: 'none' })
       },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

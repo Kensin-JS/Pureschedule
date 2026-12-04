@@ -279,12 +279,13 @@ async function run() {
 
   delete require.cache[require.resolve(clPath)]
   const clMod = require(clPath)
-  kit.ok('T5.5 changelog.js 已升级至 v1.0.7 且位于 CHANGELOG 首位',
-    clMod.APP_VERSION === '1.0.7'
-      && clMod.VERSION_TAG === 'v1.0.7'
+  kit.ok('T5.5 changelog.js 包含 v1.0.7 记录且 APP_VERSION/CHANGELOG 首位一致',
+    typeof clMod.APP_VERSION === 'string'
+      && clMod.VERSION_TAG === ('v' + clMod.APP_VERSION)
       && Array.isArray(clMod.CHANGELOG)
       && clMod.CHANGELOG.length > 0
-      && clMod.CHANGELOG[0].version === 'v1.0.7',
+      && clMod.CHANGELOG[0].version === clMod.VERSION_TAG
+      && clMod.CHANGELOG.some(function (x) { return x && x.version === 'v1.0.7' }),
     'APP_VERSION=' + clMod.APP_VERSION + ' VERSION_TAG=' + clMod.VERSION_TAG + ' top=' + (clMod.CHANGELOG && clMod.CHANGELOG[0] && clMod.CHANGELOG[0].version))
 
   const apWxml = fs.readFileSync(APPEARANCE_WXML, 'utf8')

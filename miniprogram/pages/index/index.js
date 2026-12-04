@@ -6,6 +6,7 @@ const sync = require('../../utils/sync.js')
 const cas = require('../../utils/cas.js')
 var build = require('../../utils/build.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
 var MAX_SECTION = 10
@@ -560,6 +561,14 @@ Page({
       url: '/pages/cookieimport/cookieimport',
       fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 
 })

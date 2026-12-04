@@ -36,6 +36,12 @@
     <button class="feedback-native-btn" open-type="feedback" hover-class="hover-dim">问题反馈与建议</button>
   </view>
 
+  <view class="share-card">
+    <view class="info-label">分享推荐</view>
+    <view class="info-text">如果查课表、成绩和空教室顺手，欢迎分享给身边的同学。</view>
+    <button class="feedback-native-btn share-native-btn" open-type="share" hover-class="hover-dim">分享给好友</button>
+  </view>
+
   <view class="donate-card">
     <view class="info-label">支持开发者</view>
     <view class="info-text">利用课余时间打磨与维护，保持简洁无广告、不存密码。如果查课表和成绩还顺心，欢迎捐助鼓励一下，金额大小都是心意~</view>

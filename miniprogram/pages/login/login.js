@@ -10,6 +10,7 @@
 var cas = require('../../utils/cas.js')
 var sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 Page({
   data: {
@@ -488,5 +489,13 @@ Page({
       url: '/pages/cookieimport/cookieimport?scope=' + scope,
       fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

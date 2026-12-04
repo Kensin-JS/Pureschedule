@@ -34,6 +34,29 @@
   padding-bottom: 26rpx;
 }
 
+.menu-card button.share-menu-btn:not([size='mini']) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 28rpx 28rpx;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: normal;
+  box-sizing: border-box;
+}
+
+.menu-card button.share-menu-btn::after {
+  border: none;
+}
+
 .row-divider {
   height: 1rpx;
   background: var(--theme-border, #EDF1F7);

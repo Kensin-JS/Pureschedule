@@ -146,11 +146,18 @@
   color: #8A94A6;
 }
 
-.login-btn {
+button.login-btn:not([size='mini']) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 48rpx;
+  margin-left: 0;
+  margin-right: 0;
   width: 100%;
+  min-height: 0;
   height: 92rpx;
   line-height: 92rpx;
+  padding: 0;
   background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
   font-size: 32rpx;
@@ -159,7 +166,7 @@
   box-shadow: 0 6rpx 16rpx rgba(26, 100, 184, 0.24);
 }
 
-.login-btn::after {
+button.login-btn::after {
   border: none;
 }
 

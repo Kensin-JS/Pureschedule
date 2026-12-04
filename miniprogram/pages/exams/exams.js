@@ -4,6 +4,7 @@ const snapshot = require('../../data/snapshot.js')
 const build = require('../../utils/build.js')
 const sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 /** 学期 key：yearText-term（学年文本 + '-' + 学期序号） */
 function termKey(x) {
@@ -219,6 +220,14 @@ Page({
       url: '/pages/login/login',
       fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })
 

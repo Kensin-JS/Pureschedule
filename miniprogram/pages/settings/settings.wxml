@@ -95,6 +95,16 @@
       </view>
     </view>
     <view class="row-divider"></view>
+    <button class="menu-row share-menu-btn" open-type="share" hover-class="hover-dim">
+      <view class="row-main">
+        <view class="row-label">分享给好友</view>
+        <view class="row-sub">推荐无印简化课表给同学</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </button>
+    <view class="row-divider"></view>
     <view class="menu-row" hover-class="hover-dim" bindtap="onGoAbout">
       <view class="row-main">
         <view class="row-label">关于</view>

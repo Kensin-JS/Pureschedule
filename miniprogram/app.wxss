@@ -113,9 +113,15 @@ page {
   line-height: 1.6;
 }
 
-.retry-btn {
+button.retry-btn:not([size='mini']) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 36rpx;
+  margin-left: auto;
+  margin-right: auto;
   width: 240rpx;
+  min-height: 0;
   height: 80rpx;
   line-height: 80rpx;
   font-size: 28rpx;
@@ -128,6 +134,6 @@ page {
 }
 
 /* 原生 button 自带的 1px 描边（::after）会破坏纯色圆角按钮，统一去掉 */
-.retry-btn::after {
+button.retry-btn::after {
   border: none;
 }

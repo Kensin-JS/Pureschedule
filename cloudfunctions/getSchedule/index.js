@@ -503,6 +503,24 @@ function isGatewayBusyPage(res) {
   return !res || res.status >= 500 || /无法访问目标服务器|短暂繁忙|系统繁忙/.test(String(res.data || ''))
 }
 
+/** 构造网关 5xx/繁忙日志诊断串（仅脱敏 URL、跳数轨迹与状态码，绝不记录请求体/Cookie 值/身份信息） */
+function formatGatewayDiag(res, extra) {
+  const rawUrl = (extra && extra.url) || (res && res.url) || ''
+  const out = {
+    status: res ? res.status : 0,
+    url: sanitizeDiagUrl(rawUrl),
+  }
+  if (extra && extra.attempt != null) out.attempt = extra.attempt
+  if (extra && extra.action) out.action = extra.action
+  if (res && res.status < 500 && isGatewayBusyPage(res)) out.busyPage = true
+  if (res && Array.isArray(res.hopTrail) && res.hopTrail.length > 0) {
+    out.hops = res.hopTrail.map(function (h) {
+      return { hop: h.hop, status: h.status, url: h.url, location: h.location }
+    })
+  }
+  return JSON.stringify(out)
+}
+
 /**
  * 进入教务首页（经 wfw 代理，带 Referer: WFW_REFERER）以领取 urlss/urlss_jw 等路由 cookie；
  * 单次超时 JW_HOME_TIMEOUT(12s)，若失败或命中网关短暂繁忙页且预算充足（<36s），最多重试 JW_HOME_MAX_RETRIES(2) 次。
@@ -981,7 +999,7 @@ async function postForm(url, form, jar, budget, referer, timeoutMs, opts) {
     lastRes = res
     lastErr = null
     if (res.status >= 500 || isGatewayBusyPage(res)) {
-      console.warn('[getSchedule] 认证表单请求命中网关异常（HTTP ' + res.status + '，attempt=' + attempt + '）')
+      console.warn('[getSchedule] 认证表单请求命中网关异常 ' + formatGatewayDiag(res, { attempt: attempt, url: url }))
       if (attempt < maxRetries && (!budget || budget.elapsed() < 30000)) {
         continue
       }
@@ -1521,7 +1539,7 @@ async function casLogin(username, password, budget, mfaCtx, _retryAttempt, opts)
   // 网关 5xx / 繁忙页（如短暂 HTTP 502）：绝不能误判成「登录成功」继续跑 enterJwHome -> 探针 901；
   // 预算充足时等 JW_RETRY_DELAY_MS 自动用新 jar 重试 1 次，仍失败直接给清晰提示。
   if (landed.status >= 500 || isGatewayBusyPage(landed)) {
-    console.warn('[getSchedule] CAS 登录 POST 命中网关异常（HTTP ' + landed.status + '，attempt=' + (_retryAttempt || 0) + '）')
+    console.warn('[getSchedule] CAS 登录 POST 命中网关异常 ' + formatGatewayDiag(landed, { attempt: _retryAttempt || 0 }))
     if (!_retryAttempt && (!budget || budget.elapsed() < 20000)) {
       if (JW_RETRY_DELAY_MS > 0) {
         await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
@@ -2034,7 +2052,7 @@ async function handleSmsAction(action, ev) {
         },
       })
       if (landed.status >= 500 || isGatewayBusyPage(landed)) {
-        console.warn('[getSchedule] smsLogin POST 命中网关异常（HTTP ' + landed.status + '）')
+        console.warn('[getSchedule] smsLogin POST 命中网关异常 ' + formatGatewayDiag(landed, { action: 'smsLogin' }))
         return {
           code: -1,
           msg: '统一认证网关短暂繁忙（HTTP ' + landed.status + '），请稍后重试',

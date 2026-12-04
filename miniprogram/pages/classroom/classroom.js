@@ -2,6 +2,7 @@
 var sync = require('../../utils/sync.js')
 var build = require('../../utils/build.js')
 var theme = require('../../utils/theme.js')
+var share = require('../../utils/share.js')
 
 var DAY_LABELS = ['一', '二', '三', '四', '五', '六', '日']
 var SECTION_COUNT = 10
@@ -624,5 +625,13 @@ Page({
       url: '/pages/cookieimport/cookieimport',
       fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
     })
+  },
+
+  onShareAppMessage: function () {
+    return share.getShareAppMessage()
+  },
+
+  onShareTimeline: function () {
+    return share.getShareTimeline()
   },
 })

@@ -109,6 +109,7 @@ const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码
 const LOGIN_TIMEOUT = 20000 // 登录链路两跳（GET 登录页 / POST 登录）：腾讯云出口到教务 CAS 偶发 >10s（实测 11.2s），给到 20s
 const JW_HOME_TIMEOUT = 12000 // 教务首页单次超时 12s（便于总预算内最多尝试 3 次）
 const JW_HOME_MAX_RETRIES = 2 // 教务首页最多重试 2 次（首试 + 2 次重试）
+const MFA_FORM_MAX_RETRIES = 2 // 认证表单 POST（发码/提交）遇 5xx/网关繁忙/瞬断最多重试 2 次（首试 + 2 次重试）
 const JW_RETRY_DELAY_MS = Math.max(0, parseInt(process.env.KB_JW_RETRY_DELAY_MS || '1500', 10) || 0)
 const MAX_REDIRECTS = 15
 // 总时长护栏：平台会硬杀（config.json timeout=60），所以自己先在 50s 处抛可读错误，
@@ -927,41 +928,84 @@ function parseReAuthPage(html) {
 /**
  * form-urlencoded POST（带 jar cookie、X-Requested-With、Accept json）。
  * validateStatus 全收，不因 4xx/5xx 抛错，交由调用方按 status 判定。
+ * 遇到 HTTP 5xx / 网关繁忙页 / 瞬时网络异常时按 opts.maxRetries（默认 MFA_FORM_MAX_RETRIES）自动重试，
+ * 避免如 502 Bad Gateway 瞬断直接失败；重试仍失败且为 5xx/繁忙页时不污染 jar。
  * 可选 timeoutMs 覆盖单请求超时（默认 TIMEOUT，发码/提交用 MFA_TIMEOUT）。
  * 返回 { status, headers, data(text) }。
  */
-async function postForm(url, form, jar, budget, referer, timeoutMs) {
-  let res
-  try {
-    res = await axios.request({
-      url: url,
-      method: 'POST',
-      data: form,
-      timeout: (timeoutMs == null) ? TIMEOUT : timeoutMs,
-      maxRedirects: 0,
-      validateStatus: function () { return true },
-      responseType: 'text',
-      transformResponse: [function (d) { return d }],
-      headers: {
-        'User-Agent': UA,
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-        'Accept': JSON_ACCEPT,
-        'Accept-Language': 'zh-CN,zh;q=0.9',
-        'Referer': referer || CAS_LOGIN_PAGE,
-        'Cookie': jar ? jar.header(url) : '',
-      },
-    })
-  } catch (e) {
-    throw new Error('教务认证接口请求失败：' + ((e && e.message) || '网络异常'))
+async function postForm(url, form, jar, budget, referer, timeoutMs, opts) {
+  const maxRetries = (opts && opts.maxRetries != null) ? opts.maxRetries : MFA_FORM_MAX_RETRIES
+  let lastRes = null
+  let lastErr = null
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      if (budget && budget.elapsed() >= 30000) break
+      if (JW_RETRY_DELAY_MS > 0) {
+        await new Promise(function (r) { setTimeout(r, JW_RETRY_DELAY_MS) })
+      }
+      if (budget) budget.check()
+    }
+    let res
+    try {
+      res = await axios.request({
+        url: url,
+        method: 'POST',
+        data: form,
+        timeout: (timeoutMs == null) ? TIMEOUT : timeoutMs,
+        maxRedirects: 0,
+        validateStatus: function () { return true },
+        responseType: 'text',
+        transformResponse: [function (d) { return d }],
+        headers: {
+          'User-Agent': UA,
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': JSON_ACCEPT,
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          'Referer': referer || CAS_LOGIN_PAGE,
+          'Cookie': jar ? jar.header(url) : '',
+        },
+      })
+    } catch (e) {
+      lastErr = e
+      lastRes = null
+      const errMsg = (e && e.message) || '网络异常'
+      const isBudgetTimeout = /同步超时/.test(String(errMsg))
+      if (!isBudgetTimeout && attempt < maxRetries && (!budget || budget.elapsed() < 30000)) {
+        console.warn('[getSchedule] 认证表单请求网络异常（attempt=' + attempt + '）：' + errMsg)
+        continue
+      }
+      throw new Error('教务认证接口请求失败：' + errMsg)
+    }
+    if (budget) budget.check()
+    lastRes = res
+    lastErr = null
+    if (res.status >= 500 || isGatewayBusyPage(res)) {
+      console.warn('[getSchedule] 认证表单请求命中网关异常（HTTP ' + res.status + '，attempt=' + attempt + '）')
+      if (attempt < maxRetries && (!budget || budget.elapsed() < 30000)) {
+        continue
+      }
+      return {
+        status: res.status,
+        headers: res.headers || {},
+        data: typeof res.data === 'string' ? res.data : JSON.stringify(res.data || ''),
+      }
+    }
+    if (jar) jar.update(res.headers && res.headers['set-cookie'])
+    return {
+      status: res.status,
+      headers: res.headers || {},
+      data: typeof res.data === 'string' ? res.data : JSON.stringify(res.data || ''),
+    }
   }
-  if (budget) budget.check()
-  if (jar) jar.update(res.headers && res.headers['set-cookie'])
-  return {
-    status: res.status,
-    headers: res.headers || {},
-    data: typeof res.data === 'string' ? res.data : JSON.stringify(res.data || ''),
+  if (lastRes) {
+    return {
+      status: lastRes.status,
+      headers: lastRes.headers || {},
+      data: typeof lastRes.data === 'string' ? lastRes.data : JSON.stringify(lastRes.data || ''),
+    }
   }
+  throw new Error('教务认证接口请求失败：' + ((lastErr && lastErr.message) || '网络异常'))
 }
 
 // 发码限流判定：教务对同一账号 120s 内重复发码返回 res=code_time_fail，
@@ -1067,7 +1111,10 @@ async function submitMfaCode(jar, page, code, trustDevice, budget, opts) {
   } catch (e) {
     return { ok: false, msg: (e && e.message) || '二次认证提交失败，请重试' }
   }
-  if (res.status !== 200) {
+  if (res.status !== 200 || isGatewayBusyPage(res)) {
+    if (isGatewayBusyPage(res)) {
+      return { ok: false, msg: '二次认证提交失败（HTTP ' + res.status + '），统一认证网关短暂繁忙，请稍后重试' }
+    }
     return { ok: false, msg: '二次认证提交失败（HTTP ' + res.status + '）' }
   }
   const payload = parseJsonBody(res.data)
@@ -1156,7 +1203,7 @@ async function noticeTrustDevice(jar, page, trustDevice, budget) {
     'skipTmpReAuth=' + (trustDevice ? 'true' : 'false'),
   ].join('&')
   try {
-    const res = await postForm(CAS_BASE + '/reAuthCheck/reAuthSubmit.do', form, jar, budget, CAS_LOGIN_PAGE, MFA_TIMEOUT)
+    const res = await postForm(CAS_BASE + '/reAuthCheck/reAuthSubmit.do', form, jar, budget, CAS_LOGIN_PAGE, MFA_TIMEOUT, { maxRetries: 0 })
     if (res.status !== 200) {
       console.warn('[getSchedule] 可信设备登记失败（HTTP ' + res.status + '）')
     }

@@ -67,6 +67,7 @@ const state = {
   loginPageTimeout: false,
   jwBusyOnce: false,
   casLandingPersonalInfoCookie: false,
+  submit502Remain: 0,
 }
 
 const origRequest = axiosStub.request
@@ -125,14 +126,20 @@ axiosStub.request = function (config) {
     return Promise.resolve(mkRes(200, body, { 'content-type': 'application/json' }))
   }
   if (url.indexOf('/reAuthCheck/reAuthSubmit.do') >= 0) {
+    const bodyStr = typeof cfg.data === 'string' ? cfg.data : String(cfg.data || '')
+    const is502 = state.submit502Remain > 0
+    if (is502) state.submit502Remain--
     axiosStub.__reqLog.push({
       method: method,
       url: url,
-      status: 200,
+      status: is502 ? 502 : 200,
       referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
       cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
-      body: typeof cfg.data === 'string' ? cfg.data : String(cfg.data || ''),
+      body: bodyStr,
     })
+    if (is502) {
+      return Promise.resolve(mkRes(502, '<html><title>502 Bad Gateway</title></html>', { 'content-type': 'text/html' }))
+    }
     if (!state.submitOk) {
       return Promise.resolve(mkRes(200, JSON.stringify({ data: { code: 'reAuth_failed', msg: '验证码错误' } }), { 'content-type': 'application/json' }))
     }
@@ -171,6 +178,7 @@ function reset() {
   state.loginPageTimeout = false
   state.jwBusyOnce = false
   state.casLandingPersonalInfoCookie = false
+  state.submit502Remain = 0
 }
 
 async function run() {
@@ -425,6 +433,50 @@ async function run() {
   kit.ok('M16.3 发往 JW_HOME 和数据端点的 Cookie 头绝不含 /personalInfo 的 JSESSIONID/route',
     jwReqs16.length >= 4 && !leakedPi,
     'jwReqs=' + jwReqs16.length + ' leakedPi=' + leakedPi)
+
+  // ── 场景 17：reAuthSubmit.do 连续 2 次 HTTP 502 后第 3 次成功 → 自动重试并登录成功 ──
+  reset()
+  state.mode = 'reauth4'
+  const r17p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.submit502Remain = 2
+  const logBefore17 = axiosStub.__reqLog.length
+  const r17 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r17p.data && r17p.data.mfaTicket, trustDevice: false,
+  })
+  const dynamicSubmits17 = axiosStub.__reqLog.slice(logBefore17).filter(function (e) {
+    return /reAuthSubmit\.do/.test(e.url) && e.body.indexOf('reAuthType=19') < 0
+  })
+  kit.ok('M17.1 reAuthSubmit 2次502后第3次200 -> mfaLogin code===0', r17.code === 0,
+    '实际 code=' + r17.code + ' msg=' + JSON.stringify(r17.msg))
+  kit.ok('M17.2 reAuthSubmit 共尝试 3 次（2 次 502 + 1 次 200）',
+    dynamicSubmits17.length === 3 && dynamicSubmits17[0].status === 502 && dynamicSubmits17[1].status === 502 && dynamicSubmits17[2].status === 200,
+    'statuses=' + JSON.stringify(dynamicSubmits17.map(function (e) { return e.status })))
+  kit.ok('M17.3 重试成功后课表非空',
+    !!(r17.data && r17.data.schedule && Array.isArray(r17.data.schedule.courses) && r17.data.schedule.courses.length > 0),
+    '条数=' + (r17.data && r17.data.schedule && r17.data.schedule.courses ? r17.data.schedule.courses.length : 0))
+
+  // ── 场景 18：reAuthSubmit.do 连续 5 次 HTTP 502 耗尽重试 → 返回网关短暂繁忙提示 ──
+  reset()
+  state.mode = 'reauth4'
+  const r18p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.submit502Remain = 5
+  const logBefore18 = axiosStub.__reqLog.length
+  const r18 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r18p.data && r18p.data.mfaTicket, trustDevice: false,
+  })
+  const dynamicSubmits18 = axiosStub.__reqLog.slice(logBefore18).filter(function (e) {
+    return /reAuthSubmit\.do/.test(e.url) && e.body.indexOf('reAuthType=19') < 0
+  })
+  kit.ok('M18.1 连续502耗尽重试 -> mfaLogin code===-1', r18.code === -1,
+    '实际 code=' + r18.code + ' msg=' + JSON.stringify(r18.msg))
+  kit.ok('M18.2 msg 含「二次认证提交失败（HTTP 502）」与「统一认证网关短暂繁忙」',
+    /二次认证提交失败（HTTP 502）/.test(r18.msg || '') && /统一认证网关短暂繁忙/.test(r18.msg || ''),
+    '实际 msg=' + JSON.stringify(r18.msg))
+  kit.ok('M18.3 reAuthSubmit 共尝试 3 次即停止（1 次首试 + 2 次重试）',
+    dynamicSubmits18.length === 3 && dynamicSubmits18.every(function (e) { return e.status === 502 }),
+    'statuses=' + JSON.stringify(dynamicSubmits18.map(function (e) { return e.status })))
 
   reset()
   kit.finish('测试 MFA 二次认证登录')

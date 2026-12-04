@@ -1,9 +1,53 @@
 /* app.wxss —— 全局样式（Material Design 3 统一设计 Token） */
 page {
-  background: #F5F7FB;
+  background: transparent;
   font-size: 28rpx;
   color: #1A1F29;
   line-height: 1.6;
+}
+
+.theme-root {
+  min-height: 100vh;
+  box-sizing: border-box;
+  position: relative;
+  background: var(--theme-bg, #F5F7FB);
+}
+
+.theme-root.has-custom-bg {
+  background: transparent;
+}
+
+.page-bg-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--theme-bg, #F5F7FB);
+}
+
+.page-bg-img,
+.page-bg-grad,
+.page-bg-scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.page-bg-scrim {
+  background: #FFFFFF;
+}
+
+.page-fg {
+  position: relative;
+  z-index: 1;
 }
 
 .container {
@@ -11,11 +55,11 @@ page {
 }
 
 .card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 24rpx;
   margin-bottom: 20rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -46,8 +90,8 @@ page {
   width: 56rpx;
   height: 56rpx;
   margin-bottom: 24rpx;
-  border: 6rpx solid #D8E7FF;
-  border-top-color: #1A64B8;
+  border: 6rpx solid var(--theme-primary-container, #D8E7FF);
+  border-top-color: var(--theme-primary, #1A64B8);
   border-radius: 50%;
   animation: state-spin 0.8s linear infinite;
 }
@@ -77,7 +121,7 @@ page {
   font-size: 28rpx;
   font-weight: 500;
   color: #FFFFFF;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   border-radius: 999rpx;
   padding: 0;
   box-shadow: 0 4rpx 12rpx rgba(26, 100, 184, 0.22);

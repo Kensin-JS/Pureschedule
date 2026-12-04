@@ -8,6 +8,7 @@
 // 隐私红线：Cookie 只存内存（data.cookie），成功/失败后都清空 textarea；不写 storage、不打 console。
 
 var sync = require('../../utils/sync.js')
+var theme = require('../../utils/theme.js')
 
 Page({
   data: {
@@ -17,7 +18,12 @@ Page({
   },
 
   onLoad: function (options) {
+    theme.applyPageTheme(this, 'cookieimport')
     this._syncScope = (options && options.scope === 'full') ? 'full' : 'current'
+  },
+
+  onShow: function () {
+    theme.applyPageTheme(this, 'cookieimport')
   },
 
   onCookieInput: function (e) {

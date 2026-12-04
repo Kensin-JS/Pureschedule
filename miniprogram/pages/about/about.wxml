@@ -1,5 +1,11 @@
 <!-- pages/about/about.wxml —— 关于页 -->
-<view class="about-page">
+<view class="about-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
   <view class="hero-card">
     <image class="about-logo-img" src="/images/logo.jpg" mode="aspectFit" />
     <view class="brand-title">无印简化课表</view>
@@ -40,4 +46,5 @@
   </view>
 
   <view class="footer-note">课表与成绩数据仅缓存在本机，不上传第三方服务器</view>
+  </view>
 </view>

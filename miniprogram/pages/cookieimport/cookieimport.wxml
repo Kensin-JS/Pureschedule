@@ -1,5 +1,11 @@
 <!--pages/cookieimport/cookieimport.wxml —— Cookie 导入同步：粘贴电脑浏览器的教务 Cookie，云函数跳过 CAS 直接抓取-->
-<view class="ci-page">
+<view class="ci-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
   <view class="ci-card">
     <view class="ci-title">Cookie 导入同步</view>
     <view class="ci-sub">不用输账号密码：把电脑浏览器里已登录的教务 Cookie 复制过来，点一下就能同步课表、成绩、考试</view>
@@ -29,4 +35,5 @@
   </view>
 
   <view class="ci-note">复制的 Cookie 里必须包含 WFWSESSID，否则会提示登录态无效。Cookie 只用于这一次同步，不会保存。</view>
+  </view>
 </view>

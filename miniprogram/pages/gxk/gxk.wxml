@@ -1,4 +1,10 @@
-<view class="container">
+<view class="container theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
   <!-- 数据来源提示（离线快照时显示） -->
   <view class="source-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
 
@@ -55,4 +61,5 @@
       </view>
     </view>
   </block>
+  </view>
 </view>

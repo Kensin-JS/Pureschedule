@@ -2,6 +2,7 @@
 var sync = require('../../utils/sync.js')
 var cas = require('../../utils/cas.js')
 var cl = require('../../utils/changelog.js')
+var theme = require('../../utils/theme.js')
 
 function pad2(n) {
   return n < 10 ? '0' + n : '' + n
@@ -22,16 +23,28 @@ Page({
     syncDetailText: '暂无本地缓存',
     historySynced: false,
     historyStatusText: '当前仅本学期',
+    appearanceSummary: '海大蔚蓝',
+    hasCustomBgBadge: false,
     versionTag: cl.VERSION_TAG,
     changelog: cl.CHANGELOG,
     showChangelog: false,
   },
 
+  onLoad: function () {
+    theme.applyPageTheme(this, 'settings')
+    this.refreshStatus()
+  },
+
   onShow: function () {
+    theme.applyPageTheme(this, 'settings')
     this.refreshStatus()
   },
 
   refreshStatus: function () {
+    var ap = theme.getAppearance()
+    var curTheme = theme.getThemeById(ap.themeId, ap)
+    var hasBg = ap.bgType !== 'none'
+    var appearanceSummary = curTheme.name + (hasBg ? ' · 自定义背景' : '')
     var local = sync.loadLocalData()
     if (!local) {
       this.setData({
@@ -40,6 +53,8 @@ Page({
         syncDetailText: '暂无本地缓存',
         historySynced: false,
         historyStatusText: '当前仅本学期',
+        appearanceSummary: appearanceSummary,
+        hasCustomBgBadge: hasBg,
       })
       return
     }
@@ -63,6 +78,17 @@ Page({
       syncDetailText: detail,
       historySynced: historySynced,
       historyStatusText: historyStatusText,
+      appearanceSummary: appearanceSummary,
+      hasCustomBgBadge: hasBg,
+    })
+  },
+
+  onGoAppearance: function () {
+    wx.navigateTo({
+      url: '/pages/appearance/appearance',
+      fail: function () {
+        wx.showToast({ title: '请返回首页重试', icon: 'none' })
+      },
     })
   },
 

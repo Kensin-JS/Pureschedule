@@ -9,6 +9,7 @@
 
 var cas = require('../../utils/cas.js')
 var sync = require('../../utils/sync.js')
+var theme = require('../../utils/theme.js')
 
 Page({
   data: {
@@ -38,6 +39,7 @@ Page({
   },
 
   onLoad: function (options) {
+    theme.applyPageTheme(this, 'login')
     this._syncScope = (options && options.scope === 'full') ? 'full' : 'current'
     this.setData({ statusText: '' })
     // 页面栈长度 ==1 说明是首屏（首页）自动跳转过来的，给出「为什么进到这里」的提示；
@@ -56,6 +58,7 @@ Page({
   },
 
   onShow: function () {
+    theme.applyPageTheme(this, 'login')
     // 本地 cookie 罐（utils/cookie.js）与云函数链路不冲突：云函数每次自行登录，
     // 这里只作为「上次曾登录过」的提示，仍需重新输入密码。
     if (cas.hasLogin()) {

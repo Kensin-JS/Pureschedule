@@ -1,15 +1,11 @@
 /* pages/index/index.wxss —— 周课表样式（Material Design 3） */
-page {
-  background: #F5F7FB;
-}
-
 .container {
   padding: 0 0 40rpx;
 }
 
 /* ── 统一白色顶栏（M3 三行排布，无 flex gap，无中文类名）── */
 .header-wrap {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 0 0 28rpx 28rpx;
   padding: 14rpx 24rpx 22rpx;
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
@@ -38,8 +34,8 @@ page {
   line-height: 50rpx;
   text-align: center;
   font-size: 34rpx;
-  color: #1A64B8;
-  background: #EFF3F9;
+  color: var(--theme-primary, #1A64B8);
+  background: var(--theme-tint, #EFF3F9);
   border-radius: 999rpx;
   flex-shrink: 0;
 }
@@ -62,7 +58,7 @@ page {
 
 .week-caret {
   font-size: 24rpx;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   margin-left: 6rpx;
   line-height: 1;
 }
@@ -75,8 +71,8 @@ page {
   line-height: 36rpx;
   font-size: 20rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
   flex-shrink: 0;
 }
@@ -89,8 +85,8 @@ page {
   padding: 0 14rpx;
   font-size: 20rpx;
   font-weight: 600;
-  color: #1A64B8;
-  background: #D8E7FF;
+  color: var(--theme-primary, #1A64B8);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
   flex-shrink: 0;
   white-space: nowrap;
@@ -106,7 +102,7 @@ page {
 .util-btn {
   height: 58rpx;
   padding: 0 18rpx;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   color: #1A1F29;
   border-radius: 999rpx;
   display: flex;
@@ -121,8 +117,8 @@ page {
 }
 
 .util-sync {
-  background: #D8E7FF;
-  color: #0A366A;
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
 }
 
 .util-icon {
@@ -150,8 +146,8 @@ page {
 .semester-pick {
   display: inline-flex;
   align-items: center;
-  background: #EFF3F9;
-  color: #1A64B8;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-primary, #1A64B8);
   padding: 6rpx 18rpx;
   border-radius: 999rpx;
   font-size: 23rpx;
@@ -162,7 +158,7 @@ page {
 
 .term-arrow {
   font-size: 20rpx;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 .semester-sub {
@@ -201,7 +197,7 @@ page {
   font-size: 20rpx;
   font-weight: 500;
   color: #5B6678;
-  background: #F3F6FC;
+  background: var(--theme-tint, #F3F6FC);
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
   white-space: nowrap;
@@ -211,7 +207,7 @@ page {
 .quick-grid {
   margin-top: 18rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #EDF1F7;
+  border-top: 1rpx solid var(--theme-border, #EDF1F7);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -230,7 +226,7 @@ page {
 .quick-icon-box {
   width: 72rpx;
   height: 72rpx;
-  background: #F3F6FC;
+  background: var(--theme-tint, #F3F6FC);
   border-radius: 22rpx;
   display: flex;
   align-items: center;
@@ -255,9 +251,9 @@ page {
 .error {
   margin: 72rpx 32rpx 0;
   padding: 56rpx 36rpx;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 28rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   text-align: center;
 }
@@ -272,7 +268,7 @@ page {
 .error-primary {
   height: 80rpx;
   line-height: 80rpx;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
   font-size: 30rpx;
   font-weight: 500;
@@ -292,8 +288,8 @@ page {
   flex: 1;
   height: 72rpx;
   line-height: 72rpx;
-  background: #EFF3F9;
-  color: #1A64B8;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-primary, #1A64B8);
   font-size: 26rpx;
   font-weight: 500;
   border-radius: 999rpx;
@@ -306,19 +302,19 @@ page {
 /* ── 课表主体 ── */
 .timetable {
   display: flex;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   margin: 0 16rpx;
   overflow: hidden;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
 /* 左侧节次列 */
 .sec-col {
   flex: 0 0 90rpx;
-  background: #F8FAFD;
-  border-right: 1rpx solid #EDF1F7;
+  background: var(--theme-tint, #F8FAFD);
+  border-right: 1rpx solid var(--theme-border, #EDF1F7);
 }
 
 .sec-head.corner {
@@ -332,7 +328,7 @@ page {
 .corner-month {
   font-size: 28rpx;
   font-weight: 700;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   line-height: 1.1;
 }
 
@@ -344,7 +340,7 @@ page {
 
 .sec-cell {
   height: 100rpx;
-  border-top: 1rpx solid #eceff4;
+  border-top: 1rpx solid var(--theme-border, #eceff4);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -372,7 +368,7 @@ page {
 .days-head {
   display: flex;
   height: 88rpx;
-  border-bottom: 1rpx solid #eceff4;
+  border-bottom: 1rpx solid var(--theme-border, #eceff4);
 }
 
 .day-head {
@@ -403,7 +399,7 @@ page {
 }
 
 .day-head.today {
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   border-radius: 16rpx;
   margin: 8rpx 4rpx;
   box-shadow: 0 4rpx 10rpx rgba(26, 100, 184, 0.24);
@@ -432,8 +428,8 @@ page {
 .empty-grid-card {
   width: 100%;
   max-width: 480rpx;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1rpx solid #E8EDF5;
+  background: var(--theme-surface, rgba(255, 255, 255, 0.94));
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   border-radius: 28rpx;
   padding: 40rpx 32rpx;
   box-shadow: 0 12rpx 32rpx rgba(15, 23, 42, 0.08);
@@ -465,7 +461,7 @@ page {
   height: 72rpx;
   line-height: 72rpx;
   border-radius: 999rpx;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
   font-size: 25rpx;
   font-weight: 600;
@@ -477,8 +473,8 @@ page {
   height: 72rpx;
   line-height: 72rpx;
   border-radius: 999rpx;
-  background: #EFF3F9;
-  color: #1A64B8;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-primary, #1A64B8);
   font-size: 24rpx;
   font-weight: 500;
 }
@@ -488,7 +484,7 @@ page {
   flex: 1;
   min-width: 0;
   height: 100%;
-  border-right: 1rpx solid #eceff4;
+  border-right: 1rpx solid var(--theme-border, #eceff4);
 }
 
 .day-col:last-child {
@@ -509,9 +505,9 @@ page {
 }
 
 .course-card.inactive {
-  background: #EDF1F7 !important;
+  background: var(--theme-tint, #EDF1F7) !important;
   color: #7B8798;
-  border: 1rpx solid #DCE3EE;
+  border: 1rpx solid var(--theme-border, #DCE3EE);
   box-shadow: none;
   opacity: 1;
 }
@@ -553,9 +549,9 @@ page {
 /* ── 实践环节 ── */
 .unsched {
   margin: 16rpx 16rpx 0;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   padding: 22rpx 26rpx;
 }
@@ -623,10 +619,10 @@ page {
 .detail-name {
   font-size: 34rpx;
   font-weight: 700;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   padding-bottom: 18rpx;
   margin-bottom: 20rpx;
-  border-bottom: 1rpx solid #EDF1F7;
+  border-bottom: 1rpx solid var(--theme-border, #EDF1F7);
   word-break: break-all;
 }
 
@@ -662,14 +658,14 @@ page {
   font-size: 27rpx;
   font-weight: 500;
   color: #FFFFFF;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   border-radius: 999rpx;
 }
 
 .detail-btn.close {
   margin-left: 20rpx;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
 }
 
 .tips {

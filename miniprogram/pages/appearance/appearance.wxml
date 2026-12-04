@@ -1,0 +1,249 @@
+<!-- pages/appearance/appearance.wxml —— 主题配色与自定义背景设置 -->
+<view class="ap-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+
+  <view class="page-fg">
+    <!-- 实时预览卡 -->
+    <view class="preview-card" style="background: {{activeTheme.pageBg}};">
+      <view class="preview-bg-layer" wx:if="{{previewHasBg}}">
+        <image wx:if="{{previewBgImage}}" class="preview-bg-img" src="{{previewBgImage}}" mode="aspectFill" style="{{previewBgImgStyle}}" />
+        <view wx:elif="{{previewBgGradient}}" class="preview-bg-grad" style="{{previewBgGradStyle}}"></view>
+        <view class="preview-bg-scrim" style="opacity: {{previewScrimOpacity}};"></view>
+      </view>
+      <view class="preview-fg">
+        <view class="preview-head">
+          <view class="preview-title-wrap">
+            <text class="preview-week">第 8 周</text>
+            <text class="preview-tag">本周</text>
+          </view>
+          <view class="preview-pill">{{activeTheme.name}}</view>
+        </view>
+        <view class="preview-grid" style="background: {{previewHasBg ? 'rgba(255,255,255,0.86)' : '#FFFFFF'}};">
+          <view class="preview-days">
+            <view class="preview-day">一</view>
+            <view class="preview-day preview-day-today">二</view>
+            <view class="preview-day">三</view>
+          </view>
+          <view class="preview-blocks">
+            <view class="preview-block" wx:for="{{previewBlocks}}" wx:key="name" style="background: {{item.color}};">
+              <view class="pb-name">{{item.name}}</view>
+              <view class="pb-loc">@{{item.loc}}</view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 全局配色方案 -->
+    <view class="section-title">全局配色方案</view>
+    <view class="section-card">
+      <view class="theme-grid">
+        <view
+          wx:for="{{themeCards}}"
+          wx:key="id"
+          class="theme-item {{item.active ? 'theme-item-active' : ''}}"
+          hover-class="hover-dim"
+          data-id="{{item.id}}"
+          bindtap="onSelectTheme"
+        >
+          <view class="swatch-row">
+            <view class="swatch-dot" wx:for="{{item.swatches}}" wx:key="index" wx:for-item="c" style="background: {{c}};"></view>
+          </view>
+          <view class="theme-item-foot">
+            <text class="theme-name">{{item.name}}</text>
+            <text class="theme-check" wx:if="{{item.active}}">✓</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 自定义配色编辑器 -->
+      <view class="custom-panel" wx:if="{{isCustomTheme}}">
+        <view class="sub-label">常用推荐色</view>
+        <view class="quick-color-row">
+          <view
+            wx:for="{{quickColors}}"
+            wx:key="*this"
+            class="quick-color-dot {{appearance.customPrimary === item ? 'quick-color-dot-active' : ''}}"
+            style="background: {{item}};"
+            hover-class="hover-dim"
+            data-hex="{{item}}"
+            bindtap="onSelectQuickColor"
+          >
+            <text class="quick-color-check" wx:if="{{appearance.customPrimary === item}}">✓</text>
+          </view>
+        </view>
+
+        <view class="hsl-block">
+          <view class="hsl-row">
+            <view class="slider-head">
+              <text class="slider-label">色相 (H)</text>
+              <text class="slider-val">{{customHsl.h}}°</text>
+            </view>
+            <slider
+              min="0"
+              max="359"
+              step="1"
+              value="{{customHsl.h}}"
+              activeColor="{{activeTheme.primary}}"
+              block-size="20"
+              data-channel="h"
+              bindchanging="onHslChanging"
+              bindchange="onHslChange"
+            />
+          </view>
+          <view class="hsl-row">
+            <view class="slider-head">
+              <text class="slider-label">饱和度 (S)</text>
+              <text class="slider-val">{{customHsl.s}}%</text>
+            </view>
+            <slider
+              min="30"
+              max="95"
+              step="1"
+              value="{{customHsl.s}}"
+              activeColor="{{activeTheme.primary}}"
+              block-size="20"
+              data-channel="s"
+              bindchanging="onHslChanging"
+              bindchange="onHslChange"
+            />
+          </view>
+          <view class="hsl-row">
+            <view class="slider-head">
+              <text class="slider-label">亮度 (L)</text>
+              <text class="slider-val">{{customHsl.l}}%</text>
+            </view>
+            <slider
+              min="28"
+              max="62"
+              step="1"
+              value="{{customHsl.l}}"
+              activeColor="{{activeTheme.primary}}"
+              block-size="20"
+              data-channel="l"
+              bindchanging="onHslChanging"
+              bindchange="onHslChange"
+            />
+          </view>
+        </view>
+
+        <view class="hex-row">
+          <view class="hex-chip" style="background: {{appearance.customPrimary}};"></view>
+          <input
+            class="hex-input"
+            maxlength="7"
+            value="{{hexInput}}"
+            placeholder="#2B6CB0"
+            bindinput="onHexInput"
+            bindconfirm="onApplyHex"
+          />
+          <view class="hex-apply-btn" hover-class="hover-dim" bindtap="onApplyHex">应用</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 自定义背景 -->
+    <view class="section-title">自定义背景</view>
+    <view class="section-card">
+      <view class="sub-label">背景样式</view>
+      <scroll-view scroll-x class="bg-scroll" enable-flex="true">
+        <view class="bg-preset-row">
+          <view
+            class="bg-preset-item {{!hasBgActive ? 'bg-preset-active' : ''}}"
+            hover-class="hover-dim"
+            bindtap="onSelectBgNone"
+          >
+            <view class="bg-thumb bg-thumb-none" style="background: {{activeTheme.pageBg}};">
+              <text class="bg-none-mark">无</text>
+            </view>
+            <view class="bg-preset-name">纯色</view>
+          </view>
+          <view
+            wx:for="{{bgCards}}"
+            wx:key="id"
+            class="bg-preset-item {{item.active ? 'bg-preset-active' : ''}}"
+            hover-class="hover-dim"
+            data-id="{{item.id}}"
+            bindtap="onSelectBgPreset"
+          >
+            <view class="bg-thumb" style="background: {{item.gradient}};"></view>
+            <view class="bg-preset-name">{{item.name}}</view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="bg-actions">
+        <view class="bg-btn-primary" hover-class="hover-dim" bindtap="onChooseImage">从相册选择图片</view>
+        <view class="bg-btn-tonal" wx:if="{{hasBgActive}}" hover-class="hover-dim" bindtap="onClearBg">清除背景</view>
+      </view>
+
+      <block wx:if="{{hasBgActive}}">
+        <view class="slider-block">
+          <view class="slider-head">
+            <text class="slider-label">壁纸不透明度</text>
+            <text class="slider-val">{{appearance.bgOpacity}}%</text>
+          </view>
+          <slider
+            min="20"
+            max="100"
+            step="5"
+            value="{{appearance.bgOpacity}}"
+            activeColor="{{activeTheme.primary}}"
+            block-size="20"
+            bindchanging="onOpacityChanging"
+            bindchange="onOpacityChange"
+          />
+        </view>
+
+        <view class="slider-block">
+          <view class="slider-head">
+            <text class="slider-label">柔雾遮罩浓度</text>
+            <text class="slider-val">{{appearance.bgScrim}}%</text>
+          </view>
+          <slider
+            min="0"
+            max="85"
+            step="5"
+            value="{{appearance.bgScrim}}"
+            activeColor="{{activeTheme.primary}}"
+            block-size="20"
+            bindchanging="onScrimChanging"
+            bindchange="onScrimChange"
+          />
+        </view>
+
+        <view class="slider-block" wx:if="{{isImageBg}}">
+          <view class="slider-head">
+            <text class="slider-label">背景模糊度</text>
+            <text class="slider-val">{{appearance.bgBlur}}px</text>
+          </view>
+          <slider
+            min="0"
+            max="12"
+            step="1"
+            value="{{appearance.bgBlur}}"
+            activeColor="{{activeTheme.primary}}"
+            block-size="20"
+            bindchanging="onBlurChanging"
+            bindchange="onBlurChange"
+          />
+        </view>
+
+        <view class="switch-row">
+          <view class="switch-main">
+            <view class="switch-title">仅在首页课表显示背景</view>
+            <view class="switch-sub">开启后成绩、考试、设置等页面保持纯色背景</view>
+          </view>
+          <switch checked="{{onlyIndex}}" color="{{activeTheme.primary}}" bindchange="onScopeChange" />
+        </view>
+      </block>
+    </view>
+
+    <!-- 恢复默认 -->
+    <view class="reset-btn" hover-class="hover-dim" bindtap="onResetDefault">恢复默认设置</view>
+  </view>
+</view>

@@ -1,8 +1,4 @@
 /* pages/grades/grades.wxss —— 成绩查询（Material Design 3） */
-page {
-  background: #F5F7FB;
-}
-
 .container {
   padding: 20rpx 0 60rpx;
 }
@@ -39,8 +35,8 @@ page {
   padding: 0 30rpx;
   display: flex;
   align-items: center;
-  background: #D8E7FF;
-  color: #0A366A;
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
   font-size: 25rpx;
   font-weight: 600;
   border-radius: 999rpx;
@@ -55,14 +51,14 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 12rpx 20rpx;
-  background: #EFF4FB;
-  border: 1rpx solid #DCE6F5;
+  background: var(--theme-tint, #EFF4FB);
+  border: 1rpx solid var(--theme-border, #DCE6F5);
   border-radius: 999rpx;
 }
 
 .history-banner-text {
   font-size: 22rpx;
-  color: #365A8C;
+  color: var(--theme-primary, #365A8C);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -71,7 +67,7 @@ page {
 .history-banner-arrow {
   margin-left: 8rpx;
   font-size: 26rpx;
-  color: #365A8C;
+  color: var(--theme-primary, #365A8C);
   flex-shrink: 0;
 }
 
@@ -100,9 +96,9 @@ page {
   align-items: center;
   height: 80rpx;
   padding: 0 22rpx;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -118,7 +114,7 @@ page {
   min-width: 0;
   font-size: 28rpx;
   font-weight: 600;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -137,16 +133,16 @@ page {
 /* 未登录空态的「去登录」文字链，与 index 页保持一致 */
 .retry {
   margin-top: 16rpx;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 /* ── 成绩表格 ── */
 .g-table {
   margin: 20rpx 16rpx 0;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   overflow: hidden;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -154,8 +150,8 @@ page {
   display: flex;
   align-items: center;
   height: 72rpx;
-  background: #F8FAFD;
-  border-bottom: 1rpx solid #EDF1F7;
+  background: var(--theme-tint, #F8FAFD);
+  border-bottom: 1rpx solid var(--theme-border, #EDF1F7);
   padding: 0 24rpx;
   font-size: 24rpx;
   color: #8A94A6;
@@ -233,8 +229,8 @@ page {
   font-size: 24rpx;
   font-weight: 500;
   line-height: 1.2;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
 }
 
@@ -249,9 +245,9 @@ page {
 .g-subtotal {
   margin: 16rpx 16rpx 0;
   padding: 22rpx 26rpx;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -262,7 +258,7 @@ page {
 }
 
 .st-num {
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   font-weight: 600;
 }
 
@@ -339,15 +335,15 @@ page {
 .detail-comp-card {
   margin: 20rpx 0 12rpx;
   padding: 20rpx 22rpx 12rpx;
-  background: #f6f9fd;
+  background: var(--theme-tint, #f6f9fd);
   border-radius: 16rpx;
-  border: 1rpx solid #e6eef8;
+  border: 1rpx solid var(--theme-border, #e6eef8);
 }
 
 .detail-comp-title {
   font-size: 25rpx;
   font-weight: 600;
-  color: #2c6cb0;
+  color: var(--theme-primary, #2c6cb0);
   margin-bottom: 12rpx;
 }
 
@@ -377,7 +373,7 @@ page {
 
 .comp-row-total {
   font-weight: 600;
-  color: #2c6cb0;
+  color: var(--theme-primary, #2c6cb0);
 }
 
 .comp-col {
@@ -396,7 +392,7 @@ page {
 }
 
 .comp-row-total .comp-col-ratio {
-  color: #2c6cb0;
+  color: var(--theme-primary, #2c6cb0);
 }
 
 .comp-col-score {
@@ -425,8 +421,8 @@ page {
   padding: 12rpx 28rpx;
   font-size: 24rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
 }
 
@@ -474,7 +470,7 @@ page {
   left: 0;
   right: 0;
   bottom: 0;
-  background: #fff;
+  background: var(--theme-surface, #fff);
   display: flex;
   align-items: center;
   padding: 20rpx 0 calc(20rpx + env(safe-area-inset-bottom));
@@ -492,7 +488,7 @@ page {
 .gpa-footer-num {
   font-size: 48rpx;
   font-weight: 700;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   line-height: 1.2;
 }
 
@@ -505,5 +501,5 @@ page {
 .gpa-footer-divider {
   width: 1rpx;
   height: 64rpx;
-  background: #E1E7F0;
+  background: var(--theme-border, #E1E7F0);
 }

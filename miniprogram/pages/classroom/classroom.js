@@ -1,6 +1,7 @@
 // pages/classroom/classroom.js —— 空教室实时查询（N2155，严格 ES5）
 var sync = require('../../utils/sync.js')
 var build = require('../../utils/build.js')
+var theme = require('../../utils/theme.js')
 
 var DAY_LABELS = ['一', '二', '三', '四', '五', '六', '日']
 var SECTION_COUNT = 10
@@ -229,6 +230,7 @@ Page({
   },
 
   onLoad: function () {
+    theme.applyPageTheme(this, 'classroom')
     this._dataVer = sync.getDataVersion()
     this._initDefaults()
     var cachedMeta = sync.loadRoomMeta()
@@ -252,6 +254,7 @@ Page({
   },
 
   onShow: function () {
+    theme.applyPageTheme(this, 'classroom')
     var curVer = sync.getDataVersion()
     var hasTicket = !!sync.loadSessionTicket()
     if (curVer !== this._dataVer || (this.data.needReauth && hasTicket)) {

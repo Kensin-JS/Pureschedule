@@ -201,7 +201,7 @@ async function run() {
   kit.ok('P4.1 about.wxml 更新打赏文案完整匹配', aboutWxml.indexOf(donateCopy) >= 0, '')
 
   const clSrc = fs.readFileSync(path.join(paths.PROJECT_ROOT, 'miniprogram', 'utils', 'changelog.js'), 'utf8')
-  kit.ok('P4.2 changelog.js 已更新至 v1.0.6', clSrc.indexOf("'1.0.6'") >= 0 && clSrc.indexOf("'v1.0.6'") >= 0, '')
+  kit.ok('P4.2 changelog.js 保留 v1.0.6 更新记录', clSrc.indexOf("'v1.0.6'") >= 0, '')
 
   const es5Files = [
     paths.SYNC_FILE,

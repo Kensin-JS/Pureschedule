@@ -1,5 +1,11 @@
 <!-- pages/settings/settings.wxml —— 设置页 -->
-<view class="settings-page">
+<view class="settings-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
   <view class="section-title">数据同步</view>
   <view class="menu-card">
     <view class="menu-row" hover-class="hover-dim" bindtap="onGoLogin">
@@ -29,6 +35,20 @@
       </view>
       <view class="row-right">
         <text class="row-status {{historySynced ? 'status-ok' : ''}}">{{historyStatusText}}</text>
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="section-title">个性化外观</view>
+  <view class="menu-card">
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoAppearance">
+      <view class="row-main">
+        <view class="row-label">主题与背景设置</view>
+        <view class="row-sub">全局配色方案与自定义页面背景</view>
+      </view>
+      <view class="row-right">
+        <text class="row-status {{hasCustomBgBadge ? 'status-ok' : ''}}">{{appearanceSummary}}</text>
         <text class="row-arrow">›</text>
       </view>
     </view>
@@ -104,5 +124,6 @@
       </scroll-view>
       <view class="changelog-close" hover-class="hover-dim" bindtap="onCloseChangelog">关闭</view>
     </view>
+  </view>
   </view>
 </view>

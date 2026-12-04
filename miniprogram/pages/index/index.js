@@ -5,6 +5,7 @@ const snapshot = require('../../data/snapshot.js')
 const sync = require('../../utils/sync.js')
 const cas = require('../../utils/cas.js')
 var build = require('../../utils/build.js')
+var theme = require('../../utils/theme.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
 var MAX_SECTION = 10
@@ -22,13 +23,15 @@ function fmtDate(d) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
 }
 
-function colorIndexOf(name) {
+function colorIndexOf(name, paletteLen) {
   // 课程名缺失时不能直接读 length/charCodeAt，否则抛 TypeError 导致整页加载崩溃；
   // 用空串兜底，保证配色函数对任意（含 undefined/null）课程名都安全。
-  const s = String(name || '')
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
-  return h % PALETTE.length
+  var s = String(name || '')
+  var h = 0
+  var len = paletteLen || PALETTE.length
+  var i
+  for (i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return h % len
 }
 
 // 教务尾注风格：教师名前的课程类型标记（* 理论 / $ 实验 / & 实践）
@@ -134,6 +137,11 @@ Page({
   },
 
   onLoad() {
+    var t = theme.applyPageTheme(this, 'index')
+    this._themePalette = (t && t.palette) ? t.palette : PALETTE
+    this._renderedThemeId = (t && t.id === 'custom' && t.primary)
+      ? ('custom:' + t.primary)
+      : ((t && t.id) ? t.id : 'ocean-blue')
     this.setData({ loggedIn: cas.hasLogin() })
     this.loadSchedule()
   },
@@ -144,13 +152,25 @@ Page({
    * （setStorageSync 不会触发 onLoad，navigateBack 也不会重跑 onLoad）
    */
   onShow() {
+    var t = theme.applyPageTheme(this, 'index')
+    var nextPal = (t && t.palette) ? t.palette : PALETTE
+    var nextId = (t && t.id === 'custom' && t.primary)
+      ? ('custom:' + t.primary)
+      : ((t && t.id) ? t.id : 'ocean-blue')
+    var themeChanged = !!(this._renderedThemeId && this._renderedThemeId !== nextId)
+    this._themePalette = nextPal
+    this._renderedThemeId = nextId
+
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
+      if (themeChanged) this.buildGrid()
       return
     }
     if (this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadSchedule()
+    } else if (themeChanged) {
+      this.buildGrid()
     }
   },
 
@@ -344,6 +364,7 @@ Page({
     }
 
     // 课程卡（绝对定位，跨节次悬浮；携带详情弹层所需字段）
+    var pal = (this._themePalette && this._themePalette.length) ? this._themePalette : PALETTE
     const cols = [[], [], [], [], [], [], []]
     const seen = new Set()
     // courses 为空/缺失时正常渲染空网格，不报错
@@ -380,7 +401,7 @@ Page({
         dayIdx: dayIdx,
         dayLabel: WEEKDAY_HEAD[dayIdx],
         active: active,
-        color: PALETTE[colorIndexOf(c.name)],
+        color: pal[colorIndexOf(c.name, pal.length)],
         top: (s - 1) * ROW_H,
         height: (visEnd - s + 1) * ROW_H - 4,
       })

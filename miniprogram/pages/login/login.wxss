@@ -1,12 +1,12 @@
 /* pages/login/login.wxss —— 登录页样式（Material Design 3，无 flex gap，无中文类名） */
-page {
-  background: #F5F7FB;
-}
-
 .login-page {
   min-height: 100vh;
   padding: 48rpx 32rpx 40rpx;
   box-sizing: border-box;
+}
+
+.login-fg {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -14,11 +14,11 @@ page {
 
 .login-card {
   width: 100%;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 28rpx;
   padding: 48rpx 36rpx;
   box-sizing: border-box;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -40,7 +40,7 @@ page {
 .mode-tabs {
   margin-top: 32rpx;
   padding: 6rpx;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   border-radius: 999rpx;
   display: flex;
   flex-direction: row;
@@ -59,7 +59,7 @@ page {
 
 .mode-tab-active {
   background: #FFFFFF;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   font-weight: 600;
   box-shadow: 0 2rpx 8rpx rgba(15, 23, 42, 0.08);
 }
@@ -80,7 +80,7 @@ page {
   width: 200rpx;
   height: 84rpx;
   border-radius: 18rpx;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   flex-shrink: 0;
 }
 
@@ -91,8 +91,8 @@ page {
   text-align: center;
   font-size: 24rpx;
   font-weight: 500;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 18rpx;
   flex-shrink: 0;
 }
@@ -106,14 +106,14 @@ page {
   text-align: center;
   font-size: 25rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
   flex-shrink: 0;
 }
 
 .sms-send-btn-disabled {
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   color: #8A94A6;
 }
 
@@ -134,7 +134,7 @@ page {
   height: 84rpx;
   padding: 0 24rpx;
   box-sizing: border-box;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   border-radius: 18rpx;
   font-size: 30rpx;
   color: #1A1F29;
@@ -151,7 +151,7 @@ page {
   width: 100%;
   height: 92rpx;
   line-height: 92rpx;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
   font-size: 32rpx;
   font-weight: 500;
@@ -168,7 +168,7 @@ page {
 }
 
 .login-btn[disabled] {
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
   opacity: 0.65;
 }
@@ -193,7 +193,7 @@ page {
   text-align: center;
   font-size: 26rpx;
   font-weight: 500;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 .status-line {
@@ -259,7 +259,7 @@ page {
   height: 84rpx;
   padding: 0 24rpx;
   box-sizing: border-box;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   border-radius: 18rpx;
   font-size: 30rpx;
   color: #1A1F29;
@@ -288,17 +288,17 @@ page {
 
 .mfa-btn-primary {
   flex: 1;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   color: #FFFFFF;
 }
 
 .mfa-btn-ghost {
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   color: #5B6678;
   padding: 0 20rpx;
 }
 
 .mfa-btn-disabled {
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   color: #8A94A6;
 }

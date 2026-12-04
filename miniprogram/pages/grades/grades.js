@@ -3,6 +3,7 @@ const app = getApp()
 const snapshot = require('../../data/snapshot.js')
 const build = require('../../utils/build.js')
 const sync = require('../../utils/sync.js')
+var theme = require('../../utils/theme.js')
 
 /* ── 纯函数区（module.exports 导出，供 Node 冒烟测试复用） ── */
 
@@ -154,11 +155,13 @@ Page({
   },
 
   onLoad() {
+    theme.applyPageTheme(this, 'grades')
     this.loadGrades()
   },
 
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
   onShow() {
+    theme.applyPageTheme(this, 'grades')
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       return

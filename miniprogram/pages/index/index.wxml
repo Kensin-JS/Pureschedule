@@ -1,5 +1,11 @@
 <!-- pages/index/index.wxml —— WakeUp 风格周课表 -->
-<view class="container">
+<view class="container theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
   <!-- 统一白色顶栏：周次步进与工具 + 学期切换 + 四等分快捷入口 -->
   <view class="header-wrap" wx:if="{{!error}}">
     <view class="header-top">
@@ -178,5 +184,6 @@
         <view class="detail-btn close" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
       </view>
     </view>
+  </view>
   </view>
 </view>

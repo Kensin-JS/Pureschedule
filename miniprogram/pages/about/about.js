@@ -1,5 +1,6 @@
 // pages/about/about.js —— 关于页（严格 ES5）
 var cl = require('../../utils/changelog.js')
+var theme = require('../../utils/theme.js')
 var FEEDBACK_EMAIL = 'invaidjiang@gmail.com'
 
 function resolveVersionText() {
@@ -66,10 +67,15 @@ Page({
   },
 
   onLoad: function () {
+    theme.applyPageTheme(this, 'about')
     this.setData({
       versionText: resolveVersionText(),
       canReward: checkRewardSupport(),
     })
+  },
+
+  onShow: function () {
+    theme.applyPageTheme(this, 'about')
   },
 
   onCopyEmail: function () {

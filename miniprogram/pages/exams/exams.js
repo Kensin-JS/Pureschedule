@@ -3,6 +3,7 @@ const app = getApp()
 const snapshot = require('../../data/snapshot.js')
 const build = require('../../utils/build.js')
 const sync = require('../../utils/sync.js')
+var theme = require('../../utils/theme.js')
 
 /** 学期 key：yearText-term（学年文本 + '-' + 学期序号） */
 function termKey(x) {
@@ -106,11 +107,13 @@ Page({
   },
 
   onLoad() {
+    theme.applyPageTheme(this, 'exams')
     this.loadExams()
   },
 
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
   onShow() {
+    theme.applyPageTheme(this, 'exams')
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       return

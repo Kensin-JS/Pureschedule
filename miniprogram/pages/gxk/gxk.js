@@ -2,6 +2,7 @@
 const app = getApp()
 const snapshot = require('../../data/snapshot.js')
 const sync = require('../../utils/sync.js')
+var theme = require('../../utils/theme.js')
 
 /** 课程种类 key：group 字段（如"信息技术及应用类(大数据及信息技术类)"），空归为"未分类" */
 function groupKey(c) {
@@ -73,11 +74,13 @@ Page({
   },
 
   onLoad() {
+    theme.applyPageTheme(this, 'gxk')
     this.loadGxk()
   },
 
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
   onShow() {
+    theme.applyPageTheme(this, 'gxk')
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       return

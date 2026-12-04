@@ -1,8 +1,4 @@
 /* pages/exams/exams.wxss — 考试安排页样式（Material Design 3） */
-page {
-  background: #F5F7FB;
-}
-
 .container {
   padding: 20rpx 24rpx 40rpx;
 }
@@ -20,7 +16,7 @@ page {
 
 .retry {
   margin-top: 16rpx;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 /* 同步入口行（恒渲染，靠右对齐；不用 flex gap） */
@@ -38,14 +34,14 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 12rpx 20rpx;
-  background: #EFF4FB;
-  border: 1rpx solid #DCE6F5;
+  background: var(--theme-tint, #EFF4FB);
+  border: 1rpx solid var(--theme-border, #DCE6F5);
   border-radius: 999rpx;
 }
 
 .history-banner-text {
   font-size: 22rpx;
-  color: #365A8C;
+  color: var(--theme-primary, #365A8C);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -54,7 +50,7 @@ page {
 .history-banner-arrow {
   margin-left: 8rpx;
   font-size: 26rpx;
-  color: #365A8C;
+  color: var(--theme-primary, #365A8C);
   flex-shrink: 0;
 }
 
@@ -64,7 +60,7 @@ page {
 }
 
 .filter-inner {
-  background: linear-gradient(135deg, #1A64B8, #3B7DDD);
+  background: linear-gradient(135deg, var(--theme-primary, #1A64B8), var(--theme-accent, #3B7DDD));
   border-radius: 28rpx;
   padding: 28rpx 30rpx;
   margin-bottom: 24rpx;
@@ -100,8 +96,8 @@ page {
   font-size: 25rpx;
   font-weight: 600;
   line-height: 1.2;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border: none;
   border-radius: 999rpx;
 }
@@ -126,18 +122,18 @@ page {
 /* —— 考试卡片 —— */
 .exam-card {
   position: relative;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 24rpx 28rpx;
   margin-bottom: 20rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   border-left: 8rpx solid transparent;
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
 /* 即将到来：M3 主色左强调条 */
 .exam-card.upcoming {
-  border-left-color: #1A64B8;
+  border-left-color: var(--theme-primary, #1A64B8);
 }
 
 /* 已过去：灰显 */
@@ -153,7 +149,7 @@ page {
   font-size: 20rpx;
   font-weight: 500;
   color: #FFFFFF;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   border-radius: 999rpx;
 }
 
@@ -177,8 +173,8 @@ page {
   margin-left: 12rpx;
   font-size: 20rpx;
   font-weight: 500;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
 }
@@ -192,7 +188,7 @@ page {
 .exam-date {
   font-size: 30rpx;
   font-weight: 600;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 .exam-clock {

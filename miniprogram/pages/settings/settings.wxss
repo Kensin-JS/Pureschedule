@@ -1,11 +1,6 @@
 /* pages/settings/settings.wxss —— 设置页样式（Material Design 3，无 flex gap，无中文类名） */
-page {
-  background: #F5F7FB;
-}
-
 .settings-page {
   min-height: 100vh;
-  background: #F5F7FB;
   padding: 20rpx 24rpx 48rpx;
   box-sizing: border-box;
 }
@@ -18,9 +13,9 @@ page {
 }
 
 .menu-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
@@ -31,7 +26,7 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 28rpx 28rpx;
-  background: #FFFFFF;
+  background: transparent;
 }
 
 .readonly-row {
@@ -41,7 +36,7 @@ page {
 
 .row-divider {
   height: 1rpx;
-  background: #EDF1F7;
+  background: var(--theme-border, #EDF1F7);
   margin-left: 28rpx;
 }
 
@@ -74,15 +69,15 @@ page {
 .row-status {
   font-size: 24rpx;
   color: #5B6678;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
   margin-right: 12rpx;
 }
 
 .status-ok {
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   font-weight: 500;
 }
 
@@ -106,8 +101,8 @@ page {
 .row-version-pill {
   font-size: 23rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
 }
@@ -162,8 +157,8 @@ page {
 .changelog-ver {
   font-size: 22rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
 }
@@ -192,15 +187,15 @@ page {
 .cl-ver-pill {
   font-size: 24rpx;
   font-weight: 700;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 .cl-ver-tag {
   margin-left: 12rpx;
   font-size: 20rpx;
   font-weight: 500;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
 }
@@ -220,6 +215,6 @@ page {
   font-size: 28rpx;
   font-weight: 500;
   color: #FFFFFF;
-  background: #1A64B8;
+  background: var(--theme-primary, #1A64B8);
   border-radius: 999rpx;
 }

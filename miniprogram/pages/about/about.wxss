@@ -1,20 +1,15 @@
 /* pages/about/about.wxss —— 关于页样式（Material Design 3，无 flex gap，无中文类名） */
-page {
-  background: #F5F7FB;
-}
-
 .about-page {
   min-height: 100vh;
-  background: #F5F7FB;
   padding: 28rpx 24rpx 48rpx;
   box-sizing: border-box;
 }
 
 .hero-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 28rpx;
   padding: 48rpx 32rpx 40rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   display: flex;
   flex-direction: column;
@@ -26,7 +21,7 @@ page {
   width: 148rpx;
   height: 148rpx;
   border-radius: 50%;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   margin-bottom: 24rpx;
   box-shadow: 0 6rpx 18rpx rgba(26, 100, 184, 0.14);
 }
@@ -42,17 +37,17 @@ page {
   display: inline-block;
   padding: 6rpx 24rpx;
   border-radius: 999rpx;
-  background: #D8E7FF;
-  color: #0A366A;
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
   font-size: 24rpx;
   font-weight: 600;
 }
 
 .content-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 12rpx 28rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   margin-bottom: 24rpx;
 }
@@ -63,13 +58,13 @@ page {
 
 .info-divider {
   height: 1rpx;
-  background: #EDF1F7;
+  background: var(--theme-border, #EDF1F7);
 }
 
 .info-label {
   font-size: 26rpx;
   font-weight: 600;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
   margin-bottom: 10rpx;
 }
 
@@ -80,10 +75,10 @@ page {
 }
 
 .feedback-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 26rpx 28rpx 16rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   margin-bottom: 24rpx;
 }
@@ -115,8 +110,8 @@ page {
   flex-shrink: 0;
   font-size: 22rpx;
   font-weight: 500;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 6rpx 18rpx;
   border-radius: 999rpx;
 }
@@ -128,8 +123,8 @@ page {
   height: 80rpx;
   line-height: 80rpx;
   border-radius: 999rpx;
-  background: #D8E7FF;
-  color: #0A366A;
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
   font-size: 27rpx;
   font-weight: 600;
   padding: 0;
@@ -140,10 +135,10 @@ page {
 }
 
 .donate-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 28rpx 28rpx 32rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
   margin-bottom: 32rpx;
 }

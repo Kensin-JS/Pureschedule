@@ -1,8 +1,4 @@
 /* pages/gxk/gxk.wxss — 公选课页样式（Material Design 3） */
-page {
-  background: #F5F7FB;
-}
-
 .container {
   padding: 20rpx 24rpx 40rpx;
 }
@@ -20,14 +16,14 @@ page {
 
 .retry {
   margin-top: 16rpx;
-  color: #1A64B8;
+  color: var(--theme-primary, #1A64B8);
 }
 
 /* —— 顶部统计头图卡（M3 Primary 渐变） —— */
 .stats-bar {
   display: flex;
   align-items: center;
-  background: linear-gradient(135deg, #1A64B8, #3B7DDD);
+  background: linear-gradient(135deg, var(--theme-primary, #1A64B8), var(--theme-accent, #3B7DDD));
   border-radius: 28rpx;
   padding: 32rpx 20rpx;
   margin-bottom: 24rpx;
@@ -73,8 +69,8 @@ page {
   align-items: center;
   font-size: 26rpx;
   font-weight: 600;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   padding: 18rpx 34rpx;
   border: none;
   border-radius: 999rpx;
@@ -93,11 +89,11 @@ page {
 
 /* —— 学期卡片 —— */
 .term-card {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   margin-bottom: 24rpx;
   padding: 24rpx 28rpx;
-  border: 1rpx solid #E8EDF5;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
@@ -106,7 +102,7 @@ page {
   align-items: center;
   justify-content: space-between;
   padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #EDF1F7;
+  border-bottom: 1rpx solid var(--theme-border, #EDF1F7);
 }
 
 .term-title {
@@ -118,7 +114,7 @@ page {
 .term-count {
   font-size: 22rpx;
   color: #5B6678;
-  background: #EFF3F9;
+  background: var(--theme-tint, #EFF3F9);
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
 }
@@ -167,8 +163,8 @@ page {
   text-align: center;
   font-size: 30rpx;
   font-weight: 700;
-  color: #0A366A;
-  background: #D8E7FF;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
   border-radius: 14rpx;
   padding: 0 14rpx;
 }

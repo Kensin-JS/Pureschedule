@@ -229,6 +229,62 @@ async function run() {
   })
   kit.ok('P4.4 WXSS 文件无 flex gap 属性', gapViolations.length === 0, JSON.stringify(gapViolations))
 
+  // ── 5. exams.js buildExamRows 排序校验 ──
+  const prevGetApp = global.getApp
+  const prevPage = global.Page
+  const hadGetApp = Object.prototype.hasOwnProperty.call(global, 'getApp')
+  const hadPage = Object.prototype.hasOwnProperty.call(global, 'Page')
+  if (!global.getApp) global.getApp = () => ({})
+  if (!global.Page) global.Page = () => {}
+  let examsPage
+  try {
+    const examsPath = path.join(paths.PAGES_DIR, 'exams', 'exams.js')
+    delete require.cache[require.resolve(examsPath)]
+    examsPage = require(examsPath)
+  } finally {
+    if (hadGetApp) global.getApp = prevGetApp
+    else delete global.getApp
+    if (hadPage) global.Page = prevPage
+    else delete global.Page
+  }
+
+  const sampleExams = [
+    { courseName: '大学英语(过去较早)', yearText: '2026-2027', term: '1', time: '2026-11-20(14:00-16:00)' },
+    { courseName: '数据结构(未来较晚)', yearText: '2026-2027', term: '1', time: '2026-12-10(14:00-16:00)' },
+    { courseName: '高等数学(今天下午)', yearText: '2026-2027', term: '1', time: '2026-12-04(14:30-16:30)' },
+    { courseName: '线性代数(今天上午)', yearText: '2026-2027', term: '1', time: '2026-12-04(08:30-10:30)' },
+    { courseName: '物理实验(昨天下午)', yearText: '2026-2027', term: '1', time: '2026-12-03(14:00-16:00)' },
+    { courseName: '程序基础(昨天上午)', yearText: '2026-2027', term: '1', time: '2026-12-03(09:00-11:00)' },
+    { courseName: '待定科目(无日期)', yearText: '2026-2027', term: '1', time: '' },
+  ]
+  const sortedRows = examsPage.buildExamRows(sampleExams, '2026-2027-1', '2026-12-04')
+  const names = sortedRows.map(function (r) { return r.courseName })
+  const upcomingRows = sortedRows.filter(function (r) { return r.upcoming })
+  const pastRows = sortedRows.filter(function (r) { return r.past })
+  const firstPastIdx = sortedRows.findIndex(function (r) { return r.past })
+  const allUpcomingBeforePast = firstPastIdx === upcomingRows.length
+    && sortedRows.slice(0, firstPastIdx).every(function (r) { return r.upcoming && !r.past })
+    && sortedRows.slice(firstPastIdx).every(function (r) { return !r.upcoming && r.past })
+
+  kit.ok('P5.1 buildExamRows 所有未考(upcoming)科目排在已考(past)科目之前',
+    sortedRows.length === 6 && upcomingRows.length === 3 && pastRows.length === 3 && allUpcomingBeforePast,
+    'names=' + JSON.stringify(names))
+
+  const upcomingExpected = ['线性代数(今天上午)', '高等数学(今天下午)', '数据结构(未来较晚)']
+  kit.ok('P5.2 buildExamRows 未考科目按 date + clock 升序排列',
+    JSON.stringify(upcomingRows.map(function (r) { return r.courseName })) === JSON.stringify(upcomingExpected),
+    'upcoming=' + JSON.stringify(upcomingRows.map(function (r) { return r.courseName + '@' + r.date + ' ' + r.clock })))
+
+  const pastExpected = ['物理实验(昨天下午)', '程序基础(昨天上午)', '大学英语(过去较早)']
+  kit.ok('P5.3 buildExamRows 已考科目按 date + clock 倒序排列',
+    JSON.stringify(pastRows.map(function (r) { return r.courseName })) === JSON.stringify(pastExpected),
+    'past=' + JSON.stringify(pastRows.map(function (r) { return r.courseName + '@' + r.date + ' ' + r.clock })))
+
+  const idxExpected = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5']
+  kit.ok('P5.4 buildExamRows 重建后的 r.idx 从 r0 连续递增',
+    JSON.stringify(sortedRows.map(function (r) { return r.idx })) === JSON.stringify(idxExpected),
+    'idx=' + JSON.stringify(sortedRows.map(function (r) { return r.idx })))
+
   kit.finish('v1.0.6 性能优化与 UX 改造')
 }
 

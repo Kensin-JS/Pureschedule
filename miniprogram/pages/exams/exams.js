@@ -57,7 +57,7 @@ function buildTermDisplayOptions(options) {
 /**
  * 按当前筛选组装展示行。
  * option: "全部学期" 或学期 key；today: YYYY-MM-DD（可注入便于测试）。
- * 排序：有日期的按 time 升序在前。
+ * 排序：未考科目（upcoming）优先置顶并按日期时间升序，已考科目（past）在后并按日期时间倒序。
  * 无日期（日期待定）的科目直接不显示（用户要求 m02112）。
  */
 function buildExamRows(exams, option, today) {
@@ -83,10 +83,15 @@ function buildExamRows(exams, option, today) {
       past: date < t,      // 已过去的考试（灰显）
     })
   })
-  // 排序：有日期的按 日期 + 时间段 升序（对应上方注释；无日期项已在上面跳过）
+  // 排序：未考科目优先置顶（按日期+时间段升序），已考科目在后（按日期+时间段倒序）；无日期项已在上面跳过
   dated.sort(function (a, b) {
-    if (a.date !== b.date) return a.date < b.date ? -1 : 1
-    return a.clock < b.clock ? -1 : a.clock > b.clock ? 1 : 0
+    if (a.upcoming !== b.upcoming) return a.upcoming ? -1 : 1
+    if (a.upcoming) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1
+      return a.clock < b.clock ? -1 : (a.clock > b.clock ? 1 : 0)
+    }
+    if (a.date !== b.date) return a.date > b.date ? -1 : 1
+    return a.clock > b.clock ? -1 : (a.clock < b.clock ? 1 : 0)
   })
   dated.forEach(function (r, i) { r.idx = 'r' + i })
   return dated

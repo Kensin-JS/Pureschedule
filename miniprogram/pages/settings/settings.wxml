@@ -40,6 +40,20 @@
     </view>
   </view>
 
+  <view class="section-title">双人课表比对</view>
+  <view class="menu-card">
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoCompare">
+      <view class="row-main">
+        <view class="row-label">导入 / 导出好友课表</view>
+        <view class="row-sub">生成分享口令与二维码，或导入好友课表离线比对</view>
+      </view>
+      <view class="row-right">
+        <text class="row-status {{hasPartner ? 'status-ok' : ''}}">{{hasPartner ? partnerNickname : '未导入'}}</text>
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+  </view>
+
   <view class="section-title">个性化外观</view>
   <view class="menu-card">
     <view class="menu-row" hover-class="hover-dim" bindtap="onGoAppearance">
@@ -50,6 +64,33 @@
       <view class="row-right">
         <text class="row-status {{hasCustomBgBadge ? 'status-ok' : ''}}">{{appearanceSummary}}</text>
         <text class="row-arrow">›</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onGoWallpaper">
+      <view class="row-main">
+        <view class="row-label">课表壁纸导出</view>
+        <view class="row-sub">预览整周课表并导出高清锁屏壁纸</view>
+      </view>
+      <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row readonly-row">
+      <view class="row-main">
+        <view class="row-label">课表切周动画</view>
+        <view class="row-sub">{{weekAnimDesc}}</view>
+      </view>
+      <view class="seg-group">
+        <view
+          wx:for="{{weekAnimOptions}}"
+          wx:key="id"
+          class="seg-item {{weekAnim === item.id ? 'seg-item-active' : ''}}"
+          hover-class="hover-dim"
+          data-mode="{{item.id}}"
+          bindtap="onSelectWeekAnim"
+        >{{item.label}}</view>
       </view>
     </view>
   </view>
@@ -68,8 +109,20 @@
     <view class="menu-row" hover-class="hover-dim" bindtap="onClearCache">
       <view class="row-main">
         <view class="row-label danger-text">清除本地缓存</view>
+        <view class="row-sub">清除课表与好友比对缓存，保留个人临时日程</view>
       </view>
       <view class="row-right">
+        <text class="row-arrow">›</text>
+      </view>
+    </view>
+    <view class="row-divider"></view>
+    <view class="menu-row" hover-class="hover-dim" bindtap="onClearTempEvents">
+      <view class="row-main">
+        <view class="row-label danger-text">清空临时日程</view>
+        <view class="row-sub">删除全部自定义临时日程，不影响课表缓存</view>
+      </view>
+      <view class="row-right">
+        <text class="row-status">{{tempEventCount}} 条</text>
         <text class="row-arrow">›</text>
       </view>
     </view>
@@ -114,6 +167,24 @@
         <text class="row-arrow">›</text>
       </view>
     </view>
+  </view>
+
+  <view class="section-title">广告说明</view>
+  <view class="menu-card ad-note-card">
+    <view class="ad-note-title">为什么会加入广告</view>
+    <view class="ad-note-text">小程序的云开发与持续维护需要一定成本。为保持核心功能长期免费，我们在设置页底部加入少量 Banner 广告，在壁纸导出中提供激励视频解锁，也在「关于 → 支持开发者」提供自愿观看激励视频的免费支持入口。</view>
+    <view class="ad-note-promise">承诺：绝不加入开屏广告与强打扰弹窗，保证日常查课表、今日日程、双人比对与空教室的纯净体验。</view>
+  </view>
+
+  <!-- Banner 广告：未配置 ID 时不挂载；已配置 ID 时即使加载失败也保留节点，仅收起外框以便恢复后回调 bindload -->
+  <view class="ad-banner-wrap {{bannerAdReady ? '' : 'is-hidden'}}" wx:if="{{hasBannerUnitId}}">
+    <ad
+      unit-id="{{bannerUnitId}}"
+      ad-intervals="30"
+      bindload="onBannerAdLoad"
+      binderror="onBannerAdError"
+      bindclose="onBannerAdClose"
+    ></ad>
   </view>
 
   <!-- 更新日志弹窗（M3 对话框） -->

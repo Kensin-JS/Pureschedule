@@ -26,9 +26,9 @@
           <image class="util-icon" src="/images/ic-sync.png" mode="aspectFit" />
           <text class="util-label">同步</text>
         </view>
-        <view class="util-btn" hover-class="hover-dim" bindtap="onOpenSettings">
-          <image class="util-icon" src="/images/ic-settings.png" mode="aspectFit" />
-          <text class="util-label">设置</text>
+        <view class="util-btn {{compareMode && hasPartner ? 'util-compare-active' : ''}}" hover-class="hover-dim" bindtap="onToggleCompare">
+          <text class="util-compare-dot" wx:if="{{hasPartner}}"></text>
+          <text class="util-label">比对</text>
         </view>
       </view>
     </view>
@@ -42,6 +42,18 @@
       <view class="header-meta">
         <view class="header-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
         <view class="header-hint" wx:elif="{{termLabels.length > 1}}">可切 {{termLabels.length}} 学期</view>
+      </view>
+    </view>
+
+    <view class="compare-strip" wx:if="{{compareMode && hasPartner}}">
+      <view class="compare-strip-info">
+        <text class="compare-dot"></text>
+        <text class="compare-strip-text">对比: 我 vs {{partnerNickname}}</text>
+      </view>
+      <view class="compare-strip-actions">
+        <view class="compare-chip {{highlightFree ? 'active' : ''}}" hover-class="hover-dim" bindtap="onToggleHighlightFree">共同空闲</view>
+        <view class="compare-chip" hover-class="hover-dim" bindtap="onGoCompare">管理/替换</view>
+        <view class="compare-chip compare-exit" hover-class="hover-dim" bindtap="onExitCompare">退出比对</view>
       </view>
     </view>
 
@@ -91,7 +103,7 @@
 
   <block wx:else>
     <!-- 课表主体（支持左右滑动切周） -->
-    <view class="timetable" bindtouchstart="onTimetableTouchStart" bindtouchend="onTimetableTouchEnd">
+    <view class="timetable" bindtouchstart="onTimetableTouchStart" bindtouchend="onTimetableTouchEnd" bindtouchcancel="onTimetableTouchCancel">
       <!-- 左侧节次列 -->
       <view class="sec-col">
         <view class="sec-head corner">
@@ -107,40 +119,53 @@
         </view>
       </view>
 
-      <!-- 右侧 7 天 -->
+      <!-- 右侧 7 天（overflow:hidden 裁切，仅 .days-track 做 GPU 合成位移动画） -->
       <view class="days-area">
-        <!-- 表头行：一 08/31（今天高亮蓝底白字） -->
-        <view class="days-head">
-          <view class="day-head {{d.isToday ? 'today' : ''}}" wx:for="{{days}}" wx:key="index" wx:for-item="d">
-            <view class="dh-label">{{d.label}}</view>
-            <view class="dh-date">{{d.date}}</view>
-          </view>
-        </view>
-        <!-- 网格：绝对定位课程卡 -->
-        <view class="grid-body" style="height: {{gridH}}rpx;">
-          <view class="day-col" wx:for="{{dayColumns}}" wx:key="index" wx:for-item="cards" wx:for-index="di">
-            <view
-              wx:for="{{cards}}"
-              wx:key="key"
-              wx:for-item="c"
-              class="course-card {{c.active ? '' : 'inactive'}}"
-              hover-class="hover-dim"
-              style="top: {{c.top}}rpx; height: {{c.height}}rpx; background: {{c.color}}; z-index: {{c.active ? 2 : 1}};"
-              data-card="{{c}}"
-              bindtap="onCourseTap"
-            >
-              <view class="cc-name">{{c.name}}</view>
-              <view class="cc-loc" wx:if="{{c.location}}">@{{c.location}}</view>
-              <view class="cc-week" wx:if="{{!c.active}}">[非本周]</view>
+        <view class="days-track {{weekAnim !== 'off' ? 'days-track-animated' : ''}} {{gridAnimClass}}">
+          <!-- 表头行：一 08/31（今天高亮蓝底白字） -->
+          <view class="days-head">
+            <view class="day-head {{d.isToday ? 'today' : ''}}" wx:for="{{days}}" wx:key="index" wx:for-item="d">
+              <view class="dh-label">{{d.label}}</view>
+              <view class="dh-date">{{d.date}}</view>
             </view>
           </view>
-          <view class="empty-grid-overlay" wx:if="{{!hasData}}">
-            <view class="empty-grid-card">
-              <view class="empty-grid-title">暂无个人课表</view>
-              <view class="empty-grid-desc">登录后自动同步课表、成绩、考试，并支持查询空教室</view>
-              <view class="empty-grid-actions">
-                <view class="empty-grid-primary" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
-                <view class="empty-grid-tonal cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
+          <!-- 网格：绝对定位课程卡与共同空闲槽 -->
+          <view class="grid-body" style="height: {{gridH}}rpx;">
+            <view class="day-col" wx:for="{{dayColumns}}" wx:key="index" wx:for-item="cards" wx:for-index="di">
+              <view
+                wx:if="{{compareMode && hasPartner && highlightFree}}"
+                wx:for="{{freeColumns[di]}}"
+                wx:key="sectionStart"
+                wx:for-item="fs"
+                class="free-slot-card"
+                style="top: {{fs.top}}rpx; height: {{fs.height}}rpx;"
+              >
+                <text class="free-slot-label">共同空闲</text>
+              </view>
+              <view
+                wx:for="{{cards}}"
+                wx:key="key"
+                wx:for-item="c"
+                class="course-card {{c.active ? '' : 'inactive'}} {{c.owner === 'partner' ? 'partner-card' : ''}} {{c.half === 'left' ? 'half-left' : (c.half === 'right' ? 'half-right' : '')}}"
+                hover-class="hover-dim"
+                style="top: {{c.top}}rpx; height: {{c.height}}rpx; background: {{c.color}}; z-index: {{c.active ? 2 : 1}};"
+                data-card="{{c}}"
+                bindtap="onCourseTap"
+              >
+                <view class="cc-owner-badge {{c.owner === 'partner' ? 'partner' : 'me'}}" wx:if="{{compareMode && hasPartner && c.ownerLabel}}">{{c.ownerLabel}}</view>
+                <view class="cc-name">{{c.name}}</view>
+                <view class="cc-loc" wx:if="{{c.location}}">@{{c.location}}</view>
+                <view class="cc-week" wx:if="{{!c.active}}">[非本周]</view>
+              </view>
+            </view>
+            <view class="empty-grid-overlay" wx:if="{{!hasData && !(compareMode && hasPartner)}}">
+              <view class="empty-grid-card">
+                <view class="empty-grid-title">暂无个人课表</view>
+                <view class="empty-grid-desc">登录后自动同步课表、成绩、考试，并支持查询空教室</view>
+                <view class="empty-grid-actions">
+                  <view class="empty-grid-primary" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+                  <view class="empty-grid-tonal cookie-entry" hover-class="hover-dim" bindtap="onCookieSync">Cookie 同步</view>
+                </view>
               </view>
             </view>
           </view>
@@ -170,12 +195,15 @@
   <!-- 课程详情弹层 -->
   <view class="detail-mask" wx:if="{{detailShow}}" bindtap="onDetailClose">
     <view class="detail-card" wx:if="{{detail}}" catchtap="noop">
-      <view class="detail-name">{{detail.name}}</view>
+      <view class="detail-name">
+        <text class="detail-owner-tag {{detail.owner === 'partner' ? 'partner' : 'me'}}" wx:if="{{compareMode && detail.ownerLabel}}">{{detail.ownerLabel}}</text>
+        <text>{{detail.name}}</text>
+      </view>
       <view class="detail-row"><text class="dr-k">上课时间</text><text class="dr-v">周{{detail.dayLabel}} 第{{detail.sectionStart}}-{{detail.sectionEnd}}节</text></view>
       <view class="detail-row"><text class="dr-k">上课地点</text><text class="dr-v">{{detail.location || '无'}}</text></view>
       <view class="detail-row"><text class="dr-k">上课时长</text><text class="dr-v">{{detail.sectionEnd - detail.sectionStart + 1}}节，每节45分钟</text></view>
       <view class="detail-row"><text class="dr-k">周次</text><text class="dr-v">{{detail.weeksText}} {{termLabel}}</text></view>
-      <view class="detail-row"><text class="dr-k">学分</text><text class="dr-v">{{detail.credit}} 学分</text></view>
+      <view class="detail-row"><text class="dr-k">学分</text><text class="dr-v">{{detail.credit !== undefined && detail.credit !== null && detail.credit !== '' ? detail.credit + ' 学分' : '—'}}</text></view>
       <view class="detail-row"><text class="dr-k">授课老师</text><text class="dr-v">{{detail.teacher}}{{detail.teacherTitle ? ' ' + detail.teacherTitle : ''}}</text></view>
       <view class="detail-row"><text class="dr-k">课程类别</text><text class="dr-v">{{detail.category || '无'}}</text></view>
       <view class="detail-row"><text class="dr-k">考核类型</text><text class="dr-v">{{detail.type || '无'}}</text></view>
@@ -184,6 +212,15 @@
         <view class="detail-btn close" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
       </view>
     </view>
+  </view>
+
+  <!-- v1.1.0 首次升级轻引导气泡 -->
+  <view class="v110-guide-bubble" wx:if="{{showV110Guide}}" bindtap="onDismissV110Guide">
+    <view class="v110-guide-content">
+      <view class="v110-guide-title">v1.1.0 新功能上线</view>
+      <view class="v110-guide-desc">底部左侧「今日」可记临时日程，右上角「比对」支持离线双人课表对比</view>
+    </view>
+    <view class="v110-guide-btn" hover-class="hover-dim" catchtap="onDismissV110Guide">知道了</view>
   </view>
   </view>
 </view>

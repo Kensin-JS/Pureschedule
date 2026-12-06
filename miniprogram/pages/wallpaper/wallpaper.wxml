@@ -1,0 +1,173 @@
+<!-- pages/wallpaper/wallpaper.wxml —— 整周课表壁纸预览与高清导出 -->
+<view class="wp-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+
+  <view class="page-fg wp-fg">
+    <!-- 1. 手机屏幕实时预览区 -->
+    <view class="wp-stage">
+      <view class="wp-phone-frame {{isLightText ? 'is-dark' : ''}}" style="width: {{previewW}}px; height: {{previewH}}px;">
+        <!-- 壁纸底图层 -->
+        <view class="wp-canvas-bg" style="{{wpBgStyle}}">
+          <image wx:if="{{bgMode === 'theme' && wpBgImage}}" class="wp-canvas-bg-img" src="{{wpBgImage}}" mode="aspectFill" style="{{wpBgImgStyle}}" />
+          <view wx:elif="{{bgMode === 'theme' && wpBgGradient}}" class="wp-canvas-bg-grad" style="{{wpBgGradStyle}}"></view>
+          <view wx:if="{{bgMode === 'theme' && wpScrimOpacity > 0}}" class="wp-canvas-bg-scrim" style="opacity: {{wpScrimOpacity}};"></view>
+        </view>
+
+        <!-- 课表内容层（受顶部留白控制） -->
+        <view class="wp-content-layer">
+          <view class="wp-top-spacer" style="height: {{topOffset}}%;"></view>
+
+          <view class="wp-sheet {{glassMode === 'full' ? 'is-glass-full' : ''}}">
+            <view class="wp-header-glass {{glassMode === 'header' ? 'is-glass-header' : ''}}">
+              <view class="wp-sheet-head">
+                <text class="wp-sheet-week">第 {{activeWeek}} 周</text>
+                <text class="wp-sheet-sem" wx:if="{{semesterName}}">{{semesterName}}</text>
+              </view>
+
+              <!-- 星期表头 -->
+              <view class="wp-weekday-row">
+                <view class="wp-sec-head"></view>
+                <view class="wp-day-head" wx:for="{{days}}" wx:key="label">
+                  <text class="wp-day-name">{{item.label}}</text>
+                  <text class="wp-day-date" wx:if="{{item.date}}">{{item.date}}</text>
+                </view>
+              </view>
+            </view>
+
+            <!-- 10 节次网格 + 课程卡 -->
+            <view class="wp-grid-body">
+              <view class="wp-sec-col">
+                <view class="wp-sec-cell" wx:for="{{sectionNos}}" wx:key="*this">
+                  <text class="wp-sec-num">{{item}}</text>
+                </view>
+              </view>
+
+              <view class="wp-cols-wrap">
+                <view class="wp-row-lines">
+                  <view class="wp-row-line" wx:for="{{sectionNos}}" wx:key="*this"></view>
+                </view>
+
+                <view class="wp-day-col" wx:for="{{dayColumns}}" wx:key="index" wx:for-item="col">
+                  <view
+                    class="wp-course-card {{item.active ? '' : 'is-inactive'}}"
+                    wx:for="{{col}}"
+                    wx:key="key"
+                    style="top: {{item.topPct}}%; height: {{item.heightPct}}%; background: {{item.bgColor}}; opacity: {{item.active ? cardOpacityNorm : 0.45}};"
+                  >
+                    <view class="wp-course-name">{{item.name}}</view>
+                    <view class="wp-course-loc" wx:if="{{item.location}}">{{item.location}}</view>
+                    <view class="wp-course-teacher" wx:if="{{showTeacher && item.teacher}}">{{item.teacher}}</view>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 模拟锁屏蒙版（仅预览可见，导出不绘制） -->
+        <view class="wp-lock-overlay" wx:if="{{showLockMock}}">
+          <view class="wp-lock-top" style="height: {{topOffset}}%;">
+            <text class="wp-lock-date">12月5日 星期六</text>
+            <text class="wp-lock-time">09:41</text>
+          </view>
+          <view class="wp-lock-bottom">
+            <view class="wp-lock-btn"></view>
+            <view class="wp-lock-bar"></view>
+            <view class="wp-lock-btn"></view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 2. 底部调节面板 -->
+    <view class="wp-controls-card">
+      <!-- 周次切换 + 快捷标签页 -->
+      <view class="wp-bar-top">
+        <view class="wp-week-stepper">
+          <view class="wp-step-btn" hover-class="hover-dim" bindtap="onWeekMinus">‹</view>
+          <picker mode="selector" range="{{weekOptions}}" value="{{activeWeek - 1}}" bindchange="onWeekPick">
+            <view class="wp-week-pill" hover-class="hover-dim">
+              <text>第 {{activeWeek}} 周</text>
+              <text class="wp-caret"> ▾</text>
+            </view>
+          </picker>
+          <view class="wp-step-btn" hover-class="hover-dim" bindtap="onWeekPlus">›</view>
+        </view>
+
+        <view class="wp-tabs">
+          <view class="wp-tab {{activeTab === 'layout' ? 'is-active' : ''}}" data-tab="layout" bindtap="onSwitchTab">版面</view>
+          <view class="wp-tab {{activeTab === 'style' ? 'is-active' : ''}}" data-tab="style" bindtap="onSwitchTab">外观</view>
+          <view class="wp-tab {{activeTab === 'pos' ? 'is-active' : ''}}" data-tab="pos" bindtap="onSwitchTab">位置</view>
+        </view>
+      </view>
+
+      <!-- Tab 1: 版面内容 -->
+      <view class="wp-tab-body" wx:if="{{activeTab === 'layout'}}">
+        <view class="wp-ctrl-row">
+          <view class="wp-ctrl-label">显示周末（周六、周日）</view>
+          <switch checked="{{showWeekend}}" color="{{activeTheme.primary}}" bindchange="onToggleWeekend" />
+        </view>
+        <view class="wp-ctrl-row">
+          <view class="wp-ctrl-label">显示非本周课程</view>
+          <switch checked="{{showNonCurrentWeek}}" color="{{activeTheme.primary}}" bindchange="onToggleNonCurrent" />
+        </view>
+        <view class="wp-ctrl-row">
+          <view class="wp-ctrl-label">显示教师姓名</view>
+          <switch checked="{{showTeacher}}" color="{{activeTheme.primary}}" bindchange="onToggleTeacher" />
+        </view>
+      </view>
+
+      <!-- Tab 2: 外观与底色 -->
+      <view class="wp-tab-body" wx:elif="{{activeTab === 'style'}}">
+        <view class="wp-pill-row">
+          <view class="wp-pill {{bgMode === 'theme' ? 'is-active' : ''}}" data-mode="theme" bindtap="onSelectBgMode">跟随主题</view>
+          <view class="wp-pill {{bgMode === 'white' ? 'is-active' : ''}}" data-mode="white" bindtap="onSelectBgMode">极简纯白</view>
+          <view class="wp-pill {{bgMode === 'dark' ? 'is-active' : ''}}" data-mode="dark" bindtap="onSelectBgMode">深色省电</view>
+        </view>
+        <view class="wp-glass-row">
+          <text class="wp-ctrl-label">浮窗底板</text>
+          <view class="wp-mini-pills">
+            <view class="wp-mini-pill {{glassMode === 'header' ? 'is-active' : ''}}" data-mode="header" bindtap="onSelectGlassMode">仅表头</view>
+            <view class="wp-mini-pill {{glassMode === 'full' ? 'is-active' : ''}}" data-mode="full" bindtap="onSelectGlassMode">整周底板</view>
+          </view>
+        </view>
+        <view class="wp-slider-row">
+          <text class="wp-slider-label">卡片不透明度 {{cardOpacity}}%</text>
+          <slider class="wp-slider" min="60" max="100" step="5" value="{{cardOpacity}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onCardOpacityChanging" bindchange="onCardOpacityChange" />
+        </view>
+        <view class="wp-link-row" hover-class="hover-dim" bindtap="onGoAppearance">
+          <text class="wp-link-text">更换主题配色或自定义照片背景</text>
+          <text class="wp-link-arrow">›</text>
+        </view>
+      </view>
+
+      <!-- Tab 3: 位置与锁屏预览 -->
+      <view class="wp-tab-body" wx:else>
+        <view class="wp-slider-row">
+          <text class="wp-slider-label">顶部留白 {{topOffset}}%（避开锁屏时钟）</text>
+          <slider class="wp-slider" min="10" max="38" step="1" value="{{topOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onTopOffsetChanging" bindchange="onTopOffsetChange" />
+        </view>
+        <view class="wp-info-row">
+          <text class="wp-ctrl-label">壁纸尺寸</text>
+          <text class="wp-info-val">自适应当前屏幕（{{canvasW}}×{{canvasH}}）</text>
+        </view>
+        <view class="wp-ctrl-row">
+          <view class="wp-ctrl-label">预览模拟锁屏时钟</view>
+          <switch checked="{{showLockMock}}" color="{{activeTheme.primary}}" bindchange="onToggleLockMock" />
+        </view>
+      </view>
+
+      <!-- 底部导出按钮 -->
+      <view class="wp-export-btn {{exporting ? 'is-busy' : ''}}" hover-class="hover-dim" bindtap="onExportWallpaper">
+        <text>{{exporting ? '正在生成高清壁纸...' : '保存高清壁纸到相册'}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 离屏高清 Canvas 2D -->
+  <canvas type="2d" id="wallpaperCanvas" class="wp-hidden-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
+</view>

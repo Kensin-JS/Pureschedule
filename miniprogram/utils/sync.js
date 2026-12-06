@@ -16,7 +16,6 @@
 //   localData 只含 build.js 白名单输出，无 sjhm/zjhm/xh/xm 等隐私字段。
 
 var cas = require('./cas.js')
-var jwdata = require('./jwdata.js')
 var build = require('./build.js')
 
 var LOCAL_KEY = 'localData'
@@ -395,46 +394,6 @@ function saveRoomMeta(meta) {
 }
 
 /**
- * 小程序内登录态直抓 + 构建 + 落缓存。
- * 要求已登录（cas.hasLogin()），未登录 reject {needLogin:true}。
- * 返回 {schedule,grades,gxk,exams,syncedAt,config}
- * config.semesterStartDate/semesterTotalWeeks：N2154 周次接口真实值（拿不到时为 null，
- * 页面沿用 build.SEMESTER 内置 fallback '2026-08-31'/19）。
- */
-function syncFromJw() {
-  if (!cas.hasLogin()) {
-    return Promise.reject({ needLogin: true })
-  }
-  var old = loadLocalData() // 局部失败时沿用旧缓存（有的用总比没有强）
-  return jwdata.fetchAllRaw().then(function (raw) {
-    // 三类全失败 → 视为登录态失效或网络问题
-    if (raw.rawSchedule === null && raw.rawGrades === null && raw.rawExams === null) {
-      return Promise.reject(new Error('三类数据均抓取失败，登录态可能已失效，请重新登录'))
-    }
-    // N2154 学期信息：失败返回 null，绝不阻断主流程
-    return jwdata.fetchTermInfo().then(function (termInfo) {
-      var built = build.buildAll(raw.rawSchedule, raw.rawGrades, raw.rawExams)
-      // 某类抓取失败时该类沿用本地缓存旧值（有的用总比没有强）：
-      // 原先直接置 null 会连累成功的类——schedule 一旦无效，loadLocalData 会把整份缓存清空。
-      if (raw.rawSchedule === null) built.schedule = (old && old.schedule) || null
-      if (raw.rawGrades === null) built.grades = (old && old.grades) || null
-      if (raw.rawExams === null) built.exams = (old && old.exams) || null
-      return saveLocalData(built, termInfo)
-    })
-  })
-}
-
-/** 登录成功后的一键同步（login 页调用） */
-function syncAfterLogin() {
-  return syncFromJw().catch(function (err) {
-    if (err && err.needLogin) {
-      throw new Error('登录态丢失，请重新登录')
-    }
-    throw err
-  })
-}
-
-/**
  * 当前页面栈（无 getCurrentPages 环境 / 调用异常时返回空数组）。
  * getCurrentPages 是小程序全局函数，不是 wx 方法，测试环境需要显式注入。
  */
@@ -570,37 +529,6 @@ function guideFirstUse(page, reloadFn) {
   }
   if (typeof wx.nextTick === 'function') wx.nextTick(nav)
   else setTimeout(nav, 0)
-}
-
-/**
- * 旧代理链路（开发调试）：modal 引导浏览器侧脚本 → 重新 GET /api/xxx。
- * 逻辑与 v1 一致，保留不动。
- */
-function refreshAfterSync(page, reloadFn, kindLabel) {
-  return new Promise(function (resolve, reject) {
-    wx.showModal({
-      title: '同步' + (kindLabel || '数据'),
-      content: '小程序无法直接登录教务系统。请先在电脑浏览器打开已登录的教务移动端页面，'
-        + '在控制台运行同步脚本（node server/console_sync.js 生成，用法见 README），'
-        + '运行完成后再点「刷新」。',
-      confirmText: '刷新',
-      cancelText: '取消',
-      success: function (res) {
-        if (res.confirm) {
-          reloadFn.call(page)
-          wx.showToast({ title: '已更新', icon: 'none' })
-          resolve()
-        } else {
-          reject({ cancelled: true })
-        }
-      },
-      fail: function () {
-        reloadFn.call(page)
-        wx.showToast({ title: '同步失败', icon: 'none' })
-        resolve()
-      },
-    })
-  })
 }
 
 /** localData[kind] 是否含可渲染内容（空对象 {} 视为无数据，继续走下一级兜底） */
@@ -1195,11 +1123,8 @@ module.exports = {
   clearSessionTicket: clearSessionTicket,
   loadRoomMeta: loadRoomMeta,
   saveRoomMeta: saveRoomMeta,
-  syncFromJw: syncFromJw,
-  syncAfterLogin: syncAfterLogin,
   runSyncFlow: runSyncFlow,
   guideFirstUse: guideFirstUse,
-  refreshAfterSync: refreshAfterSync,
   loadDataFor: loadDataFor,
   syncViaCloud: syncViaCloud,
   syncViaCloudMfa: syncViaCloudMfa,

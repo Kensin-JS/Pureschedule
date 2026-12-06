@@ -136,6 +136,40 @@
   margin-right: 10rpx;
 }
 
+/* ── 三档分段切换胶囊（关闭 / 轻柔 / 灵动，无 flex gap） ── */
+.seg-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background: var(--theme-tint, #EFF3F9);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  border-radius: 999rpx;
+  padding: 4rpx;
+  flex-shrink: 0;
+}
+
+.seg-item {
+  height: 52rpx;
+  line-height: 52rpx;
+  padding: 0 20rpx;
+  font-size: 23rpx;
+  font-weight: 500;
+  color: #5B6678;
+  border-radius: 999rpx;
+  white-space: nowrap;
+}
+
+.seg-item + .seg-item {
+  margin-left: 4rpx;
+}
+
+.seg-item-active {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  font-weight: 600;
+  box-shadow: 0 2rpx 8rpx rgba(15, 23, 42, 0.12);
+}
+
 /* ── 更新日志弹窗（M3 对话框）── */
 .changelog-mask {
   position: fixed;
@@ -240,4 +274,51 @@
   color: #FFFFFF;
   background: var(--theme-primary, #1A64B8);
   border-radius: 999rpx;
+}
+
+/* ── 广告说明卡片与 Banner 广告位 ── */
+.ad-note-card {
+  padding: 26rpx 28rpx;
+}
+
+.ad-note-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--theme-primary, #1A64B8);
+  margin-bottom: 10rpx;
+}
+
+.ad-note-text {
+  font-size: 25rpx;
+  color: #4A5568;
+  line-height: 1.65;
+}
+
+.ad-note-promise {
+  margin-top: 12rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-on-primary-container, #0A366A);
+  font-size: 24rpx;
+  font-weight: 500;
+  line-height: 1.55;
+}
+
+.ad-banner-wrap {
+  width: 100%;
+  margin-top: 24rpx;
+  border-radius: 24rpx;
+  overflow: hidden;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  background: var(--theme-surface, #FFFFFF);
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+}
+
+.ad-banner-wrap.is-hidden {
+  margin-top: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }

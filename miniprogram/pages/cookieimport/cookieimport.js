@@ -95,7 +95,14 @@ Page({
         })
         wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
         setTimeout(function () {
-          wx.navigateBack({ fail: function () { wx.reLaunch({ url: '/pages/index/index' }) } })
+          wx.navigateBack({
+            fail: function () {
+              wx.switchTab({
+                url: '/pages/index/index',
+                fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+              })
+            },
+          })
         }, 3000)
         return
       }
@@ -103,7 +110,14 @@ Page({
       that.setData({ statusText: '同步完成（' + that.fmtCount(payload) + '）' })
       wx.showToast({ title: '同步完成', icon: 'success' })
       setTimeout(function () {
-        wx.navigateBack({ fail: function () { wx.reLaunch({ url: '/pages/index/index' }) } })
+        wx.navigateBack({
+          fail: function () {
+            wx.switchTab({
+              url: '/pages/index/index',
+              fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+            })
+          },
+        })
       }, 800)
     }).catch(function () {
       that.setData({ loading: false, cookie: '', statusText: '同步失败，请重试' })

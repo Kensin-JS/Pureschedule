@@ -1,0 +1,123 @@
+<!-- pages/compare/compare.wxml —— 双人课表离线导出与导入 -->
+<view class="compare-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
+
+    <!-- 导出我的课表 -->
+    <view class="section-title">导出我的课表（纯离线转递）</view>
+    <view class="panel-card">
+      <view class="empty-sync-box" wx:if="{{termLabels.length === 0}}">
+        <view class="empty-sync-title">请先同步个人课表后再导出</view>
+        <view class="empty-sync-sub">仅导出所选学期课表与昵称，不包含成绩、考试及个人临时安排</view>
+        <view class="sync-btn-row">
+          <view class="mini-pill primary-pill" hover-class="hover-dim" bindtap="onGoLogin">去登录同步</view>
+          <view class="mini-pill tonal-pill" hover-class="hover-dim" bindtap="onGoCookieSync">Cookie 同步</view>
+        </view>
+      </view>
+
+      <block wx:if="{{termLabels.length > 0}}">
+        <view class="info-row" wx:if="{{termLabels.length > 1}}">
+          <view class="info-label">导出学期</view>
+          <picker mode="selector" range="{{termLabels}}" value="{{selectedTermIndex}}" bindchange="onTermPick">
+            <view class="term-picker-btn" hover-class="hover-dim">
+              <text>{{selectedTermName}}</text>
+              <text class="picker-caret">▾</text>
+            </view>
+          </picker>
+        </view>
+        <view class="info-row" wx:else>
+          <view class="info-label">导出学期</view>
+          <view class="info-val">{{selectedTermName}}</view>
+        </view>
+
+        <view class="info-row">
+          <view class="info-label">课表概况</view>
+          <view class="info-val">{{selectedCourseCount}} 条课程 · 开学 {{selectedTermStartDate}}</view>
+        </view>
+
+        <view class="empty-sync-box empty-term-box" wx:if="{{!hasSchedule}}">
+          <view class="empty-sync-title">当前学期暂无固定课程，暂不可导出</view>
+          <view class="empty-sync-sub">可在上方切换其他有课学期，或重新同步完整课表</view>
+        </view>
+      </block>
+
+      <view class="field-block">
+        <view class="field-label">展示昵称 <text class="req-star">*</text></view>
+        <input
+          class="text-input"
+          value="{{nickname}}"
+          maxlength="24"
+          placeholder="输入展示给好友的昵称"
+          bindinput="onNicknameInput"
+        />
+      </view>
+
+      <button
+        class="primary-btn"
+        disabled="{{!hasSchedule}}"
+        hover-class="hover-dim"
+        bindtap="onGenerateExport"
+      >生成口令与二维码</button>
+
+      <!-- 导出结果：二维码 + 口令 -->
+      <view class="export-result" wx:if="{{transferCode}}">
+        <view class="qr-box" wx:if="{{qrVisible}}">
+          <canvas id="qrCanvas" type="2d" class="qr-canvas"></canvas>
+          <view class="qr-hint">好友打开「扫码导入」即可离线载入</view>
+        </view>
+
+        <view class="qr-fallback-box" wx:elif="{{qrTooLarge}}">
+          <view class="qr-fallback-text">课表较长，已生成口令文本，请直接复制分享</view>
+        </view>
+
+        <view class="code-preview">{{transferCode}}</view>
+
+        <view class="result-actions">
+          <view class="action-pill copy-pill" hover-class="hover-dim" bindtap="onCopyCode">复制转递码</view>
+          <view class="action-pill save-pill" wx:if="{{qrVisible}}" hover-class="hover-dim" bindtap="onSaveQrImage">保存二维码</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 导入好友课表 -->
+    <view class="section-title">导入好友课表（仅保留 1 位比对对象）</view>
+    <view class="panel-card">
+      <!-- 当前已导入好友 -->
+      <view class="partner-card" wx:if="{{hasPartner && partnerInfo}}">
+        <view class="partner-head">
+          <view class="partner-name-wrap">
+            <text class="partner-dot"></text>
+            <text class="partner-name">当前比对：{{partnerInfo.nickname}}</text>
+          </view>
+          <view class="clear-partner-btn" hover-class="hover-dim" bindtap="onClearPartner">清空比对</view>
+        </view>
+        <view class="partner-meta">{{partnerInfo.semesterName}} · {{partnerInfo.courseCount}} 条课程 · 开学 {{partnerInfo.startDateText}}</view>
+        <view class="partner-time" wx:if="{{partnerInfo.importedAtText}}">导入于 {{partnerInfo.importedAtText}}（新导入将自动替换）</view>
+      </view>
+
+      <view class="field-block">
+        <view class="field-label">粘贴口令文本（PSKB1:...）</view>
+        <textarea
+          class="code-textarea"
+          value="{{importCode}}"
+          maxlength="-1"
+          placeholder="粘贴好友发来的 PSKB1:... 口令（可直接粘贴整段分享文字）"
+          bindinput="onImportInput"
+        />
+      </view>
+
+      <view class="import-tools-row">
+        <view class="tool-btn" hover-class="hover-dim" bindtap="onReadClipboard">读取剪贴板</view>
+        <view class="tool-btn tool-scan" hover-class="hover-dim" bindtap="onScanImport">扫码导入</view>
+      </view>
+
+      <view class="import-submit-btn" hover-class="hover-dim" bindtap="onImportSubmit">导入并开始比对</view>
+      <view class="privacy-note">所有编码、解析与比对均在本机离线完成，不经过任何服务器</view>
+    </view>
+
+  </view>
+</view>

@@ -14,13 +14,6 @@
 
   <view class="content-card">
     <view class="info-item">
-      <view class="info-label">项目参考</view>
-      <view class="info-text">部分课表解析思路参考开源项目 gdou-shiguang-tools。</view>
-    </view>
-
-    <view class="info-divider"></view>
-
-    <view class="info-item">
       <view class="info-label">数据与隐私</view>
       <view class="info-text">登录仅用于向 gdou 教务系统即时同步个人课表、成绩、考试及空教室信息，不保存账号密码，所有课表与成绩数据仅缓存在本地设备。</view>
     </view>
@@ -44,11 +37,34 @@
 
   <view class="donate-card">
     <view class="info-label">支持开发者</view>
-    <view class="info-text">利用课余时间打磨与维护，保持简洁无广告、不存密码。如果查课表和成绩还顺心，欢迎捐助鼓励一下，金额大小都是心意~</view>
+    <view class="info-text">利用课余时间打磨与维护，承诺不加开屏广告、不存密码。如果日常用着顺手，欢迎看一段激励视频免费支持或随心赞赏鼓励，都是满满心意~</view>
+    <button class="feedback-native-btn support-ad-btn" hover-class="hover-dim" bindtap="onWatchSupportAd">看激励视频免费支持</button>
     <view class="reward-wrap" wx:if="{{canReward}}">
-      <reward theme="transparent" width="{{95}}" />
+      <reward class="reward-comp" theme="transparent" width="{{100}}" />
     </view>
     <view class="reward-fallback" wx:else>当前微信基础库版本暂不支持赞赏组件（需 3.17.5 及以上）</view>
+  </view>
+
+  <view class="content-card ref-card">
+    <view class="info-label">项目参考</view>
+    <view class="ref-list">
+      <view class="ref-item">
+        <view class="ref-title">gdou-shiguang-tools（Apache-2.0）</view>
+        <view class="ref-desc">部分课表、N2154 学期周次与作息时间解析思路参考该开源项目（其上游参考开源项目「拾光课程表 ShiGuangSchedule」）。</view>
+      </view>
+      <view class="ref-item">
+        <view class="ref-title">axios（MIT）</view>
+        <view class="ref-desc">云函数服务端用于发送教务统一认证登录及数据抓取请求。</view>
+      </view>
+      <view class="ref-item">
+        <view class="ref-title">cheerio / miniprogram-automator（MIT）</view>
+        <view class="ref-desc">云函数代码保留可选 cheerio HTML 容错解析分支与离线测试桩（生产依赖已移除）；本地冒烟验收脚本按需调用 miniprogram-automator。</view>
+      </view>
+      <view class="ref-item">
+        <view class="ref-title">界面与排版参考</view>
+        <view class="ref-desc">整体视觉遵循 Material Design 3 规范，周课表与双 GPA 栏排版风格参考 WakeUp 课程表。</view>
+      </view>
+    </view>
   </view>
 
   <view class="footer-note">课表与成绩数据仅缓存在本机，不上传第三方服务器</view>

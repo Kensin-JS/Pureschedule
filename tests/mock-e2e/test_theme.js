@@ -80,10 +80,11 @@ async function run() {
       && def.bgBlur === 2
       && def.bgScrim === 45
       && def.bgOpacity === 100
-      && def.bgScope === 'all',
+      && def.bgScope === 'all'
+      && def.weekAnim === 'light',
     JSON.stringify(def))
 
-  const saved = theme.saveAppearance({ themeId: 'forest-mint', bgType: 'gradient', bgPresetId: 'aurora-mist', bgScrim: 60, bgOpacity: 75, bgScope: 'index' })
+  const saved = theme.saveAppearance({ themeId: 'forest-mint', bgType: 'gradient', bgPresetId: 'aurora-mist', bgScrim: 60, bgOpacity: 75, bgScope: 'index', weekAnim: 'vivid' })
   const reloaded = theme.getAppearance()
   kit.ok('T2.2 saveAppearance / getAppearance 持久化到 appAppearance 键',
     saved.themeId === 'forest-mint'
@@ -93,20 +94,25 @@ async function run() {
       && reloaded.bgScrim === 60
       && reloaded.bgOpacity === 75
       && reloaded.bgScope === 'index'
+      && reloaded.weekAnim === 'vivid'
       && !!wxStub._store[theme.APPEARANCE_KEY]
       && !wxStub._store.localData,
     JSON.stringify(reloaded))
 
   // 边界钳位与非法主题回退
-  const clampedLow = theme.saveAppearance({ themeId: 'non-existent', bgBlur: 99, bgScrim: -5, bgOpacity: 5 })
-  const clampedHigh = theme.saveAppearance({ bgScrim: 120, bgOpacity: 150 })
-  kit.ok('T2.3 非法 themeId 回退 ocean-blue 且 blur/scrim/opacity 钳位到 0..12 / 0..85 / 20..100',
+  const clampedLow = theme.saveAppearance({ themeId: 'non-existent', bgBlur: 99, bgScrim: -5, bgOpacity: 5, weekAnim: 'invalid-mode' })
+  const clampedHigh = theme.saveAppearance({ bgScrim: 120, bgOpacity: 150, weekAnim: 'off' })
+  const offThemeData = theme.buildThemeData('index')
+  kit.ok('T2.3 非法 themeId 回退 ocean-blue、blur/scrim/opacity 钳位且 weekAnim 仅接受 off/light/vivid',
     clampedLow.themeId === 'ocean-blue'
       && clampedLow.bgBlur === 12
       && clampedLow.bgScrim === 0
       && clampedLow.bgOpacity === 20
+      && clampedLow.weekAnim === 'light'
       && clampedHigh.bgScrim === 85
-      && clampedHigh.bgOpacity === 100,
+      && clampedHigh.bgOpacity === 100
+      && clampedHigh.weekAnim === 'off'
+      && offThemeData.weekAnim === 'off',
     JSON.stringify(clampedLow) + ' | ' + JSON.stringify(clampedHigh))
 
   // ── 3. buildThemeData 与作用范围 ──

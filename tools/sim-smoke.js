@@ -149,6 +149,12 @@ async function reLaunch(mp, route) {
   return page;
 }
 
+async function switchTab(mp, route) {
+  const page = await withTimeout(mp.switchTab('/' + route), STEP_TIMEOUT, 'switchTab ' + route);
+  if (!page || !page.path) throw new Error('switchTab 未返回页面：' + route);
+  return page;
+}
+
 // ---------------------------------------------------------------------------
 // 用例
 // ---------------------------------------------------------------------------
@@ -211,6 +217,27 @@ async function testIndexB2() {
   const loginCount = paths.filter((p) => p === 'pages/login/login').length;
   const ok = loginCount <= 1;
   return [ok, 'login 在页面栈中出现 ' + loginCount + ' 次，栈=' + JSON.stringify(paths)];
+}
+
+// b3. 原生 tabBar 切换：today <-> settings <-> index
+async function testTabBar() {
+  const mp = state.mp;
+  const todayPage = await switchTab(mp, 'pages/today/today');
+  await sleep(600);
+  const settingsPage = await switchTab(mp, 'pages/settings/settings');
+  await sleep(600);
+  await withTimeout(mp.switchTab('/pages/index/index'), STEP_TIMEOUT, 'switchTab pages/index/index');
+  await sleep(600);
+  let cur = await withTimeout(mp.currentPage(), STEP_TIMEOUT, 'tabBar.currentPage');
+  if (cur && cur.path === 'pages/login/login') {
+    await withTimeout(mp.navigateBack(), STEP_TIMEOUT, 'tabBar.navigateBack').catch(() => null);
+    await sleep(500);
+    cur = await withTimeout(mp.currentPage(), STEP_TIMEOUT, 'tabBar.currentPage');
+  }
+  const ok = todayPage.path === 'pages/today/today'
+    && settingsPage.path === 'pages/settings/settings'
+    && !!cur && cur.path === 'pages/index/index';
+  return [ok, 'today=' + todayPage.path + ' settings=' + settingsPage.path + ' back=' + (cur && cur.path)];
 }
 
 // c. 三页空态「去登录」：找到 → tap → 跳 login → navigateBack
@@ -316,6 +343,7 @@ async function main() {
     const rest = [
       'b. index 空态入口',
       'b2. index 空态双 reLaunch 不叠加 login',
+      'b3. 原生 tabBar 切换 (today / settings / index)',
       'c. grades 空态入口',
       'c. gxk 空态入口',
       'c. exams 空态入口',
@@ -332,6 +360,9 @@ async function main() {
 
   // b2
   await guard('b2. index 空态双 reLaunch 不叠加 login', testIndexB2);
+
+  // b3
+  await guard('b3. 原生 tabBar 切换 (today / settings / index)', testTabBar);
 
   // c（三个页面）
   await guard('c. grades 空态入口', () => testEmptyGoLogin(state.mp, 'c. grades 空态入口', 'pages/grades/grades'));

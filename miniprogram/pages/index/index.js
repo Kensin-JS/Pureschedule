@@ -7,6 +7,8 @@ const cas = require('../../utils/cas.js')
 var build = require('../../utils/build.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
+var localStore = require('../../utils/local_store.js')
+var scheduleUtil = require('../../utils/schedule_util.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
 var MAX_SECTION = 10
@@ -130,29 +132,55 @@ Page({
     days: [],      // 表头 [{label,date,dateStr,isToday}]
     sections: [],  // 左侧节次列 [{no,t1,t2}]
     dayColumns: [[], [], [], [], [], [], []],
+    freeColumns: [[], [], [], [], [], [], []],
     unschedPractice: [], // 实践课程（实习类）：{name,teacher,totalWeeks,weekText,text}
     unschedOthers: [],   // 其它课程（跨多周等）：{name,teacher,totalWeeks,weeksText,text}
     detail: null,  // 课程详情弹层内容
     detailShow: false,
     hasData: false,
+    hasPartner: false,
+    partnerNickname: '',
+    compareMode: false,
+    highlightFree: true,
+    showV110Guide: false,
+    weekAnim: 'light',
+    gridAnimClass: '',
   },
 
-  onLoad() {
+  onLoad: function () {
     var t = theme.applyPageTheme(this, 'index')
     this._themePalette = (t && t.palette) ? t.palette : PALETTE
     this._renderedThemeId = (t && t.id === 'custom' && t.primary)
       ? ('custom:' + t.primary)
       : ((t && t.id) ? t.id : 'ocean-blue')
-    this.setData({ loggedIn: cas.hasLogin() })
+    var partner = localStore.getPartnerSchedule()
+    var autoEnable = localStore.consumeCompareAutoEnable()
+    var showGuide = !localStore.hasSeenV110Guide()
+    this._partnerSchedule = partner
+    this._lastPartnerSig = this._buildPartnerSig(partner)
+    this.setData({
+      loggedIn: cas.hasLogin(),
+      hasPartner: !!partner,
+      partnerNickname: partner ? (partner.nickname || 'Ta') : '',
+      compareMode: !!(partner && autoEnable),
+      showV110Guide: showGuide,
+    })
     this.loadSchedule()
   },
 
+  _buildPartnerSig: function (partner) {
+    if (!partner) return ''
+    var sem = partner.semester || {}
+    var count = Array.isArray(partner.courses) ? partner.courses.length : 0
+    return (partner.nickname || '') + '|' + (partner.importedAt || '') + '|' + count + '|' + (sem.startDate || '')
+  },
+
   /**
-   * 从登录页返回时自动重载：登录页走云函数同步，成功后 saveLocalData 会自增
-   * sync.getDataVersion()；onLoad 时记下版本，这里比对，变了就重读缓存渲染。
-   * （setStorageSync 不会触发 onLoad，navigateBack 也不会重跑 onLoad）
+   * 从登录页或比对页返回时自动重载：
+   * 1. 先刷新主题、好友课表状态、比对自动开启标记与升级引导气泡；
+   * 2. 再检查 dataVersion 决定是否重读 localData 或仅重绘网格。
    */
-  onShow() {
+  onShow: function () {
     var t = theme.applyPageTheme(this, 'index')
     var nextPal = (t && t.palette) ? t.palette : PALETTE
     var nextId = (t && t.id === 'custom' && t.primary)
@@ -162,15 +190,42 @@ Page({
     this._themePalette = nextPal
     this._renderedThemeId = nextId
 
+    var partner = localStore.getPartnerSchedule()
+    var hasPartner = !!partner
+    var partnerNickname = partner ? (partner.nickname || 'Ta') : ''
+    var nextSig = this._buildPartnerSig(partner)
+    var partnerChanged = this._lastPartnerSig !== undefined && this._lastPartnerSig !== nextSig
+    var autoEnable = localStore.consumeCompareAutoEnable()
+    var nextCompareMode = hasPartner ? (autoEnable ? true : !!this.data.compareMode) : false
+    var compareChanged = partnerChanged
+      || (this.data.hasPartner !== hasPartner)
+      || (this.data.compareMode !== nextCompareMode)
+      || (this.data.partnerNickname !== partnerNickname)
+    this._partnerSchedule = partner
+    this._lastPartnerSig = nextSig
+
+    var guideVisible = !this._v110GuideDismissed && !localStore.hasSeenV110Guide()
+    var statePatch = {}
+    if (this.data.hasPartner !== hasPartner) statePatch.hasPartner = hasPartner
+    if (this.data.partnerNickname !== partnerNickname) statePatch.partnerNickname = partnerNickname
+    if (this.data.compareMode !== nextCompareMode) statePatch.compareMode = nextCompareMode
+    if (this.data.showV110Guide !== guideVisible) statePatch.showV110Guide = guideVisible
+    if (this.data.weekAnim === 'off' && this.data.gridAnimClass) {
+      statePatch.gridAnimClass = ''
+    }
+    if (Object.keys(statePatch).length > 0) {
+      this.setData(statePatch)
+    }
+
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
-      if (themeChanged) this.buildGrid()
+      if (themeChanged || compareChanged) this.buildGrid()
       return
     }
     if (this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadSchedule()
-    } else if (themeChanged) {
+    } else if (themeChanged || compareChanged) {
       this.buildGrid()
     }
   },
@@ -317,20 +372,22 @@ Page({
   },
 
   /** 今天属于第几周（以学期第一天为第1周周一） */
-  weekOfDate(dateStr, startDate, totalWeeks) {
+  weekOfDate: function (dateStr, startDate, totalWeeks) {
     if (!startDate) return 1
-    const start = new Date(startDate + 'T00:00:00')
-    const cur = new Date(dateStr + 'T00:00:00')
-    const diffDays = Math.floor((cur - start) / 86400000)
-    const w = Math.floor(diffDays / 7) + 1
+    var targetStr = (dateStr && typeof dateStr.getFullYear === 'function')
+      ? scheduleUtil.formatLocalDate(dateStr)
+      : String(dateStr || '')
+    if (!targetStr) targetStr = scheduleUtil.formatLocalDate(new Date())
+    var w = scheduleUtil.getRawWeekOfDate(targetStr, startDate)
+    var total = totalWeeks || 19
     if (w < 1) return 1
-    if (w > totalWeeks) return totalWeeks
+    if (w > total) return total
     return w
   },
 
-  buildGrid(startDateArg, coursesArg) {
-    const data = this.raw || {}
-    const week = this.data.activeWeek || 1
+  buildGrid: function (startDateArg, coursesArg, animDir, weekOverride) {
+    var data = this.raw || {}
+    var week = weekOverride || this.data.activeWeek || 1
     // 历史学期无 startDate 时传空串，仍正常渲染周一~周日表头与课程卡（不提前 return）
     var start = (startDateArg !== undefined)
       ? startDateArg
@@ -339,18 +396,26 @@ Page({
       ? coursesArg
       : (Array.isArray(this._activeCourses) ? this._activeCourses : (Array.isArray(data.courses) ? data.courses : []))
 
+    var partner = (this._partnerSchedule !== undefined) ? this._partnerSchedule : localStore.getPartnerSchedule()
+    var isCompare = !!(this.data.compareMode && partner)
+    var partnerSem = (partner && partner.semester) ? partner.semester : {}
+    var partnerStart = partnerSem.startDate || ''
+    var effectiveStart = start || (isCompare ? partnerStart : '')
+
     // 表头：周一~周日 + 日期（无 startDate 时仅显示星期，不高亮今天）
-    const days = []
+    var days = []
     var currentMonth = ''
-    for (var d = 1; d <= 7; d++) {
-      if (start) {
-        var dt = new Date(start + 'T00:00:00')
-        dt.setDate(dt.getDate() + (week - 1) * 7 + (d - 1))
-        if (d === 1) currentMonth = String(dt.getMonth() + 1)
-        var dateStr = fmtDate(dt)
+    var d
+    for (d = 1; d <= 7; d++) {
+      if (effectiveStart && scheduleUtil.parseLocalDate(effectiveStart)) {
+        var dateStr = scheduleUtil.addDays(effectiveStart, (week - 1) * 7 + (d - 1))
+        var dt = scheduleUtil.parseLocalDate(dateStr)
+        if (d === 1 && dt) currentMonth = String(dt.getMonth() + 1)
+        var mm = dt ? pad2(dt.getMonth() + 1) : ''
+        var dd = dt ? pad2(dt.getDate()) : ''
         days.push({
           label: WEEKDAY_HEAD[d - 1],
-          date: pad2(dt.getMonth() + 1) + '/' + pad2(dt.getDate()),
+          date: (mm && dd) ? (mm + '/' + dd) : '',
           dateStr: dateStr,
           isToday: dateStr === this.data.today,
         })
@@ -366,29 +431,29 @@ Page({
 
     // 课程卡（绝对定位，跨节次悬浮；携带详情弹层所需字段）
     var pal = (this._themePalette && this._themePalette.length) ? this._themePalette : PALETTE
-    const cols = [[], [], [], [], [], [], []]
-    const seen = new Set()
-    // courses 为空/缺失时正常渲染空网格，不报错
-    courseList.forEach((c) => {
-      if (!c) return
-      const dayIdx = (c.day || 1) - 1
-      if (dayIdx < 0 || dayIdx > 6) return
-      // 周次过滤 + 数据异常兜底：
-      // 正常数据 c.weeks 是非空数字数组，命中当前周 → active=true（本周卡，正常高亮）。
-      // 兜底：某条课 weeks 缺失/为空数组（云端数据异常）时，不要让它整学期「消失」——
-      //   按「与当前周无关但存在」处理：active=false，课程卡照常渲染（灰显 + [非本周]），
-      //   显示出来比藏起来好，用户至少看得到这门课存在。
-      const hasWeeks = Array.isArray(c.weeks) && c.weeks.length > 0
-      const active = hasWeeks ? c.weeks.indexOf(week) >= 0 : false
+    var meCols = [[], [], [], [], [], [], []]
+    var seen = {}
+    var i
+    for (i = 0; i < courseList.length; i++) {
+      var c = courseList[i]
+      if (!c) continue
+      var dayIdx = (c.day || 1) - 1
+      if (dayIdx < 0 || dayIdx > 6) continue
+      var hasWeeks = Array.isArray(c.weeks) && c.weeks.length > 0
+      var active = hasWeeks ? c.weeks.indexOf(week) >= 0 : false
+      if (isCompare && !active) continue
       var s = c.sectionStart || 1
       var e = c.sectionEnd || s
-      if (s > MAX_SECTION) return
+      if (s > MAX_SECTION) continue
       var visEnd = e > MAX_SECTION ? MAX_SECTION : e
       var key = c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + c.weeksText + '|' + c.location
-      if (seen.has(key)) return
-      seen.add(key)
-      cols[dayIdx].push({
-        key: key,
+      if (seen[key]) continue
+      seen[key] = true
+      meCols[dayIdx].push({
+        key: 'me|' + key,
+        owner: 'me',
+        ownerLabel: '我',
+        half: '',
         name: c.name,
         location: c.location || '',
         teacher: c.teacher || '',
@@ -399,6 +464,7 @@ Page({
         weeksText: c.weeksText || '',
         sectionStart: s,
         sectionEnd: e,
+        visEnd: visEnd,
         dayIdx: dayIdx,
         dayLabel: WEEKDAY_HEAD[dayIdx],
         active: active,
@@ -406,35 +472,168 @@ Page({
         top: (s - 1) * ROW_H,
         height: (visEnd - s + 1) * ROW_H - 4,
       })
-    })
-    // 灰卡(非本周)在下层，本周卡在上层；同层按节次排
-    cols.forEach((arr) => arr.sort((a, b) => (a.active === b.active ? a.top - b.top : a.active ? 1 : -1)))
+    }
 
-    this.setData({ days: days, dayColumns: cols, weekLabel: '第' + week + '周', currentMonth: currentMonth })
+    var cols = [[], [], [], [], [], [], []]
+    var freeColumns = [[], [], [], [], [], [], []]
+
+    if (isCompare) {
+      var pTotalWeeks = partnerSem.totalWeeks || 19
+      var pCourses = Array.isArray(partner.courses) ? partner.courses : []
+      var partnerCols = [[], [], [], [], [], [], []]
+      var seenPartner = {}
+      var pWeekForDay = []
+      for (d = 0; d < 7; d++) {
+        var pw = week
+        if (partnerStart && partnerStart !== start && days[d] && days[d].dateStr) {
+          pw = scheduleUtil.getRawWeekOfDate(days[d].dateStr, partnerStart)
+        }
+        pWeekForDay.push((pw >= 1 && pw <= pTotalWeeks) ? pw : 0)
+      }
+
+      for (i = 0; i < pCourses.length; i++) {
+        var pc = pCourses[i]
+        if (!pc) continue
+        var pDayIdx = (pc.day || 1) - 1
+        if (pDayIdx < 0 || pDayIdx > 6) continue
+        var targetPWeek = pWeekForDay[pDayIdx]
+        if (targetPWeek < 1) continue
+        if (!Array.isArray(pc.weeks) || pc.weeks.indexOf(targetPWeek) < 0) continue
+        var ps = pc.sectionStart || 1
+        var pe = pc.sectionEnd || ps
+        if (ps > MAX_SECTION) continue
+        var pVisEnd = pe > MAX_SECTION ? MAX_SECTION : pe
+        var pKey = (pc.name || '') + '|' + pDayIdx + '|' + ps + '|' + pe + '|' + (pc.weeksText || '') + '|' + (pc.location || '')
+        if (seenPartner[pKey]) continue
+        seenPartner[pKey] = true
+        partnerCols[pDayIdx].push({
+          key: 'partner|' + pKey,
+          owner: 'partner',
+          ownerLabel: 'Ta',
+          ownerName: partner.nickname || 'Ta',
+          half: '',
+          name: pc.name || '',
+          location: pc.location || '',
+          teacher: pc.teacher || '',
+          teacherTitle: '',
+          credit: pc.credit,
+          category: pc.category || '',
+          type: pc.type || '',
+          weeksText: pc.weeksText || '',
+          sectionStart: ps,
+          sectionEnd: pe,
+          visEnd: pVisEnd,
+          dayIdx: pDayIdx,
+          dayLabel: WEEKDAY_HEAD[pDayIdx],
+          active: true,
+          color: scheduleUtil.PARTNER_ACCENT || '#0D9488',
+          top: (ps - 1) * ROW_H,
+          height: (pVisEnd - ps + 1) * ROW_H - 4,
+        })
+      }
+
+      var mi, pi
+      for (d = 0; d < 7; d++) {
+        var mList = meCols[d]
+        var pList = partnerCols[d]
+        for (mi = 0; mi < mList.length; mi++) {
+          var mc = mList[mi]
+          for (pi = 0; pi < pList.length; pi++) {
+            var pItem = pList[pi]
+            if (mc.sectionStart <= pItem.visEnd && pItem.sectionStart <= mc.visEnd) {
+              mc.half = 'left'
+              pItem.half = 'right'
+            }
+          }
+        }
+        cols[d] = mList.concat(pList)
+        cols[d].sort(function (a, b) {
+          if (a.top !== b.top) return a.top - b.top
+          return a.owner === b.owner ? 0 : (a.owner === 'me' ? -1 : 1)
+        })
+      }
+
+      if (this.data.highlightFree) {
+        var terms = this._terms || []
+        var activeTerm = terms[this.data.activeTermIndex || 0] || {}
+        var myScheduleTerm = this.data.hasData ? {
+          startDate: start,
+          totalWeeks: activeTerm.totalWeeks || this.data.totalWeeks || 19,
+          sectionTimes: (data && data.sectionTimes) || build.SECTION_TIMES,
+          courses: courseList,
+        } : null
+        freeColumns = scheduleUtil.computeWeekSharedFreeSlots({
+          weekDays: days,
+          mySchedule: myScheduleTerm,
+          partnerSchedule: partner,
+          rowH: ROW_H,
+          myWeek: (!myScheduleTerm || !start) ? week : undefined,
+          partnerWeek: partnerStart ? undefined : week,
+        })
+      }
+    } else {
+      for (d = 0; d < 7; d++) {
+        cols[d] = meCols[d]
+        // 灰卡(非本周)在下层，本周卡在上层；同层按节次排
+        cols[d].sort(function (a, b) {
+          return a.active === b.active ? (a.top - b.top) : (a.active ? 1 : -1)
+        })
+      }
+    }
+
+    var patch = {
+      days: days,
+      dayColumns: cols,
+      freeColumns: freeColumns,
+      weekLabel: '第' + week + '周',
+      currentMonth: currentMonth,
+      gridAnimClass: animDir ? this._nextAnimClass(animDir) : '',
+    }
+    if (weekOverride !== undefined) {
+      patch.activeWeek = week
+    }
+    this.setData(patch)
+  },
+
+  _nextAnimClass(dir) {
+    var mode = this.data.weekAnim || 'light'
+    if (!dir || mode === 'off') return ''
+    var level = mode === 'vivid' ? 'vivid' : 'light'
+    this._animTick = (this._animTick || 0) + 1
+    var suffix = (this._animTick % 2 === 0) ? 'a' : 'b'
+    if (dir === 'next') return 'anim-' + level + '-next-' + suffix
+    if (dir === 'prev') return 'anim-' + level + '-prev-' + suffix
+    if (dir === 'edge-next') return 'anim-' + level + '-edge-next-' + suffix
+    if (dir === 'edge-prev') return 'anim-' + level + '-edge-prev-' + suffix
+    return ''
+  },
+
+  switchWeek(targetWeek, withAnim) {
+    var total = this.data.totalWeeks || 19
+    var prev = this.data.activeWeek || 1
+    var next = Math.max(1, Math.min(total, targetWeek))
+    if (next === prev) return false
+    var dir = withAnim ? (next > prev ? 'next' : 'prev') : ''
+    this.buildGrid(undefined, undefined, dir, next)
+    return true
   },
 
   onWeekPick(e) {
-    const w = (parseInt(e.detail.value, 10) || 0) + 1
-    this.setData({ activeWeek: w })
-    this.buildGrid()
+    var w = (parseInt(e.detail.value, 10) || 0) + 1
+    this.switchWeek(w, true)
   },
 
   onWeekMinus() {
-    const w = Math.max(1, this.data.activeWeek - 1)
-    this.setData({ activeWeek: w })
-    this.buildGrid()
+    this.switchWeek((this.data.activeWeek || 1) - 1, true)
   },
 
   onWeekPlus() {
-    const w = Math.min(this.data.totalWeeks, this.data.activeWeek + 1)
-    this.setData({ activeWeek: w })
-    this.buildGrid()
+    this.switchWeek((this.data.activeWeek || 1) + 1, true)
   },
 
   onBackToday() {
-    if (this.data.actualWeek > 0 && this.data.activeWeek !== this.data.actualWeek) {
-      this.setData({ activeWeek: this.data.actualWeek })
-      this.buildGrid()
+    if (this.data.actualWeek > 0) {
+      this.switchWeek(this.data.actualWeek, true)
     }
   },
 
@@ -446,6 +645,11 @@ Page({
     this._touchStartY = t.clientY
   },
 
+  onTimetableTouchCancel() {
+    this._touchStartX = undefined
+    this._touchStartY = undefined
+  },
+
   onTimetableTouchEnd(e) {
     var t = e && e.changedTouches && e.changedTouches[0]
     if (!t || this._touchStartX === undefined) return
@@ -453,15 +657,19 @@ Page({
     var dy = t.clientY - this._touchStartY
     this._touchStartX = undefined
     this._touchStartY = undefined
-    if (Math.abs(dx) < 60 || Math.abs(dx) <= Math.abs(dy) * 1.5) return
+    if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy) * 1.5) return
     if (dx < 0) {
       if (this.data.activeWeek >= this.data.totalWeeks) {
+        var edgeNextCls = this._nextAnimClass('edge-next')
+        if (edgeNextCls) this.setData({ gridAnimClass: edgeNextCls })
         wx.showToast({ title: '已是最后一周', icon: 'none' })
         return
       }
       this.onWeekPlus()
     } else {
       if (this.data.activeWeek <= 1) {
+        var edgePrevCls = this._nextAnimClass('edge-prev')
+        if (edgePrevCls) this.setData({ gridAnimClass: edgePrevCls })
         wx.showToast({ title: '已是第1周', icon: 'none' })
         return
       }
@@ -532,18 +740,86 @@ Page({
     })
   },
 
+  // ── 双人课表比对与升级引导 ──
+  _getCurrentTermKey: function () {
+    var terms = this._terms || []
+    var idx = this.data.activeTermIndex || 0
+    var term = terms[idx] || terms[0]
+    if (term && term.key) return term.key
+    if (term && term.yearText && term.term) return term.yearText + '-' + term.term
+    return ''
+  },
+
+  onGoCompare: function () {
+    var key = this._getCurrentTermKey()
+    var url = key ? ('/pages/compare/compare?termKey=' + encodeURIComponent(key)) : '/pages/compare/compare'
+    wx.navigateTo({
+      url: url,
+      fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+    })
+  },
+
+  onToggleCompare: function () {
+    var that = this
+    var partner = localStore.getPartnerSchedule()
+    if (!partner) {
+      wx.showModal({
+        title: '双人课表比对',
+        content: '暂未导入好友课表，前往比对页扫码或粘贴转递码即可离线查看共同空闲时段。',
+        confirmText: '去导入',
+        cancelText: '取消',
+        success: function (res) {
+          if (res && res.confirm) {
+            that.onGoCompare()
+          }
+        },
+        fail: function () {
+          that.onGoCompare()
+        },
+      })
+      return
+    }
+    this._partnerSchedule = partner
+    this._lastPartnerSig = this._buildPartnerSig(partner)
+    var nextMode = !this.data.compareMode
+    this.setData({
+      hasPartner: true,
+      partnerNickname: partner.nickname || 'Ta',
+      compareMode: nextMode,
+    })
+    this.buildGrid()
+  },
+
+  onToggleHighlightFree: function () {
+    this.setData({ highlightFree: !this.data.highlightFree })
+    this.buildGrid()
+  },
+
+  onExitCompare: function () {
+    this.setData({ compareMode: false })
+    this.buildGrid()
+  },
+
+  onDismissV110Guide: function () {
+    this._v110GuideDismissed = true
+    localStore.markV110GuideShown()
+    if (this.data.showV110Guide) {
+      this.setData({ showV110Guide: false })
+    }
+  },
+
   // ── 同步课表：小程序内登录教务直抓（未登录引导去登录页）──
-  onSyncSchedule() {
+  onSyncSchedule: function () {
     var that = this
     // runSyncFlow 在用户取消/失败时 reject，这里兜底吞掉避免未处理的 Promise 拒绝
     sync.runSyncFlow(this, '课表', function () { that.loadSchedule() }).catch(function () {})
   },
 
-  // ── 设置页入口 ──
-  onOpenSettings() {
-    wx.navigateTo({
+  // ── 设置页入口（tabBar 页面必须使用 switchTab）──
+  onOpenSettings: function () {
+    wx.switchTab({
       url: '/pages/settings/settings',
-      fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+      fail: function () { wx.showToast({ title: '请点底部设置页签', icon: 'none' }) },
     })
   },
 

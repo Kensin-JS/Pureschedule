@@ -68,6 +68,9 @@ const state = {
   jwBusyOnce: false,
   casLandingPersonalInfoCookie: false,
   submit502Remain: 0,
+  jwHomeOkHtml: false,
+  jwHomeTimeoutAll: false,
+  probeOverride: null,
 }
 
 const origRequest = axiosStub.request
@@ -148,6 +151,18 @@ axiosStub.request = function (config) {
       'set-cookie': ['WFWSESSID=MOCKWFWSESS456; Path=/; HttpOnly'],
     }))
   }
+  if (method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(url) && state.jwHomeTimeoutAll) {
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: 0,
+      timeout: cfg.timeout,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: '',
+    })
+    return Promise.reject({ code: 'ECONNABORTED', message: 'timeout of ' + cfg.timeout + 'ms exceeded' })
+  }
   if (method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(url) && state.jwBusyOnce) {
     state.jwBusyOnce = false
     axiosStub.__reqLog.push({
@@ -161,6 +176,31 @@ axiosStub.request = function (config) {
     return Promise.resolve(mkRes(200, '<html><head><title>无法访问目标服务器</title></head><body>教务或统一认证系统短暂繁忙</body></html>', {
       'content-type': 'text/html;charset=UTF-8',
     }))
+  }
+  if (method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(url) && state.jwHomeOkHtml) {
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: 200,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: '',
+    })
+    return Promise.resolve(mkRes(200, '<html><head><title>教学管理信息服务平台</title></head><body><div>功能菜单 选课</div></body></html>', {
+      'content-type': 'text/html;charset=UTF-8',
+    }))
+  }
+  if (method === 'POST' && url.indexOf('/xkcx/xkmdcx_cxXkmdcxIndex.html') >= 0 && state.probeOverride) {
+    const resObj = typeof state.probeOverride === 'function' ? state.probeOverride(cfg) : state.probeOverride
+    axiosStub.__reqLog.push({
+      method: method,
+      url: url,
+      status: resObj.status,
+      referer: (cfg.headers && (cfg.headers.Referer || cfg.headers.referer)) || '',
+      cookieHeader: (cfg.headers && (cfg.headers.Cookie || cfg.headers.cookie)) || '',
+      body: typeof cfg.data === 'string' ? cfg.data : '',
+    })
+    return Promise.resolve(resObj)
   }
   return origRequest(cfg)
 }
@@ -179,6 +219,9 @@ function reset() {
   state.jwBusyOnce = false
   state.casLandingPersonalInfoCookie = false
   state.submit502Remain = 0
+  state.jwHomeOkHtml = false
+  state.jwHomeTimeoutAll = false
+  state.probeOverride = null
 }
 
 async function run() {
@@ -477,6 +520,125 @@ async function run() {
   kit.ok('M18.3 reAuthSubmit 共尝试 3 次即停止（1 次首试 + 2 次重试）',
     dynamicSubmits18.length === 3 && dynamicSubmits18.every(function (e) { return e.status === 502 }),
     'statuses=' + JSON.stringify(dynamicSubmits18.map(function (e) { return e.status })))
+
+  // ── 场景 19：JW_HOME 200 但探针 302 重定向 -> 不误判 jwBlocked，且 diag 记录 probeStatus/probeLocation 与真实 sentCookies ──
+  reset()
+  state.mode = 'reauth4'
+  const r19p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwHomeOkHtml = true
+  state.probeOverride = mkRes(302, '', {
+    location: 'https://wfw.gdou.edu.cn/xtgl/dl_loginForward.html?ticket=ST-FAKE-123',
+    'set-cookie': ['ADCCookie-47873-sg_210.38.137.108=FAKEADC12345; Path=/'],
+  })
+  const r19 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r19p.data && r19p.data.mfaTicket, trustDevice: false,
+  })
+  const d19 = (r19.data && r19.data.diag) || {}
+  kit.ok('M19.1 探针 302 -> code===-1 且不误判 jwBlocked',
+    r19.code === -1 && !d19.jwBlocked && /探针 HTTP 302/.test(r19.msg || '') && !/评教/.test(r19.msg || ''),
+    'msg=' + JSON.stringify(r19.msg) + ' jwBlocked=' + d19.jwBlocked)
+  kit.ok('M19.2 diag 记录 probeStatus===302 与脱敏 probeLocation',
+    d19.probeStatus === 302 && d19.probeLocation === 'https://wfw.gdou.edu.cn/xtgl/dl_loginForward.html',
+    'probe=' + JSON.stringify({ probeStatus: d19.probeStatus, probeLocation: d19.probeLocation }))
+  kit.ok('M19.3 jwSentCookieNames 为发送前快照，不含仅由 setCookieOnPost 收到的 ADCCookie',
+    Array.isArray(d19.jwSentCookieNames) && d19.jwSentCookieNames.indexOf('ADCCookie-47873-sg_210.38.137.108') < 0,
+    'sent=' + JSON.stringify(d19.jwSentCookieNames))
+
+  // ── 场景 20：JW_HOME 200 且探针返回 200 非 JSON HTML -> jwBlocked=true，且 probeHead 脱敏学号与姓名 ──
+  reset()
+  state.mode = 'reauth4'
+  const r20p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwHomeOkHtml = true
+  state.probeOverride = mkRes(200, '<html><head><title>提示</title></head><body><div>测试同学 202600000000 当前不可访问</div></body></html>', {
+    'content-type': 'text/html;charset=UTF-8',
+  })
+  const r20 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r20p.data && r20p.data.mfaTicket, trustDevice: false,
+  })
+  const d20 = (r20.data && r20.data.diag) || {}
+  kit.ok('M20.1 探针 200 非 JSON HTML -> jwBlocked===true 且 diag.probeStatus===200',
+    r20.code === -1 && d20.jwBlocked === true && d20.probeStatus === 200 && d20.probeTitle === '提示',
+    'diag=' + JSON.stringify({ jwBlocked: d20.jwBlocked, probeStatus: d20.probeStatus, probeTitle: d20.probeTitle }))
+  kit.ok('M20.2 diag.probeHead 脱敏「测试同学」与 12 位学号',
+    typeof d20.probeHead === 'string' && d20.probeHead.indexOf('测试同学') < 0 && d20.probeHead.indexOf('***同学') >= 0 && d20.probeHead.indexOf('202600000000') < 0,
+    'probeHead=' + JSON.stringify(d20.probeHead))
+
+  // ── 场景 21：JW_HOME 全超时 -> 首试放宽至 18s、重试 10s，且跳过探针直接返回超时提示 ──
+  reset()
+  state.mode = 'reauth4'
+  const r21p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwHomeTimeoutAll = true
+  const logBefore21 = axiosStub.__reqLog.length
+  const r21 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r21p.data && r21p.data.mfaTicket, trustDevice: false,
+  })
+  const slice21 = axiosStub.__reqLog.slice(logBefore21)
+  const jwCalls21 = slice21.filter(function (e) { return e.method === 'GET' && /\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(e.url) })
+  const probeCalls21 = slice21.filter(function (e) { return e.url.indexOf('/xkcx/xkmdcx_cxXkmdcxIndex.html') >= 0 })
+  const d21 = (r21.data && r21.data.diag) || {}
+  kit.ok('M21.1 JW_HOME 全超时 -> code===-1 且提示教务响应超时',
+    r21.code === -1 && /二次认证已通过，但教务系统当前响应超时/.test(r21.msg || '') && !d21.jwBlocked,
+    'msg=' + JSON.stringify(r21.msg))
+  kit.ok('M21.2 JW_HOME 首试超时 18s、重试超时 10s（共 3 次）',
+    jwCalls21.length === 3 && jwCalls21[0].timeout === 18000 && jwCalls21[1].timeout === 10000 && jwCalls21[2].timeout === 10000,
+    'timeouts=' + JSON.stringify(jwCalls21.map(function (e) { return e.timeout })))
+  kit.ok('M21.3 landing 为空时跳过探针（probeSkipped===true 且未发 xkmdcx POST）',
+    d21.probeSkipped === true && probeCalls21.length === 0 && d21.jwTimedOut === true && d21.jwRetryCount === 2,
+    'diag=' + JSON.stringify({ probeSkipped: d21.probeSkipped, probeCalls: probeCalls21.length, jwTimedOut: d21.jwTimedOut, jwRetryCount: d21.jwRetryCount }))
+
+  // ── 场景 22：首次探针 901 -> 自动补走 dl_loginForward.html 后重探成功 -> code===0，且仍 901 时带 cookieLen/recoveryTrace ──
+  reset()
+  state.mode = 'reauth4'
+  const r22p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwHomeOkHtml = true
+  let dlForwardVisited22 = false
+  const prevProbeFn = state.probeOverride
+  state.probeOverride = function (cfg) {
+    if (!dlForwardVisited22) {
+      return mkRes(901, '', { 'content-type': 'text/html; charset=utf-8' })
+    }
+    return origRequest(cfg)
+  }
+  const origReq22 = axiosStub.request
+  axiosStub.request = function (cfg) {
+    if (cfg && String(cfg.url || '').indexOf('/xtgl/dl_loginForward.html') >= 0) {
+      dlForwardVisited22 = true
+      return Promise.resolve(mkRes(200, '<html><title>教学管理信息服务平台</title></html>', {
+        'content-type': 'text/html;charset=UTF-8',
+        'set-cookie': ['urlss="https://jw.gdou.edu.cn/"; Path=/', 'urlss_jw="https://jw.gdou.edu.cn/"; Path=/'],
+      }))
+    }
+    return origReq22(cfg)
+  }
+  const r22 = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r22p.data && r22p.data.mfaTicket, trustDevice: false,
+  })
+  axiosStub.request = origReq22
+  state.probeOverride = prevProbeFn
+  kit.ok('M22.1 首次探针 901 后经 dl_loginForward.html 自愈重探成功 -> code===0',
+    r22.code === 0 && dlForwardVisited22,
+    'code=' + r22.code + ' msg=' + JSON.stringify(r22.msg) + ' dlForward=' + dlForwardVisited22)
+
+  // 22b：恢复也仍 901 时，diag 含 probeSentCookieMeta（只有 name/len/path，无值）与 recoveryTrace
+  reset()
+  state.mode = 'reauth4'
+  const r22bp = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  state.jwHomeOkHtml = true
+  state.probeOverride = mkRes(901, '', { 'content-type': 'text/html; charset=utf-8' })
+  const r22b = await cf.main({
+    action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+    mfaCode: '123456', mfaTicket: r22bp.data && r22bp.data.mfaTicket, trustDevice: false,
+  })
+  const d22b = (r22b.data && r22b.data.diag) || {}
+  kit.ok('M22.2 恢复失败时 diag 含 probeSentCookieMeta 与 recoveryTrace',
+    r22b.code === -1
+      && Array.isArray(d22b.probeSentCookieMeta) && d22b.probeSentCookieMeta.every(function (m) { return typeof m.name === 'string' && typeof m.len === 'number' && !('value' in m) })
+      && Array.isArray(d22b.recoveryTrace) && d22b.recoveryTrace.length >= 1,
+    'diagKeys=' + JSON.stringify(Object.keys(d22b)))
 
   reset()
   kit.finish('测试 MFA 二次认证登录')

@@ -70,6 +70,8 @@ const JW_BASE = WFW + '/https://jw.gdou.edu.cn'
 // 教务 jw 首页（经 wfw 代理）。CAS 流程从不访问它，但网关会在这一次 GET 下发数据端点必需的
 // 路由 cookie（urlss / urlss_jw / route / JSESSIONID）。缺这一跳，数据端点会返回 901。
 const JW_HOME = JW_BASE + '/'
+const JW_DL_FORWARD = JW_BASE + '/xtgl/dl_loginForward.html?language='
+const CAS_SERVICE_JW = CAS_LOGIN_POST + '?service=' + encodeURIComponent(JW_HOME)
 
 const ENDPOINTS = {
   // 成绩（约 70 条 / 4 学期）
@@ -107,7 +109,8 @@ const CUR_ELECTIVES_BODY = TERM_BODY + '&kzlx=ck&queryModel.showCount=1000&query
 const TIMEOUT = 10000 // 单请求 10s（登录链路之外的落地 GET、数据端点等常规一跳）
 const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码接口偶发超过 10s，给到 20s
 const LOGIN_TIMEOUT = 20000 // 登录链路两跳（GET 登录页 / POST 登录）：腾讯云出口到教务 CAS 偶发 >10s（实测 11.2s），给到 20s
-const JW_HOME_TIMEOUT = 12000 // 教务首页单次超时 12s（便于总预算内最多尝试 3 次）
+const JW_HOME_FIRST_TIMEOUT = 18000 // 教务首页首试 18s（覆盖腾讯云出口到正方首页偶发 >12s 慢响应，一跳拿下）
+const JW_HOME_TIMEOUT = 10000 // 教务首页重试单次超时 10s（避免连吃 3×12s 逼近总预算）
 const JW_HOME_MAX_RETRIES = 2 // 教务首页最多重试 2 次（首试 + 2 次重试）
 const MFA_FORM_MAX_RETRIES = 2 // 认证表单 POST（发码/提交）遇 5xx/网关繁忙/瞬断最多重试 2 次（首试 + 2 次重试）
 const JW_RETRY_DELAY_MS = Math.max(0, parseInt(process.env.KB_JW_RETRY_DELAY_MS || '1500', 10) || 0)
@@ -130,6 +133,7 @@ function createBudget(totalMs) {
   return {
     startedAt: startedAt,
     elapsed: function () { return Date.now() - startedAt },
+    remaining: function () { return Math.max(0, totalMs - (Date.now() - startedAt)) },
     check: function () {
       if (Date.now() - startedAt > totalMs) {
         throw new Error('同步超时，请稍后重试')
@@ -351,6 +355,11 @@ function createJar() {
       })
       return seen
     },
+    metaFor: function (reqUrl) {
+      return matchedEntries(reqUrl).map(function (e) {
+        return { name: e.name, len: String(e.value == null ? '' : e.value).length, path: e.path }
+      })
+    },
     toObject: function () {
       const o = {}
       allEntries().forEach(function (e) { o[e.name] = e.value })
@@ -533,7 +542,7 @@ async function enterJwHome(jar, budget) {
   let timedOut = false
   for (let attempt = 0; attempt <= JW_HOME_MAX_RETRIES; attempt++) {
     if (attempt > 0) {
-      if (budget && budget.elapsed() >= 36000) break
+      if (budget && budget.remaining() < 12000) break
       retried = true
       retryCount = attempt
       if (JW_RETRY_DELAY_MS > 0) {
@@ -541,8 +550,12 @@ async function enterJwHome(jar, budget) {
       }
       if (budget) budget.check()
     }
+    const baseTimeout = attempt === 0 ? JW_HOME_FIRST_TIMEOUT : JW_HOME_TIMEOUT
+    const reqTimeout = budget
+      ? Math.min(baseTimeout, Math.max(3000, budget.remaining() - 4000))
+      : baseTimeout
     try {
-      res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, JW_HOME_TIMEOUT)
+      res = await getPage(JW_HOME, jar, { Referer: WFW_REFERER }, budget, reqTimeout)
     } catch (e) {
       res = null
       const msg = String((e && e.message) || '')
@@ -1163,42 +1176,20 @@ async function submitMfaCode(jar, page, code, trustDevice, budget, opts) {
   } catch (e) {
     console.warn('[getSchedule] 二次认证后 CAS 落地 GET 失败：' + ((e && e.message) || ''))
   }
-  const jwStep = await enterJwHome(jar, budget)
-  const landing = jwStep.landing
-  const probe = await probeSession(jar, budget, landing && landing.data, landing ? landing.url : '', opts)
-  if (probe.ok && !probe.fallback) {
-    // 探针 200：会话已建立，且已拿到选课记录 payload，直接透传给 fetchAndBuild 复用
-    return { ok: true, jar: jar, schedulePayload: probe.payload }
-  }
-  if (probe.ok && probe.fallback) {
-    // 探针 5xx：不足以判定会话无效，放行，由 fetchAndBuild 呈现真实错误
-    return { ok: true, jar: jar }
-  }
-  // 探针未建立会话（901/302/403 等）：不再「以后续数据端点为准」硬走，直接判失败并带诊断
-  const diag = Object.assign({}, probe.diag, {
+  const verified = await verifyJwSession(jar, budget, opts, true, {
     casLandingStatus: casLanding ? casLanding.status : 0,
     casLandingUrl: sanitizeDiagUrl(casLanding ? casLanding.url : ''),
     casLandingTrail: casLanding ? casLanding.cookieTrail : [],
     casLandingHops: casLanding ? casLanding.hopTrail : [],
-    jwLandingStatus: landing ? landing.status : 0,
-    jwLandingTrail: landing ? landing.cookieTrail : [],
-    jwLandingHops: landing ? landing.hopTrail : [],
-    jwRetried: !!jwStep.retried,
-    jwRetryCount: jwStep.retryCount || 0,
-    jwTimedOut: !!jwStep.timedOut,
-    jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
   })
-  if (jwStep.retried) {
-    diag.jwFirstHops = jwStep.firstHops || []
+  if (verified.ok) {
+    return { ok: true, jar: jar, schedulePayload: verified.schedulePayload }
   }
-  console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
-  const failInfo = resolveProbeFailMessage(landing, probe.status, true)
-  if (failInfo.blocked) diag.jwBlocked = true
   return {
     ok: false,
     jar: jar,
-    msg: failInfo.msg,
-    diag: diag,
+    msg: verified.msg,
+    diag: verified.diag,
   }
 }
 
@@ -1306,23 +1297,48 @@ function restoreJar(cookies, cookieEntries) {
  * 只保留结构特征与脱敏后的可见文本，绝不带 cookie 值/学号/姓名/密码。
  * landingUrl：落地页 URL（截断 120 字符；query 里的 ticket/ST/TGT 值先脱敏再落诊断）。
  */
-function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
-  const src = String(body || '')
-  let title = ''
-  const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(src)
-  if (tm) title = tm[1].replace(/\s+/g, ' ').trim()
-  let visibleHead = src
+function extractHtmlTitle(html) {
+  const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(String(html || ''))
+  return tm ? tm[1].replace(/\s+/g, ' ').trim() : ''
+}
+
+function sanitizeVisibleText(html, maxLen) {
+  const src = String(html || '')
+  let text = src
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 200)
+  if (maxLen > 0) text = text.slice(0, maxLen)
   // 「你好，xx」/「xx同学」/「欢迎xx」脱敏，避免把用户姓名带进诊断
-  visibleHead = visibleHead
+  return text
     .replace(/你好[，,：:\s]*[^，,。！？；:\s]*/g, '你好，***')
     .replace(/[^\s，,。！？；:：]{1,8}同学/g, '***同学')
     .replace(/欢迎[您你]?[，,：:\s]*[^\s，,。！？；:：]{1,8}/g, '欢迎***')
+}
+
+function maskDiagSnippet(text) {
+  return String(text || '')
+    .replace(/("(?:xh|xm|xh_id|sjhm|zjhm|userName|username|idNo)"\s*:\s*")[^"]*"/gi, '$1***"')
+    .replace(/\b\d{10,12}\b/g, '***')
+}
+
+function extractLandingScriptHint(html) {
+  const src = String(html || '')
+  const hits = []
+  const re = /(?:dl_loginForward|index_initMenu|zfiotlogin|login_slogin|window\.location|location\.href|location\.replace)[^;\r\n]{0,120}/gi
+  let m
+  while ((m = re.exec(src)) !== null && hits.length < 4) {
+    hits.push(maskDiagSnippet(m[0].replace(/\s+/g, ' ').trim()))
+  }
+  return hits.join(' | ').slice(0, 220)
+}
+
+function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
+  const src = String(body || '')
+  const title = extractHtmlTitle(src)
+  const visibleHead = sanitizeVisibleText(src, 200)
   return {
     len: src.length,
     title: title,
@@ -1338,6 +1354,27 @@ function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
       : '',
     setCookieOnPost: setCookieNames || [],
   }
+}
+
+/** 合并 probeSession 与 enterJwHome 的诊断字段（不带账号/密码/cookie 值） */
+function buildProbeFailDiag(probe, jwStep, jar, extra) {
+  const landing = jwStep ? jwStep.landing : null
+  const sentNames = (probe && Array.isArray(probe.sentCookieNames))
+    ? probe.sentCookieNames
+    : (jar ? jar.namesFor(ENDPOINTS.electives) : [])
+  const diag = Object.assign({}, probe && probe.diag ? probe.diag : {}, extra || {}, {
+    jwLandingStatus: landing ? landing.status : 0,
+    jwLandingTrail: landing ? landing.cookieTrail : [],
+    jwLandingHops: landing ? landing.hopTrail : [],
+    jwRetried: !!(jwStep && jwStep.retried),
+    jwRetryCount: (jwStep && jwStep.retryCount) || 0,
+    jwTimedOut: !!(jwStep && jwStep.timedOut),
+    jwSentCookieNames: sentNames,
+  })
+  if (jwStep && jwStep.retried) {
+    diag.jwFirstHops = jwStep.firstHops || []
+  }
+  return diag
 }
 
 /**
@@ -1365,8 +1402,14 @@ function detectJwBlockMessage(html) {
 }
 
 /** 按优先级生成探针失败时的用户提示文案 */
-function resolveProbeFailMessage(landing, probeStatus, isMfa) {
-  const blockedMsg = detectJwBlockMessage(landing && landing.data)
+function resolveProbeFailMessage(landing, probeOrStatus, isMfa) {
+  const probe = (probeOrStatus && typeof probeOrStatus === 'object')
+    ? probeOrStatus
+    : { status: probeOrStatus, location: '', text: '' }
+  const probeStatus = Number(probe.status || 0)
+  const probeText = String(probe.text || '')
+  const probeLocation = String(probe.location || '')
+  const blockedMsg = detectJwBlockMessage(landing && landing.data) || detectJwBlockMessage(probeText)
   if (blockedMsg) return { msg: blockedMsg, blocked: true }
   if (!landing) {
     return {
@@ -1376,10 +1419,12 @@ function resolveProbeFailMessage(landing, probeStatus, isMfa) {
       blocked: false,
     }
   }
-  if (landing.status === 200 && /教学管理信息服务平台/.test(String(landing.data || ''))) {
+  if (probeStatus === 0) {
     return {
-      msg: '已登录教务，但教务系统拦截了数据访问（可能有待确认通知或未完成评教），请先在浏览器登录教务系统查看后再试',
-      blocked: true,
+      msg: isMfa
+        ? '二次认证已通过，但教务数据接口响应超时，请稍后重试'
+        : '登录已通过，但教务数据接口响应超时，请稍后重试',
+      blocked: false,
     }
   }
   if (landing.data && looksLikeLoginForm(landing.data)) {
@@ -1388,10 +1433,25 @@ function resolveProbeFailMessage(landing, probeStatus, isMfa) {
       blocked: false,
     }
   }
+  if (probeText && looksLikeLoginForm(probeText)) {
+    return {
+      msg: isMfa
+        ? '二次认证已通过，但教务数据接口未建立有效会话（返回登录页），请稍后重试'
+        : '登录后教务数据接口未建立有效会话（返回登录页），请稍后重试',
+      blocked: false,
+    }
+  }
+  if (probeStatus === 200 && landing.status === 200 && /教学管理信息服务平台/.test(String(landing.data || ''))) {
+    return {
+      msg: '已登录教务，但教务系统拦截了数据访问（返回非 JSON 页面，可能有待确认通知或未完成评教），请先在浏览器登录教务系统查看后再试',
+      blocked: true,
+    }
+  }
+  const locHint = probeLocation ? (' -> ' + probeLocation.slice(0, 60)) : ''
   return {
     msg: isMfa
-      ? '二次认证已通过但未能建立会话（探针 HTTP ' + probeStatus + '）'
-      : '登录后未能建立会话（探针 HTTP ' + probeStatus + '）',
+      ? '二次认证已通过但未能建立会话（探针 HTTP ' + probeStatus + locHint + '）'
+      : '登录后未能建立会话（探针 HTTP ' + probeStatus + locHint + '）',
     blocked: false,
   }
 }
@@ -1404,13 +1464,19 @@ function resolveProbeFailMessage(landing, probeStatus, isMfa) {
  * 返回：
  *   真成功          { ok:true, payload, status }
  *   服务端异常(5xx) { ok:true, fallback:true, status } —— 不足以判定会话无效，交由抓取阶段呈现真实错误
- *   会话未建立      { ok:false, status, diag }
+ *   会话未建立      { ok:false, status, location, text, sentCookieNames, diag }
  */
 async function probeSession(jar, budget, landingBody, landingUrl, opts) {
   if (budget) budget.check()
   let status = 0
   let payload = null
   let setCookieNames = []
+  let probeText = ''
+  let probeLocation = ''
+  let probeContentType = ''
+  let probeError = ''
+  const sentCookieNames = jar ? jar.namesFor(ENDPOINTS.electives) : []
+  const sentCookieMeta = (jar && typeof jar.metaFor === 'function') ? jar.metaFor(ENDPOINTS.electives) : []
   const probeBody = (opts && opts.scope === 'current') ? CUR_ELECTIVES_BODY : ELECTIVES_BODY
   try {
     const res = await axios.request({
@@ -1433,6 +1499,8 @@ async function probeSession(jar, budget, landingBody, landingUrl, opts) {
       },
     })
     status = res.status
+    probeLocation = sanitizeDiagUrl((res.headers && res.headers.location) || '')
+    probeContentType = String((res.headers && res.headers['content-type']) || '').slice(0, 80)
     const sc = res.headers && res.headers['set-cookie']
     if (sc) {
       if (jar && typeof jar.update === 'function') jar.update(sc)
@@ -1448,19 +1516,136 @@ async function probeSession(jar, budget, landingBody, landingUrl, opts) {
         })
       })
     }
-    if (status === 200) {
-      const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || '')
-      if (!looksLikeLoginForm(text)) payload = parseJsonBody(text)
+    probeText = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || '')
+    if (status === 200 && !looksLikeLoginForm(probeText)) {
+      payload = parseJsonBody(probeText)
     }
   } catch (e) {
     status = 0 // 探针请求自身失败（超时/网络）：只用于判定，不抛错
+    probeError = String((e && (e.code || e.message)) || 'request_error').slice(0, 80)
   }
   if (budget) budget.check()
   if (status === 200 && payload) return { ok: true, payload: payload, status: status }
   // 仅真正的 HTTP 5xx 判为「探针无法定论」：901/302/403 等虽数值可能大于 500，
   // 但都属于会话未建立，必须判失败。
   if (status >= 500 && status <= 599) return { ok: true, fallback: true, status: status }
-  return { ok: false, status: status, diag: buildLandingDiag(landingBody, jar, setCookieNames, landingUrl) }
+  const probeDiag = Object.assign(
+    buildLandingDiag(landingBody, jar, setCookieNames, landingUrl),
+    {
+      probeStatus: status,
+      probeLocation: probeLocation,
+      probeContentType: probeContentType,
+      probeLen: probeText.length,
+      probeTitle: extractHtmlTitle(probeText),
+      probeHead: maskDiagSnippet(sanitizeVisibleText(probeText, 200)),
+      probeIsLoginForm: looksLikeLoginForm(probeText),
+      probeHasReAuth: /reAuthParams/.test(probeText),
+      probeSentCookieNames: sentCookieNames,
+      probeSentCookieMeta: sentCookieMeta,
+    }
+  )
+  if (probeError) probeDiag.probeError = probeError
+  return {
+    ok: false,
+    status: status,
+    location: probeLocation,
+    text: probeText,
+    sentCookieNames: sentCookieNames,
+    sentCookieMeta: sentCookieMeta,
+    diag: probeDiag,
+  }
+}
+
+/**
+ * 探针返回 HTTP 901 时尝试补齐教务后端会话：
+ *   1) 访问正方登录转发页 dl_loginForward.html（与浏览器进教务后的必经跳转一致）再重探；
+ *   2) 若仍 901，再走一次 CAS ?service=JW_HOME（拿 ST 票据并跟重定向回教务）+ dl_loginForward.html 后重探。
+ * 每步均在预算保护与 try/catch 内执行，成功直接放行，仍失败则把 recoveryTrace 带入诊断。
+ */
+async function tryRecover901(jar, budget, opts, landing) {
+  const trace = []
+  async function runStep(name, url, referer, timeoutMs) {
+    let status = 0
+    let finalUrl = ''
+    let hops = []
+    let err = ''
+    try {
+      const res = await getPage(url, jar, referer ? { Referer: referer } : undefined, budget, timeoutMs)
+      status = res ? res.status : 0
+      finalUrl = sanitizeDiagUrl(res ? res.url : '')
+      hops = res && Array.isArray(res.hopTrail) ? res.hopTrail : []
+    } catch (e) {
+      err = String((e && e.message) || 'error').slice(0, 80)
+    }
+    const item = { step: name, status: status, url: finalUrl, hops: hops }
+    if (err) item.err = err
+    trace.push(item)
+  }
+
+  if (!budget || budget.remaining() > 12000) {
+    await runStep('dl_loginForward', JW_DL_FORWARD, JW_HOME, TIMEOUT)
+    const p1 = await probeSession(jar, budget, landing.data, landing.url || '', opts)
+    if (p1.ok) return { recovered: true, probe: p1, trace: trace }
+    if (!budget || budget.remaining() > 14000) {
+      await runStep('cas_service_jw', CAS_SERVICE_JW, CAS_LOGIN_PAGE, LOGIN_TIMEOUT)
+      if (!budget || budget.remaining() > 10000) {
+        await runStep('dl_loginForward_after_cas', JW_DL_FORWARD, JW_HOME, TIMEOUT)
+      }
+      const p2 = await probeSession(jar, budget, landing.data, landing.url || '', opts)
+      if (p2.ok) return { recovered: true, probe: p2, trace: trace }
+      return { recovered: false, probe: p2, trace: trace }
+    }
+    return { recovered: false, probe: p1, trace: trace }
+  }
+  return { recovered: false, probe: null, trace: trace }
+}
+
+/**
+ * 统一完成「进入教务首页 + 会话探针」校验，供 submitMfaCode / casLogin / handleSmsAction 共用。
+ * 若 enterJwHome 全部尝试未拿到落地响应（landing === null），直接返回超时/未响应诊断，不再追加无意义的探针请求。
+ */
+async function verifyJwSession(jar, budget, opts, isMfa, diagExtra) {
+  const jwStep = await enterJwHome(jar, budget)
+  const landing = jwStep.landing
+  if (!landing) {
+    const diag = buildProbeFailDiag({
+      diag: Object.assign(buildLandingDiag(null, jar, [], ''), {
+        probeStatus: 0,
+        probeSkipped: true,
+      }),
+      sentCookieNames: jar ? jar.namesFor(ENDPOINTS.electives) : [],
+    }, jwStep, jar, diagExtra)
+    console.warn('[getSchedule] 教务首页未响应 diag:', JSON.stringify(diag))
+    const failInfo = resolveProbeFailMessage(null, 0, isMfa)
+    return { ok: false, msg: failInfo.msg, diag: diag }
+  }
+  let probe = await probeSession(jar, budget, landing.data, landing.url || '', opts)
+  let recoveryTrace = null
+  if (!probe.ok && probe.status === 901) {
+    const rec = await tryRecover901(jar, budget, opts, landing)
+    recoveryTrace = rec.trace
+    if (rec.recovered && rec.probe) {
+      probe = rec.probe
+    } else if (rec.probe) {
+      probe = rec.probe
+    }
+  }
+  if (probe.ok && !probe.fallback) {
+    return { ok: true, schedulePayload: probe.payload }
+  }
+  if (probe.ok && probe.fallback) {
+    // 探针 5xx：不足以判定会话无效，放行，由 fetchAndBuild 呈现真实错误
+    return { ok: true, schedulePayload: null }
+  }
+  const extra = Object.assign({}, diagExtra || {})
+  const hint = extractLandingScriptHint(landing.data)
+  if (hint) extra.jwLandingHint = hint
+  if (recoveryTrace && recoveryTrace.length > 0) extra.recoveryTrace = recoveryTrace
+  const diag = buildProbeFailDiag(probe, jwStep, jar, extra)
+  console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+  const failInfo = resolveProbeFailMessage(landing, probe, isMfa)
+  if (failInfo.blocked) diag.jwBlocked = true
+  return { ok: false, msg: failInfo.msg, diag: diag }
 }
 
 // ────────────────────────────── CAS 登录 ──────────────────────────────
@@ -1599,40 +1784,20 @@ async function casLogin(username, password, budget, mfaCtx, _retryAttempt, opts)
   // 落地页可能是网关/中间页，判「成功」后抓数据端点会拿到 901。补一跳教务 jw 首页
   // （JW_HOME，经 wfw 代理），让网关下发 urlss/urlss_jw 路由 cookie；再用同一 jar 打一次
   // 选课记录端点做探针，拿到 JSON 才算真会话。探针只做一次，复用 TIMEOUT，失败只用于判定。
-  const jwStep = await enterJwHome(jar, budget)
-  const jwLanding = jwStep.landing
-  const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '', opts)
-  if (probe.ok && !probe.fallback) {
-    return { ok: true, message: '登录成功', jar: jar, needCaptcha: false, schedulePayload: probe.payload }
-  }
-  if (probe.ok && probe.fallback) {
-    // 探针 5xx：不足以判定会话无效，放行，由 fetchAndBuild 呈现真实错误
-    return { ok: true, message: '登录成功', jar: jar, needCaptcha: false }
-  }
-  const diag = Object.assign({}, probe.diag, {
+  const verified = await verifyJwSession(jar, budget, opts, false, {
     cookieTrail: landed.cookieTrail,
     postHops: landed ? landed.hopTrail : [],
     jarAfterPost: jarAfterPost,
-    jwLandingStatus: jwLanding ? jwLanding.status : 0,
-    jwLandingTrail: jwLanding ? jwLanding.cookieTrail : [],
-    jwLandingHops: jwLanding ? jwLanding.hopTrail : [],
-    jwRetried: !!jwStep.retried,
-    jwRetryCount: jwStep.retryCount || 0,
-    jwTimedOut: !!jwStep.timedOut,
-    jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
   })
-  if (jwStep.retried) {
-    diag.jwFirstHops = jwStep.firstHops || []
+  if (verified.ok) {
+    return { ok: true, message: '登录成功', jar: jar, needCaptcha: false, schedulePayload: verified.schedulePayload }
   }
-  console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
-  const failInfo = resolveProbeFailMessage(jwLanding, probe.status, false)
-  if (failInfo.blocked) diag.jwBlocked = true
   return {
     ok: false,
-    message: failInfo.msg,
+    message: verified.msg,
     jar: jar,
     needCaptcha: false,
-    diag: diag,
+    diag: verified.diag,
   }
 }
 
@@ -2119,33 +2284,16 @@ async function handleSmsAction(action, ev) {
       }
 
       const scope = ev.scope === 'current' ? 'current' : 'full'
-      const jwStep = await enterJwHome(jar, budget)
-      const jwLanding = jwStep.landing
-      const probe = await probeSession(jar, budget, jwLanding && jwLanding.data, jwLanding ? jwLanding.url : '', { scope: scope })
-      if (probe.ok && !probe.fallback) {
-        return await fetchAndBuild(jar, budget, '', probe.payload, { scope: scope })
-      }
-      if (probe.ok && probe.fallback) {
-        return await fetchAndBuild(jar, budget, '', null, { scope: scope })
-      }
-      const diag = Object.assign({}, probe.diag, {
+      const verified = await verifyJwSession(jar, budget, { scope: scope }, false, {
         postHops: landed ? landed.hopTrail : [],
-        jwLandingStatus: jwLanding ? jwLanding.status : 0,
-        jwLandingTrail: jwLanding ? jwLanding.cookieTrail : [],
-        jwLandingHops: jwLanding ? jwLanding.hopTrail : [],
-        jwRetried: !!jwStep.retried,
-        jwRetryCount: jwStep.retryCount || 0,
-        jwTimedOut: !!jwStep.timedOut,
-        jwSentCookieNames: jar.namesFor(ENDPOINTS.electives),
       })
-      if (jwStep.retried) diag.jwFirstHops = jwStep.firstHops || []
-      const failInfo = resolveProbeFailMessage(jwLanding, probe.status, false)
-      if (failInfo.blocked) diag.jwBlocked = true
-      console.warn('[getSchedule] 探针失败 diag:', JSON.stringify(diag))
+      if (verified.ok) {
+        return await fetchAndBuild(jar, budget, '', verified.schedulePayload || null, { scope: scope })
+      }
       return {
         code: -1,
-        msg: failInfo.msg,
-        data: { diag: diag },
+        msg: verified.msg,
+        data: { diag: verified.diag },
       }
     }
 

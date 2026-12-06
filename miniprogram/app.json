@@ -1,6 +1,8 @@
 {
   "pages": [
     "pages/index/index",
+    "pages/today/today",
+    "pages/compare/compare",
     "pages/grades/grades",
     "pages/gxk/gxk",
     "pages/exams/exams",
@@ -8,9 +10,36 @@
     "pages/cookieimport/cookieimport",
     "pages/settings/settings",
     "pages/appearance/appearance",
+    "pages/wallpaper/wallpaper",
     "pages/about/about",
     "pages/classroom/classroom"
   ],
+  "tabBar": {
+    "color": "#5B6678",
+    "selectedColor": "#1A64B8",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/today/today",
+        "text": "今日",
+        "iconPath": "images/tab-today.png",
+        "selectedIconPath": "images/tab-today-active.png"
+      },
+      {
+        "pagePath": "pages/index/index",
+        "text": "周课表",
+        "iconPath": "images/tab-week.png",
+        "selectedIconPath": "images/tab-week-active.png"
+      },
+      {
+        "pagePath": "pages/settings/settings",
+        "text": "设置",
+        "iconPath": "images/tab-settings.png",
+        "selectedIconPath": "images/tab-settings-active.png"
+      }
+    ]
+  },
   "window": {
     "backgroundTextStyle": "dark",
     "navigationBarBackgroundColor": "#FFFFFF",

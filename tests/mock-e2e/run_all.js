@@ -30,6 +30,10 @@ const FILES = [
   'test_perf_sync.js',
   'test_theme.js',
   'test_share.js',
+  'test_ad.js',
+  'test_v110_today.js',
+  'test_v110_transfer_qr.js',
+  'test_v110_compare_nav.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES

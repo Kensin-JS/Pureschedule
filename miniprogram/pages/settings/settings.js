@@ -4,6 +4,22 @@ var cas = require('../../utils/cas.js')
 var cl = require('../../utils/changelog.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
+var ad = require('../../utils/ad.js')
+var localStore = require('../../utils/local_store.js')
+
+var WEEK_ANIM_OPTIONS = [
+  { id: 'off', label: '关闭', desc: '已关闭，切周立即切换无过渡' },
+  { id: 'light', label: '轻柔', desc: '小幅快速滑入，兼顾顺滑与跟手' },
+  { id: 'vivid', label: '灵动', desc: '较大幅度平滑过渡，方向感更明显' },
+]
+
+function weekAnimDescOf(mode) {
+  var i
+  for (i = 0; i < WEEK_ANIM_OPTIONS.length; i++) {
+    if (WEEK_ANIM_OPTIONS[i].id === mode) return WEEK_ANIM_OPTIONS[i].desc
+  }
+  return WEEK_ANIM_OPTIONS[1].desc
+}
 
 function pad2(n) {
   return n < 10 ? '0' + n : '' + n
@@ -26,9 +42,18 @@ Page({
     historyStatusText: '当前仅本学期',
     appearanceSummary: '海大蔚蓝',
     hasCustomBgBadge: false,
+    weekAnim: 'light',
+    weekAnimDesc: weekAnimDescOf('light'),
+    weekAnimOptions: WEEK_ANIM_OPTIONS,
     versionTag: cl.VERSION_TAG,
     changelog: cl.CHANGELOG,
     showChangelog: false,
+    bannerUnitId: ad.BANNER_UNIT_ID,
+    hasBannerUnitId: ad.isValidUnitId(ad.BANNER_UNIT_ID),
+    bannerAdReady: false,
+    tempEventCount: 0,
+    hasPartner: false,
+    partnerNickname: '',
   },
 
   onLoad: function () {
@@ -46,6 +71,14 @@ Page({
     var curTheme = theme.getThemeById(ap.themeId, ap)
     var hasBg = ap.bgType !== 'none'
     var appearanceSummary = curTheme.name + (hasBg ? ' · 自定义背景' : '')
+    var weekAnim = ap.weekAnim || 'light'
+    var weekAnimDesc = weekAnimDescOf(weekAnim)
+    var tempEventCount = (localStore && typeof localStore.countTempEvents === 'function')
+      ? localStore.countTempEvents() : 0
+    var partner = (localStore && typeof localStore.getPartnerSchedule === 'function')
+      ? localStore.getPartnerSchedule() : null
+    var hasPartner = !!partner
+    var partnerNickname = (partner && partner.nickname) ? partner.nickname : ''
     var local = sync.loadLocalData()
     if (!local) {
       this.setData({
@@ -56,6 +89,11 @@ Page({
         historyStatusText: '当前仅本学期',
         appearanceSummary: appearanceSummary,
         hasCustomBgBadge: hasBg,
+        weekAnim: weekAnim,
+        weekAnimDesc: weekAnimDesc,
+        tempEventCount: tempEventCount,
+        hasPartner: hasPartner,
+        partnerNickname: partnerNickname,
       })
       return
     }
@@ -81,12 +119,36 @@ Page({
       historyStatusText: historyStatusText,
       appearanceSummary: appearanceSummary,
       hasCustomBgBadge: hasBg,
+      weekAnim: weekAnim,
+      weekAnimDesc: weekAnimDesc,
+      tempEventCount: tempEventCount,
+      hasPartner: hasPartner,
+      partnerNickname: partnerNickname,
+    })
+  },
+
+  onSelectWeekAnim: function (e) {
+    var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
+    if (!mode) return
+    var next = theme.saveAppearance({ weekAnim: mode })
+    this.setData({
+      weekAnim: next.weekAnim,
+      weekAnimDesc: weekAnimDescOf(next.weekAnim),
     })
   },
 
   onGoAppearance: function () {
     wx.navigateTo({
       url: '/pages/appearance/appearance',
+      fail: function () {
+        wx.showToast({ title: '请返回首页重试', icon: 'none' })
+      },
+    })
+  },
+
+  onGoWallpaper: function () {
+    wx.navigateTo({
+      url: '/pages/wallpaper/wallpaper',
       fail: function () {
         wx.showToast({ title: '请返回首页重试', icon: 'none' })
       },
@@ -105,6 +167,15 @@ Page({
   onGoCookieSync: function () {
     wx.navigateTo({
       url: '/pages/cookieimport/cookieimport',
+      fail: function () {
+        wx.showToast({ title: '请返回首页重试', icon: 'none' })
+      },
+    })
+  },
+
+  onGoCompare: function () {
+    wx.navigateTo({
+      url: '/pages/compare/compare',
       fail: function () {
         wx.showToast({ title: '请返回首页重试', icon: 'none' })
       },
@@ -140,7 +211,7 @@ Page({
     var that = this
     wx.showModal({
       title: '清除缓存',
-      content: '清除后需重新同步课表、成绩和考试数据',
+      content: '将清除课表与好友比对缓存，个人临时日程会保留',
       confirmText: '清除',
       cancelText: '取消',
       confirmColor: '#e04f4f',
@@ -150,8 +221,33 @@ Page({
         if (cas && typeof cas.logout === 'function') {
           try { cas.logout() } catch (e) { /* 忽略 */ }
         }
+        if (localStore && typeof localStore.clearPartnerSchedule === 'function') {
+          try { localStore.clearPartnerSchedule() } catch (e2) { /* 忽略 */ }
+        }
         that.refreshStatus()
         wx.showToast({ title: '已清除缓存', icon: 'success' })
+      },
+      fail: function () {
+        wx.showToast({ title: '操作失败，请重试', icon: 'none' })
+      },
+    })
+  },
+
+  onClearTempEvents: function () {
+    var that = this
+    wx.showModal({
+      title: '清空临时日程',
+      content: '确认删除全部自定义临时日程？删除后不可恢复',
+      confirmText: '清空',
+      cancelText: '取消',
+      confirmColor: '#e04f4f',
+      success: function (res) {
+        if (!res || !res.confirm) return
+        if (localStore && typeof localStore.clearAllTempEvents === 'function') {
+          try { localStore.clearAllTempEvents() } catch (e) { /* 忽略 */ }
+        }
+        that.refreshStatus()
+        wx.showToast({ title: '已清空临时日程', icon: 'success' })
       },
       fail: function () {
         wx.showToast({ title: '操作失败，请重试', icon: 'none' })
@@ -176,6 +272,18 @@ Page({
         wx.showToast({ title: '请返回首页重试', icon: 'none' })
       },
     })
+  },
+
+  onBannerAdLoad: function () {
+    this.setData({ bannerAdReady: true })
+  },
+
+  onBannerAdError: function () {
+    this.setData({ bannerAdReady: false })
+  },
+
+  onBannerAdClose: function () {
+    this.setData({ bannerAdReady: false })
   },
 
   onShareAppMessage: function () {

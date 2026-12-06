@@ -1,0 +1,295 @@
+<!-- pages/today/today.wxml —— 今日日程时间轴 -->
+<view class="today-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
+
+    <!-- 顶部栏：日期步进 + 日期选择器 + 回到今天 + 添加临时 + 比对切换 -->
+    <view class="top-bar">
+      <view class="date-row">
+        <view class="nav-btn-row">
+          <view class="step-btn" hover-class="hover-dim" bindtap="onPrevDay">‹</view>
+          <picker mode="date" value="{{selectedDate}}" bindchange="onDatePick">
+            <view class="date-picker-pill" hover-class="hover-dim">
+              <text class="date-main">{{dateDisplay}}</text>
+              <text class="week-badge" wx:if="{{weekBadge}}">{{weekBadge}}</text>
+              <text class="date-caret">▾</text>
+            </view>
+          </picker>
+          <view class="step-btn" hover-class="hover-dim" bindtap="onNextDay">›</view>
+        </view>
+        <view class="back-today-chip" wx:if="{{!isToday}}" hover-class="hover-dim" bindtap="onBackToday">回到今天</view>
+      </view>
+
+      <view class="action-row">
+        <view class="action-left">
+          <text class="semester-tag" wx:if="{{semesterName}}">{{semesterName}}</text>
+          <text class="semester-tag muted-tag" wx:else>离线日程视图</text>
+        </view>
+        <view class="action-btns">
+          <view class="pill-btn add-temp-btn" hover-class="hover-dim" bindtap="onOpenAddTemp">+ 临时</view>
+          <view class="pill-btn compare-chip {{compareMode ? 'compare-chip-active' : ''}}" hover-class="hover-dim" bindtap="onToggleCompare">
+            <text>{{compareMode ? '比对中' : '比对'}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="body-wrap">
+      <!-- 未登录/未同步课表的非阻塞提示卡 -->
+      <view class="notice-card unlogged-card" wx:if="{{!hasSchedule}}">
+        <view class="unlogged-text">暂未同步课表（仅显示临时安排）</view>
+        <view class="unlogged-actions">
+          <view class="mini-action primary-mini" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
+          <view class="mini-action tonal-mini" hover-class="hover-dim" bindtap="onGoCookieSync">Cookie 同步</view>
+        </view>
+      </view>
+
+      <!-- 双人比对横幅 + 今日共同空闲时段 -->
+      <view class="compare-card" wx:if="{{compareMode && hasPartner}}">
+        <view class="compare-head">
+          <view class="compare-title-row">
+            <text class="compare-dot-me"></text>
+            <text class="compare-title">对比: 我 vs {{partnerNickname}}</text>
+          </view>
+          <view class="compare-manage-btn" hover-class="hover-dim" bindtap="onGoCompare">管理</view>
+        </view>
+        <view class="shared-free-box" wx:if="{{sharedFreeSummary}}">
+          <view class="shared-free-label">今日共同空闲时段</view>
+          <view class="shared-free-text" wx:if="{{sharedFreeSummary.text}}">{{sharedFreeSummary.text}}</view>
+          <view class="shared-free-text muted-free" wx:else>今日暂无共同空闲节次</view>
+        </view>
+      </view>
+
+      <!-- 本周无固定时段实践课可折叠提示 -->
+      <view class="unsched-bar" wx:if="{{unscheduledCount > 0}}">
+        <view class="unsched-head" hover-class="hover-dim" bindtap="onToggleUnscheduled">
+          <text class="unsched-head-text">本周无固定时段实践课 ({{unscheduledCount}})</text>
+          <text class="unsched-arrow">{{unscheduledExpanded ? '收起 ▴' : '展开 ▾'}}</text>
+        </view>
+        <view class="unsched-list" wx:if="{{unscheduledExpanded}}">
+          <view class="unsched-item" wx:for="{{unscheduledItems}}" wx:key="index">
+            <view class="unsched-name">{{item.name}}</view>
+            <view class="unsched-meta">{{item.weeksText}}{{item.teacher ? ' · ' + item.teacher : ''}}{{item.location ? ' · ' + item.location : ''}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 空日程状态（无节点且无待定考试时，不显示孤立此刻线） -->
+      <view class="empty-day-card" wx:if="{{isEmptyDay}}">
+        <view class="empty-day-icon">○</view>
+        <view class="empty-day-title">今日暂无安排</view>
+        <view class="empty-day-sub">这一天没有课程与考试，可以记一条临时安排</view>
+        <view class="empty-add-btn" hover-class="hover-dim" bindtap="onOpenAddTemp">+ 添加临时安排</view>
+      </view>
+
+      <!-- 紧凑时间轴 -->
+      <view class="timeline-list" wx:elif="{{nodes.length > 0}}">
+        <block wx:for="{{nodes}}" wx:key="index" wx:for-index="idx">
+
+          <!-- 实时此刻线 -->
+          <view class="now-row" wx:if="{{item.kind === 'now'}}">
+            <view class="now-time-col">{{item.timeText}}</view>
+            <view class="now-dot-wrap">
+              <view class="now-dot"></view>
+            </view>
+            <view class="now-line-wrap">
+              <view class="now-line"></view>
+              <text class="now-badge">{{item.label}}</text>
+            </view>
+          </view>
+
+          <!-- 课程 / 考试 / 临时安排节点 -->
+          <view class="tl-row" wx:else>
+            <view class="tl-time-col">
+              <view class="tl-time-start">{{item.startTime}}</view>
+              <view class="tl-time-end" wx:if="{{item.endTime && item.endTime !== item.startTime}}">{{item.endTime}}</view>
+            </view>
+
+            <view class="tl-axis-col">
+              <view class="tl-line-top"></view>
+              <view class="tl-dot tl-dot-{{item.kind}} {{item.owner === 'partner' ? 'tl-dot-partner' : ''}}" style="background: {{item.color}};"></view>
+              <view class="tl-line-bottom"></view>
+            </view>
+
+            <view class="tl-card-col">
+              <!-- 课程卡片（本人 / 好友） -->
+              <view
+                wx:if="{{item.kind === 'course'}}"
+                class="tl-card {{item.owner === 'partner' ? 'tl-card-partner' : 'tl-card-me'}}"
+                hover-class="hover-dim"
+                data-idx="{{idx}}"
+                bindtap="onNodeTap"
+              >
+                <view class="tl-accent" style="background: {{item.color}};"></view>
+                <view class="tl-card-body">
+                  <view class="tl-card-top">
+                    <text class="tl-title">{{item.title}}</text>
+                    <text class="owner-badge {{item.owner === 'partner' ? 'owner-partner' : 'owner-me'}}">{{item.ownerLabel}}</text>
+                  </view>
+                  <view class="tl-meta-row">
+                    <text class="tl-meta-item">{{item.sectionLabel}}</text>
+                    <text class="tl-meta-sep" wx:if="{{item.location}}">·</text>
+                    <text class="tl-meta-item" wx:if="{{item.location}}">{{item.location}}</text>
+                    <text class="tl-meta-sep" wx:if="{{item.teacher}}">·</text>
+                    <text class="tl-meta-item" wx:if="{{item.teacher}}">{{item.teacher}}</text>
+                  </view>
+                </view>
+              </view>
+
+              <!-- 考试卡片 -->
+              <view
+                wx:elif="{{item.kind === 'exam'}}"
+                class="tl-card tl-card-exam"
+                hover-class="hover-dim"
+                data-idx="{{idx}}"
+                bindtap="onNodeTap"
+              >
+                <view class="tl-accent" style="background: {{item.color}};"></view>
+                <view class="tl-card-body">
+                  <view class="tl-card-top">
+                    <text class="tl-title">{{item.title}}</text>
+                    <text class="owner-badge owner-exam">考试</text>
+                  </view>
+                  <view class="tl-meta-row">
+                    <text class="tl-meta-item" wx:if="{{item.examName}}">{{item.examName}}</text>
+                    <text class="tl-meta-sep" wx:if="{{item.examName && item.location}}">·</text>
+                    <text class="tl-meta-item" wx:if="{{item.location}}">{{item.location}}</text>
+                    <text class="tl-meta-sep" wx:if="{{item.campus}}">·</text>
+                    <text class="tl-meta-item" wx:if="{{item.campus}}">{{item.campus}}</text>
+                  </view>
+                </view>
+              </view>
+
+              <!-- 个人临时安排卡片 -->
+              <view wx:elif="{{item.kind === 'temp'}}" class="tl-card tl-card-temp {{item.done ? 'tl-card-done' : ''}}">
+                <view class="tl-card-body temp-body">
+                  <view class="temp-main-row">
+                    <view class="temp-check {{item.done ? 'temp-check-done' : ''}}" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onToggleTempDone">
+                      <text class="temp-check-mark" wx:if="{{item.done}}">✓</text>
+                    </view>
+                    <view class="temp-content" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onOpenEditTemp">
+                      <view class="temp-title-row">
+                        <text class="tl-title {{item.done ? 'title-strike' : ''}}">{{item.title}}</text>
+                        <text class="owner-badge owner-temp">临时</text>
+                        <text class="overlap-tag" wx:if="{{item.hasOverlap}}">{{item.overlapText}}</text>
+                      </view>
+                      <view class="tl-meta-row" wx:if="{{item.location || item.note}}">
+                        <text class="tl-meta-item" wx:if="{{item.location}}">{{item.location}}</text>
+                        <text class="tl-meta-sep" wx:if="{{item.location && item.note}}">·</text>
+                        <text class="tl-meta-item" wx:if="{{item.note}}">{{item.note}}</text>
+                      </view>
+                    </view>
+                  </view>
+                  <view class="temp-ops">
+                    <view class="temp-op-btn" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onOpenEditTemp">编辑</view>
+                    <view class="temp-op-btn temp-op-del" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onDeleteTemp">删除</view>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </block>
+      </view>
+
+      <!-- 时间待定考试兜底卡片 -->
+      <view class="unplaced-exam-card" wx:if="{{unplacedExams.length > 0}}">
+        <view class="unplaced-exam-head">时间待定考试</view>
+        <view class="unplaced-exam-item" wx:for="{{unplacedExams}}" wx:key="index">
+          <view class="unplaced-exam-name">{{item.courseName}}{{item.examName ? '（' + item.examName + '）' : ''}}</view>
+          <view class="unplaced-exam-meta">
+            <text wx:if="{{item.rawTime}}">{{item.rawTime}}</text>
+            <text wx:if="{{item.location}}"> · {{item.location}}</text>
+            <text wx:if="{{item.campus}}"> · {{item.campus}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 添加 / 编辑临时安排弹层 -->
+    <view class="modal-mask" wx:if="{{tempModalShow}}" bindtap="onCloseTempModal">
+      <view class="sheet-card" catchtap="noop">
+        <view class="sheet-title">{{tempModalMode === 'edit' ? '编辑临时安排' : '添加临时安排'}}</view>
+        <view class="form-row">
+          <view class="form-label">日期</view>
+          <view class="form-readonly">{{tempFormDate}}</view>
+        </view>
+        <view class="form-row">
+          <view class="form-label">开始时间 <text class="req-star">*</text></view>
+          <picker mode="time" value="{{tempFormTime}}" bindchange="onTempTimeChange">
+            <view class="form-picker" hover-class="hover-dim">
+              <text>{{tempFormTime}}</text>
+              <text class="picker-arrow">▾</text>
+            </view>
+          </picker>
+        </view>
+        <view class="form-row">
+          <view class="form-label">结束时间（选填）</view>
+          <view class="form-picker-group">
+            <picker mode="time" value="{{tempFormEndTime || tempFormTime}}" bindchange="onTempEndTimeChange">
+              <view class="form-picker {{tempFormEndTime ? '' : 'form-picker-empty'}}" hover-class="hover-dim">
+                <text>{{tempFormEndTime || '不设结束时间'}}</text>
+                <text class="picker-arrow">▾</text>
+              </view>
+            </picker>
+            <view class="picker-clear-btn" wx:if="{{tempFormEndTime}}" hover-class="hover-dim" bindtap="onClearTempEndTime">清除</view>
+          </view>
+        </view>
+        <view class="form-field">
+          <view class="form-label">事项名称 <text class="req-star">*</text></view>
+          <input
+            class="form-input"
+            value="{{tempFormTitle}}"
+            maxlength="60"
+            placeholder="例如：图书馆小组讨论 / 社团例会"
+            bindinput="onTempTitleInput"
+          />
+        </view>
+        <view class="form-field">
+          <view class="form-label">地点（选填）</view>
+          <input
+            class="form-input"
+            value="{{tempFormLocation}}"
+            maxlength="60"
+            placeholder="例如：图书馆 402"
+            bindinput="onTempLocationInput"
+          />
+        </view>
+        <view class="form-field">
+          <view class="form-label">备注（选填）</view>
+          <input
+            class="form-input"
+            value="{{tempFormNote}}"
+            maxlength="200"
+            placeholder="例如：带上实验报告"
+            bindinput="onTempNoteInput"
+          />
+        </view>
+        <view class="sheet-actions">
+          <view class="sheet-btn sheet-cancel" hover-class="hover-dim" bindtap="onCloseTempModal">取消</view>
+          <view class="sheet-btn sheet-save" hover-class="hover-dim" bindtap="onSaveTempEvent">保存</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 课程 / 考试详情弹层 -->
+    <view class="modal-mask" wx:if="{{detailShow}}" bindtap="onDetailClose">
+      <view class="detail-card" wx:if="{{detail}}" catchtap="noop">
+        <view class="detail-title">{{detail.title}}</view>
+        <view class="detail-row"><text class="dr-k">归属</text><text class="dr-v">{{detail.ownerLabel}}</text></view>
+        <view class="detail-row"><text class="dr-k">时间</text><text class="dr-v">{{detail.timeText}}{{detail.sectionLabel ? '（' + detail.sectionLabel + '）' : ''}}</text></view>
+        <view class="detail-row" wx:if="{{detail.location}}"><text class="dr-k">地点</text><text class="dr-v">{{detail.location}}</text></view>
+        <view class="detail-row" wx:if="{{detail.teacher}}"><text class="dr-k">教师</text><text class="dr-v">{{detail.teacher}}{{detail.teacherTitle ? ' ' + detail.teacherTitle : ''}}</text></view>
+        <view class="detail-row" wx:if="{{detail.weeksText}}"><text class="dr-k">周次</text><text class="dr-v">{{detail.weeksText}}</text></view>
+        <view class="detail-row" wx:if="{{detail.examName}}"><text class="dr-k">场次</text><text class="dr-v">{{detail.examName}}</text></view>
+        <view class="detail-row" wx:if="{{detail.campus}}"><text class="dr-k">校区</text><text class="dr-v">{{detail.campus}}</text></view>
+        <view class="detail-row" wx:if="{{detail.type}}"><text class="dr-k">考核</text><text class="dr-v">{{detail.type}}</text></view>
+        <view class="detail-close-btn" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
+      </view>
+    </view>
+
+  </view>
+</view>

@@ -150,19 +150,66 @@ button.share-native-btn:not([size='mini']) {
   margin-top: 20rpx;
 }
 
+button.support-ad-btn:not([size='mini']) {
+  margin-top: 20rpx;
+  margin-bottom: 4rpx;
+}
+
 .donate-card {
   background: var(--theme-surface, #FFFFFF);
   border-radius: 24rpx;
   padding: 28rpx 28rpx 32rpx;
   border: 1rpx solid var(--theme-border, #E8EDF5);
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  margin-bottom: 24rpx;
+}
+
+.ref-card {
+  padding: 26rpx 28rpx 22rpx;
   margin-bottom: 32rpx;
+}
+
+.ref-list {
+  margin-top: 12rpx;
+}
+
+.ref-item {
+  padding: 16rpx 0;
+  border-top: 1rpx solid var(--theme-border, #EDF1F7);
+}
+
+.ref-item:first-child {
+  padding-top: 6rpx;
+  border-top: none;
+}
+
+.ref-item:last-child {
+  padding-bottom: 4rpx;
+}
+
+.ref-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1A1F29;
+  margin-bottom: 6rpx;
+}
+
+.ref-desc {
+  font-size: 25rpx;
+  color: #5B6678;
+  line-height: 1.6;
 }
 
 .reward-wrap {
   margin-top: 20rpx;
+  width: 100%;
   display: flex;
   justify-content: center;
+}
+
+.reward-comp {
+  width: 100%;
+  display: block;
 }
 
 .reward-fallback {

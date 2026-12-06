@@ -127,6 +127,7 @@ var DEFAULT_APPEARANCE = {
   bgScrim: 45,
   bgOpacity: 100,
   bgScope: 'all',
+  weekAnim: 'light',
 }
 
 function cloneObj(obj) {
@@ -419,6 +420,9 @@ function normalizeAppearance(raw) {
   base.bgScrim = clampInt(raw.bgScrim, 0, 85, DEFAULT_APPEARANCE.bgScrim)
   base.bgOpacity = clampInt(raw.bgOpacity, 20, 100, DEFAULT_APPEARANCE.bgOpacity)
   base.bgScope = raw.bgScope === 'index' ? 'index' : 'all'
+  base.weekAnim = (raw.weekAnim === 'off' || raw.weekAnim === 'light' || raw.weekAnim === 'vivid')
+    ? raw.weekAnim
+    : DEFAULT_APPEARANCE.weekAnim
   return base
 }
 
@@ -663,7 +667,22 @@ function buildThemeData(pageName) {
     bgGradStyle: bgGradStyle,
     bgMediaOpacity: bgMediaOpacity,
     bgScrimOpacity: bgScrimOpacity,
+    weekAnim: ap.weekAnim,
   }
+}
+
+function applyTabBarTheme(themeObj) {
+  if (typeof wx === 'undefined' || typeof wx.setTabBarStyle !== 'function') return
+  var t = themeObj || getActiveTheme()
+  try {
+    wx.setTabBarStyle({
+      color: '#5B6678',
+      selectedColor: t.primary || '#1A64B8',
+      backgroundColor: '#FFFFFF',
+      borderStyle: 'black',
+      fail: function () {},
+    })
+  } catch (e) { /* 忽略非 tabBar 页或低版本异常 */ }
 }
 
 function applyPageTheme(page, pageName) {
@@ -672,6 +691,9 @@ function applyPageTheme(page, pageName) {
   var data = buildThemeData(pageName)
   if (page && typeof page.setData === 'function') {
     page.setData(data)
+  }
+  if (pageName === 'today' || pageName === 'index' || pageName === 'settings') {
+    applyTabBarTheme(theme)
   }
   return theme
 }
@@ -695,6 +717,7 @@ module.exports = {
   buildThemeStyle: buildThemeStyle,
   buildThemeData: buildThemeData,
   applyPageTheme: applyPageTheme,
+  applyTabBarTheme: applyTabBarTheme,
   normalizeHex: normalizeHex,
   hexToRgb: hexToRgb,
   rgbToHex: rgbToHex,

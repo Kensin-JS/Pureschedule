@@ -2,6 +2,7 @@
 var cl = require('../../utils/changelog.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
+var ad = require('../../utils/ad.js')
 var FEEDBACK_EMAIL = 'invaidjiang@gmail.com'
 
 function resolveVersionText() {
@@ -69,6 +70,7 @@ Page({
 
   onLoad: function () {
     theme.applyPageTheme(this, 'about')
+    this._rewardedAd = null
     this.setData({
       versionText: resolveVersionText(),
       canReward: checkRewardSupport(),
@@ -77,6 +79,35 @@ Page({
 
   onShow: function () {
     theme.applyPageTheme(this, 'about')
+  },
+
+  onUnload: function () {
+    if (this._rewardedAd) {
+      this._rewardedAd.destroy()
+      this._rewardedAd = null
+    }
+  },
+
+  onWatchSupportAd: function () {
+    if (!this._rewardedAd) {
+      this._rewardedAd = ad.createRewardedController({
+        adUnitId: ad.SUPPORT_REWARDED_UNIT_ID,
+      })
+      this._rewardedAd.init()
+    }
+    this._rewardedAd.requestUnlock({
+      modalTitle: '观看激励视频支持',
+      modalContent: '观看一段简短激励视频即可免费支持开发者（用于分摊云开发与维护成本）。全程自愿，无开屏与强打扰弹窗。',
+      confirmText: '观看支持',
+      cancelText: '暂不',
+      notEndedText: '未完整观看视频，心意未计入哦',
+      fallbackToast: '暂无可用激励视频，感谢你的心意',
+      onProceed: function (info) {
+        if (info && info.source === 'rewarded') {
+          wx.showToast({ title: '感谢你的支持！', icon: 'success' })
+        }
+      },
+    })
   },
 
   onCopyEmail: function () {

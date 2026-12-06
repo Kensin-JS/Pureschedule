@@ -121,6 +121,24 @@
   color: var(--theme-on-primary-container, #0A366A);
 }
 
+.util-compare-active {
+  background: #0D9488;
+  color: #FFFFFF;
+}
+
+.util-compare-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #0D9488;
+  margin-right: 4rpx;
+  flex-shrink: 0;
+}
+
+.util-compare-active .util-compare-dot {
+  background: #FFFFFF;
+}
+
 .util-icon {
   width: 28rpx;
   height: 28rpx;
@@ -201,6 +219,81 @@
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
   white-space: nowrap;
+}
+
+/* ── 双人课表比对控制条 ── */
+.compare-strip {
+  margin-top: 14rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 18rpx;
+  background: #F0FDFA;
+  border: 1rpx solid #99F6E4;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.compare-strip-info {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  margin-right: 12rpx;
+}
+
+.compare-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #0D9488;
+  flex-shrink: 0;
+  margin-right: 8rpx;
+}
+
+.compare-strip-text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #0F766E;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-strip-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.compare-chip {
+  height: 44rpx;
+  line-height: 44rpx;
+  padding: 0 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #0F766E;
+  background: #FFFFFF;
+  border: 1rpx solid #99F6E4;
+  white-space: nowrap;
+}
+
+.compare-chip + .compare-chip {
+  margin-left: 8rpx;
+}
+
+.compare-chip.active {
+  background: #0D9488;
+  color: #FFFFFF;
+  border-color: #0D9488;
+}
+
+.compare-chip.compare-exit {
+  color: #5B6678;
+  border-color: #CBD5E1;
 }
 
 /* ── 第三行：四等分 M3 图标卡片栏 ── */
@@ -363,6 +456,264 @@
 .days-area {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+}
+
+.days-track {
+  width: 100%;
+}
+
+.days-track-animated {
+  will-change: transform, opacity;
+}
+
+/* 切周动画两档调节（light 轻柔 / vivid 灵动），仅合成层 transform + opacity，交替命名避免连续切周不重触发 */
+.anim-light-next-a {
+  animation: kf-light-next-a 0.17s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-light-next-b {
+  animation: kf-light-next-b 0.17s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-light-prev-a {
+  animation: kf-light-prev-a 0.17s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-light-prev-b {
+  animation: kf-light-prev-b 0.17s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-light-edge-next-a {
+  animation: kf-light-edge-next-a 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-light-edge-next-b {
+  animation: kf-light-edge-next-b 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-light-edge-prev-a {
+  animation: kf-light-edge-prev-a 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-light-edge-prev-b {
+  animation: kf-light-edge-prev-b 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-vivid-next-a {
+  animation: kf-vivid-next-a 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-vivid-next-b {
+  animation: kf-vivid-next-b 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-vivid-prev-a {
+  animation: kf-vivid-prev-a 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-vivid-prev-b {
+  animation: kf-vivid-prev-b 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-vivid-edge-next-a {
+  animation: kf-vivid-edge-next-a 0.24s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-vivid-edge-next-b {
+  animation: kf-vivid-edge-next-b 0.24s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-vivid-edge-prev-a {
+  animation: kf-vivid-edge-prev-a 0.24s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+.anim-vivid-edge-prev-b {
+  animation: kf-vivid-edge-prev-b 0.24s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+@keyframes kf-light-next-a {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(40rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-next-b {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(40rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-prev-a {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(-40rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-prev-b {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(-40rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-edge-next-a {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(-12rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-edge-next-b {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(-12rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-edge-prev-a {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(12rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-light-edge-prev-b {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(12rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-next-a {
+  0% {
+    opacity: 0.15;
+    transform: translate3d(108rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-next-b {
+  0% {
+    opacity: 0.15;
+    transform: translate3d(108rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-prev-a {
+  0% {
+    opacity: 0.15;
+    transform: translate3d(-108rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-prev-b {
+  0% {
+    opacity: 0.15;
+    transform: translate3d(-108rpx, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-edge-next-a {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(-24rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-edge-next-b {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(-24rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-edge-prev-a {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(24rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kf-vivid-edge-prev-b {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  35% {
+    transform: translate3d(24rpx, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .days-head {
@@ -512,6 +863,68 @@
   opacity: 1;
 }
 
+.course-card.partner-card {
+  border: 2rpx solid #0F766E;
+  box-shadow: 0 2rpx 8rpx rgba(13, 148, 136, 0.22);
+}
+
+.course-card.half-left {
+  left: 4rpx;
+  right: 51%;
+  padding: 6rpx 5rpx;
+}
+
+.course-card.half-right {
+  left: 51%;
+  right: 4rpx;
+  padding: 6rpx 5rpx;
+}
+
+.cc-owner-badge {
+  display: inline-block;
+  padding: 0 6rpx;
+  height: 24rpx;
+  line-height: 24rpx;
+  border-radius: 6rpx;
+  font-size: 16rpx;
+  font-weight: 700;
+  margin-bottom: 2rpx;
+}
+
+.cc-owner-badge.me {
+  background: rgba(255, 255, 255, 0.26);
+  color: #FFFFFF;
+}
+
+.cc-owner-badge.partner {
+  background: #CCFBF1;
+  color: #0F766E;
+}
+
+.free-slot-card {
+  position: absolute;
+  left: 4rpx;
+  right: 4rpx;
+  border-radius: 12rpx;
+  border: 2rpx dashed #34D399;
+  background: rgba(16, 185, 129, 0.08);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.free-slot-label {
+  font-size: 17rpx;
+  font-weight: 600;
+  color: #059669;
+  text-align: center;
+  line-height: 1.2;
+  padding: 0 4rpx;
+}
+
 /* 卡片宽度只有约 80rpx（7 天分栏），字号过小难辨认：
    适度放大一级并收紧行高，保证同样行数下更易读、且不把地点/周次挤出去 */
 .cc-name {
@@ -626,6 +1039,26 @@
   word-break: break-all;
 }
 
+.detail-owner-tag {
+  display: inline-block;
+  margin-right: 10rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.detail-owner-tag.me {
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
+}
+
+.detail-owner-tag.partner {
+  background: #CCFBF1;
+  color: #0F766E;
+}
+
 .detail-row {
   display: flex;
   margin-bottom: 14rpx;
@@ -673,4 +1106,56 @@
   font-size: 20rpx;
   color: #a5adb8;
   text-align: center;
+}
+
+/* ── v1.1.0 首次升级引导气泡 ── */
+.v110-guide-bubble {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  bottom: 24rpx;
+  z-index: 900;
+  pointer-events: auto;
+  background: #1E293B;
+  color: #FFFFFF;
+  border-radius: 24rpx;
+  padding: 20rpx 24rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 12rpx 32rpx rgba(15, 23, 42, 0.24);
+}
+
+.v110-guide-content {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+}
+
+.v110-guide-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1.3;
+}
+
+.v110-guide-desc {
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: #CBD5E1;
+  line-height: 1.45;
+}
+
+.v110-guide-btn {
+  flex-shrink: 0;
+  height: 56rpx;
+  line-height: 56rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  background: #38BDF8;
+  color: #0F172A;
+  font-size: 22rpx;
+  font-weight: 700;
+  white-space: nowrap;
 }

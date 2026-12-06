@@ -310,7 +310,12 @@ Page({
   onGoLogin() {
     wx.navigateTo({
       url: '/pages/login/login',
-      fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+      fail: function () {
+        wx.switchTab({
+          url: '/pages/index/index',
+          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+        })
+      },
     })
   },
 

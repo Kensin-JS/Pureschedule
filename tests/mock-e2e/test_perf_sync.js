@@ -197,7 +197,7 @@ async function run() {
 
   // ── 4. 文案、版本与工程红线校验 ──
   const aboutWxml = fs.readFileSync(path.join(paths.PAGES_DIR, 'about', 'about.wxml'), 'utf8')
-  const donateCopy = '利用课余时间打磨与维护，保持简洁无广告、不存密码。如果查课表和成绩还顺心，欢迎捐助鼓励一下，金额大小都是心意~'
+  const donateCopy = '利用课余时间打磨与维护，承诺不加开屏广告、不存密码。如果日常用着顺手，欢迎看一段激励视频免费支持或随心赞赏鼓励，都是满满心意~'
   kit.ok('P4.1 about.wxml 更新打赏文案完整匹配', aboutWxml.indexOf(donateCopy) >= 0, '')
 
   const clSrc = fs.readFileSync(path.join(paths.PROJECT_ROOT, 'miniprogram', 'utils', 'changelog.js'), 'utf8')

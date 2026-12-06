@@ -234,7 +234,12 @@ Page({
       wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
       setTimeout(function () {
         wx.navigateBack({
-          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+          fail: function () {
+            wx.switchTab({
+              url: '/pages/index/index',
+              fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+            })
+          },
         })
       }, 3000)
       return
@@ -244,7 +249,12 @@ Page({
     wx.showToast({ title: '同步完成', icon: 'success' })
     setTimeout(function () {
       wx.navigateBack({
-        fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+        fail: function () {
+          wx.switchTab({
+            url: '/pages/index/index',
+            fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+          })
+        },
       })
     }, 800)
   },
@@ -478,7 +488,12 @@ Page({
   /** 暂不登录，返回上一页（页面将显示缓存或空态） */
   onSkipTap: function () {
     wx.navigateBack({
-      fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+      fail: function () {
+        wx.switchTab({
+          url: '/pages/index/index',
+          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+        })
+      },
     })
   },
 
@@ -487,7 +502,12 @@ Page({
     var scope = this._syncScope || 'current'
     wx.navigateTo({
       url: '/pages/cookieimport/cookieimport?scope=' + scope,
-      fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+      fail: function () {
+        wx.switchTab({
+          url: '/pages/index/index',
+          fail: function () { wx.reLaunch({ url: '/pages/index/index' }) },
+        })
+      },
     })
   },
 

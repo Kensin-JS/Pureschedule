@@ -2,6 +2,20 @@
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 
+var DARK_MODE_OPTIONS = [
+  { id: 'light', label: '浅色', desc: '始终使用明亮清爽浅色界面' },
+  { id: 'dark', label: '深色', desc: '夜间低亮度护眼深色界面' },
+  { id: 'system', label: '跟随系统', desc: '自动跟随微信与系统外观切换' },
+]
+
+function darkModeDescOf(mode) {
+  var i
+  for (i = 0; i < DARK_MODE_OPTIONS.length; i++) {
+    if (DARK_MODE_OPTIONS[i].id === mode) return DARK_MODE_OPTIONS[i].desc
+  }
+  return DARK_MODE_OPTIONS[0].desc
+}
+
 function buildThemeCards(activeId, customPrimary) {
   var list = theme.getThemePresets()
   var out = []
@@ -34,7 +48,7 @@ function buildThemeCards(activeId, customPrimary) {
   return out
 }
 
-function buildBgCards(ap) {
+function buildBgCards(ap, isDark) {
   var list = theme.getBgPresets()
   var out = []
   var i
@@ -43,7 +57,7 @@ function buildBgCards(ap) {
     out.push({
       id: b.id,
       name: b.name,
-      gradient: b.gradient,
+      gradient: (isDark && b.darkGradient) ? b.darkGradient : b.gradient,
       active: ap.bgType === 'gradient' && ap.bgPresetId === b.id,
     })
   }
@@ -59,7 +73,7 @@ function buildPreviewBlocks(t) {
   ]
 }
 
-function buildPreviewMeta(ap) {
+function buildPreviewMeta(ap, isDark) {
   var preset = ap.bgType === 'gradient' ? theme.getBgPresetById(ap.bgPresetId) : null
   var validImage = ap.bgType === 'image' && !!ap.bgImage
   var validGrad = ap.bgType === 'gradient' && !!preset
@@ -67,19 +81,21 @@ function buildPreviewMeta(ap) {
   var mediaOpacity = (ap.bgOpacity / 100).toFixed(2)
   var scrim = '0'
   if (validImage) {
-    scrim = (ap.bgScrim / 100).toFixed(2)
+    scrim = (isDark ? Math.max(ap.bgScrim, 40) / 100 : ap.bgScrim / 100).toFixed(2)
   } else if (validGrad) {
-    scrim = ((ap.bgScrim * 0.35) / 100).toFixed(2)
+    scrim = (isDark ? (Math.max(ap.bgScrim, 25) * 0.45) / 100 : (ap.bgScrim * 0.35) / 100).toFixed(2)
   }
+  var gradVal = (validGrad && isDark && preset.darkGradient) ? preset.darkGradient : (validGrad ? preset.gradient : '')
+  var imgFilter = 'blur(' + ap.bgBlur + 'px)' + (isDark ? ' brightness(0.58)' : '')
   return {
     previewHasBg: hasBg,
     previewBgImage: validImage ? ap.bgImage : '',
-    previewBgGradient: validGrad ? preset.gradient : '',
+    previewBgGradient: gradVal,
     previewBgImgStyle: validImage
-      ? ('filter:blur(' + ap.bgBlur + 'px);transform:scale(' + (ap.bgBlur > 0 ? '1.06' : '1') + ');opacity:' + mediaOpacity + ';')
+      ? ('filter:' + imgFilter + ';transform:scale(' + (ap.bgBlur > 0 ? '1.06' : '1') + ');opacity:' + mediaOpacity + ';')
       : '',
     previewBgGradStyle: validGrad
-      ? ('background:' + preset.gradient + ';opacity:' + mediaOpacity + ';')
+      ? ('background:' + gradVal + ';opacity:' + mediaOpacity + ';')
       : '',
     previewMediaOpacity: mediaOpacity,
     previewScrimOpacity: scrim,
@@ -90,6 +106,10 @@ Page({
   data: {
     themeCards: [],
     bgCards: [],
+    darkModeOptions: DARK_MODE_OPTIONS,
+    darkMode: 'light',
+    darkModeDesc: DARK_MODE_OPTIONS[0].desc,
+    isDark: false,
     quickColors: theme.CUSTOM_QUICK_COLORS,
     appearance: theme.DEFAULT_APPEARANCE,
     activeTheme: theme.getThemeById('ocean-blue'),
@@ -118,19 +138,22 @@ Page({
 
   syncState: function () {
     var ap = theme.getAppearance()
-    var activeTheme = theme.getThemeById(ap.themeId, ap)
-    var preview = buildPreviewMeta(ap)
+    var effectiveTheme = theme.applyPageTheme(this, 'appearance')
+    var isDark = theme.resolveIsDark(ap)
+    var preview = buildPreviewMeta(ap, isDark)
     var hsl = theme.hexToHsl(ap.customPrimary)
-    theme.applyPageTheme(this, 'appearance')
     this.setData({
       appearance: ap,
-      activeTheme: activeTheme,
+      activeTheme: effectiveTheme,
+      darkMode: ap.darkMode || 'light',
+      darkModeDesc: darkModeDescOf(ap.darkMode || 'light'),
+      isDark: isDark,
       isCustomTheme: ap.themeId === 'custom',
       customHsl: hsl,
       hexInput: ap.customPrimary,
       themeCards: buildThemeCards(ap.themeId, ap.customPrimary),
-      bgCards: buildBgCards(ap),
-      previewBlocks: buildPreviewBlocks(activeTheme),
+      bgCards: buildBgCards(ap, isDark),
+      previewBlocks: buildPreviewBlocks(effectiveTheme),
       hasBgActive: ap.bgType !== 'none',
       isImageBg: ap.bgType === 'image' && !!ap.bgImage,
       onlyIndex: ap.bgScope === 'index',
@@ -144,18 +167,28 @@ Page({
   },
 
   applyLiveCustomHex: function (hex, hslOverride) {
-    var customTheme = theme.buildCustomTheme(hex)
-    var hsl = hslOverride || theme.hexToHsl(customTheme.primary)
-    var themeStyle = theme.buildThemeStyle(customTheme, this.data.hasCustomBg)
+    var ap = theme.getAppearance()
+    var isDark = theme.resolveIsDark(ap)
+    var baseCustom = theme.buildCustomTheme(hex)
+    var effectiveCustom = isDark ? theme.buildDarkTheme(baseCustom) : baseCustom
+    var hsl = hslOverride || theme.hexToHsl(baseCustom.primary)
+    var themeStyle = theme.buildThemeStyle(effectiveCustom, this.data.hasCustomBg, isDark)
     this.setData({
-      activeTheme: customTheme,
+      activeTheme: effectiveCustom,
       themeStyle: themeStyle,
-      previewBlocks: buildPreviewBlocks(customTheme),
-      themeCards: buildThemeCards('custom', customTheme.primary),
+      previewBlocks: buildPreviewBlocks(effectiveCustom),
+      themeCards: buildThemeCards('custom', baseCustom.primary),
       customHsl: hsl,
-      hexInput: customTheme.primary,
-      'appearance.customPrimary': customTheme.primary,
+      hexInput: baseCustom.primary,
+      'appearance.customPrimary': baseCustom.primary,
     })
+  },
+
+  onSelectDarkMode: function (e) {
+    var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
+    if (!mode) return
+    theme.saveAppearance({ darkMode: mode })
+    this.syncState()
   },
 
   onSelectTheme: function (e) {
@@ -307,7 +340,7 @@ Page({
     if (isNaN(val)) return
     var ap = theme.getAppearance()
     ap.bgOpacity = val
-    var preview = buildPreviewMeta(ap)
+    var preview = buildPreviewMeta(ap, !!this.data.isDark)
     var patch = {
       'appearance.bgOpacity': val,
       previewBgImgStyle: preview.previewBgImgStyle,
@@ -336,7 +369,7 @@ Page({
     if (isNaN(val)) return
     var ap = theme.getAppearance()
     ap.bgScrim = val
-    var preview = buildPreviewMeta(ap)
+    var preview = buildPreviewMeta(ap, !!this.data.isDark)
     var patch = {
       'appearance.bgScrim': val,
       previewScrimOpacity: preview.previewScrimOpacity,
@@ -359,7 +392,7 @@ Page({
     if (isNaN(val)) return
     var ap = theme.getAppearance()
     ap.bgBlur = val
-    var preview = buildPreviewMeta(ap)
+    var preview = buildPreviewMeta(ap, !!this.data.isDark)
     var patch = {
       'appearance.bgBlur': val,
       previewBgImgStyle: preview.previewBgImgStyle,

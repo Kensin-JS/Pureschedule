@@ -53,8 +53,22 @@ Page({
     tempFormLocation: '',
     tempFormNote: '',
     tempFormDone: false,
+    tempRepeatMode: 'single',
+    tempRepeatWeekday: 1,
+    tempRepeatStartWeek: '',
+    tempRepeatEndWeek: '',
+    weekdayLabels: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
+    countdowns: [],
+    countdownModalShow: false,
+    countdownModalMode: 'add',
+    countdownFormId: '',
+    countdownFormTitle: '',
+    countdownFormDate: '',
+    countdownPresets: ['四六级', '期末周', '考研', '放假'],
     detailShow: false,
     detail: null,
+    detailNoteEditing: false,
+    detailNoteDraft: '',
   },
 
   onLoad: function (options) {
@@ -142,10 +156,31 @@ Page({
     var termCfg = sync.loadTermConfig()
     var hasSchedule = !!(localData && localData.schedule && Array.isArray(localData.schedule.courses) && localData.schedule.courses.length > 0)
     var mySchedule = hasSchedule ? scheduleUtil.resolveScheduleTerm(localData.schedule, termCfg) : null
+    var customCourses = localStore.loadCustomCourses(mySchedule ? mySchedule.key : '')
+    var overrides = localStore.loadCourseOverrides()
+    if (mySchedule) {
+      var mergedMy = scheduleUtil.mergeCoursesWithUserEdits(mySchedule.courses, customCourses, overrides, mySchedule.key)
+      mySchedule.courses = mergedMy.courses
+    } else if (customCourses.length > 0) {
+      mySchedule = {
+        semesterName: '自定义课表',
+        key: '',
+        startDate: termCfg.semesterStartDate || '',
+        totalWeeks: termCfg.semesterTotalWeeks || 19,
+        sectionTimes: null,
+        courses: customCourses,
+        unscheduled: [],
+      }
+      hasSchedule = true
+    }
     var exams = (localData && localData.exams && Array.isArray(localData.exams.exams))
       ? localData.exams.exams
       : []
-    var tempEvents = localStore.getTempEventsForDate(dateStr)
+    var refStartForWeek = (mySchedule && mySchedule.startDate) || termCfg.semesterStartDate || ''
+    var curRawWeek = refStartForWeek ? scheduleUtil.getRawWeekOfDate(dateStr, refStartForWeek) : 0
+    var tempEvents = localStore.getEffectiveTempEventsForDate(dateStr, curRawWeek)
+    var notesMap = localStore.loadAllCourseNotes()
+    var countdowns = scheduleUtil.computeCountdownItems(localStore.loadCountdowns(), now.todayStr)
     var partner = localStore.getPartnerSchedule()
     var compareMode = !!(this.data.compareMode && partner)
 
@@ -160,6 +195,17 @@ Page({
       partnerSchedule: partner,
       myPalette: this._themePalette || scheduleUtil.DEFAULT_PALETTE,
     })
+
+    var tlNodes = tl.nodes || []
+    var ni
+    for (ni = 0; ni < tlNodes.length; ni++) {
+      var nd = tlNodes[ni]
+      if (nd && nd.kind === 'course' && nd.owner === 'me') {
+        var noteObj = notesMap[String(nd.title || '').replace(/^\s+|\s+$/g, '')]
+        nd.hasNote = !!(noteObj && noteObj.note)
+        nd.noteText = (noteObj && noteObj.note) ? noteObj.note : ''
+      }
+    }
 
     var refStart = (mySchedule && mySchedule.startDate)
       || (partner && partner.semester && partner.semester.startDate)
@@ -197,6 +243,7 @@ Page({
       sharedFreeSummary: tl.sharedFreeSummary || null,
       unscheduledItems: unsched.items || [],
       unscheduledCount: unsched.count || 0,
+      countdowns: countdowns,
       nodes: nodes,
       unplacedExams: unplacedExams,
       isEmptyDay: isEmptyDay,
@@ -308,6 +355,7 @@ Page({
     var now = getNowInfo()
     var targetDate = this.data.selectedDate || now.todayStr
     var defaultTime = (targetDate === now.todayStr && now.nowText) ? now.nowText : '09:00'
+    var wd = scheduleUtil.getIsoWeekday(targetDate) || 1
     this.setData({
       tempModalShow: true,
       tempModalMode: 'add',
@@ -319,6 +367,10 @@ Page({
       tempFormLocation: '',
       tempFormNote: '',
       tempFormDone: false,
+      tempRepeatMode: 'single',
+      tempRepeatWeekday: wd,
+      tempRepeatStartWeek: '',
+      tempRepeatEndWeek: '',
     })
   },
 
@@ -335,6 +387,7 @@ Page({
       }
     }
     if (!target) return
+    var wd = target.weekday || scheduleUtil.getIsoWeekday(target.date || this.data.selectedDate) || 1
     this.setData({
       tempModalShow: true,
       tempModalMode: 'edit',
@@ -346,7 +399,31 @@ Page({
       tempFormLocation: target.location || '',
       tempFormNote: target.note || '',
       tempFormDone: !!target.done,
+      tempRepeatMode: target.isRecurring ? 'weekly' : 'single',
+      tempRepeatWeekday: wd,
+      tempRepeatStartWeek: target.startWeek > 0 ? String(target.startWeek) : '',
+      tempRepeatEndWeek: target.endWeek > 0 ? String(target.endWeek) : '',
     })
+  },
+
+  onSwitchRepeatMode: function (e) {
+    var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
+    if (mode !== 'single' && mode !== 'weekly') return
+    this.setData({ tempRepeatMode: mode })
+  },
+
+  onRepeatWeekdayPick: function (e) {
+    var idx = parseInt(e && e.detail && e.detail.value, 10)
+    if (isNaN(idx) || idx < 0 || idx > 6) return
+    this.setData({ tempRepeatWeekday: idx + 1 })
+  },
+
+  onRepeatStartWeekInput: function (e) {
+    this.setData({ tempRepeatStartWeek: (e && e.detail && e.detail.value) || '' })
+  },
+
+  onRepeatEndWeekInput: function (e) {
+    this.setData({ tempRepeatEndWeek: (e && e.detail && e.detail.value) || '' })
   },
 
   onCloseTempModal: function () {
@@ -385,21 +462,43 @@ Page({
 
   onSaveTempEvent: function () {
     var dateStr = this.data.tempFormDate || this.data.selectedDate || this.data.todayStr
-    var res = localStore.saveTempEvent(dateStr, {
-      id: this.data.tempFormId,
-      date: dateStr,
-      time: this.data.tempFormTime,
-      endTime: this.data.tempFormEndTime,
-      title: this.data.tempFormTitle,
-      location: this.data.tempFormLocation,
-      note: this.data.tempFormNote,
-      done: this.data.tempFormDone,
-    })
+    var isEdit = !!this.data.tempFormId
+    var wasRecurring = this.data.tempFormId && this.data.tempFormId.indexOf('re_') === 0
+    var res
+    if (this.data.tempRepeatMode === 'weekly') {
+      res = localStore.saveRecurringEvent({
+        id: wasRecurring ? this.data.tempFormId : '',
+        weekday: this.data.tempRepeatWeekday,
+        startWeek: this.data.tempRepeatStartWeek,
+        endWeek: this.data.tempRepeatEndWeek,
+        time: this.data.tempFormTime,
+        endTime: this.data.tempFormEndTime,
+        title: this.data.tempFormTitle,
+        location: this.data.tempFormLocation,
+        note: this.data.tempFormNote,
+      })
+      if (res && res.ok && isEdit && !wasRecurring) {
+        localStore.deleteTempEvent(dateStr, this.data.tempFormId)
+      }
+    } else {
+      res = localStore.saveTempEvent(dateStr, {
+        id: !wasRecurring ? this.data.tempFormId : '',
+        date: dateStr,
+        time: this.data.tempFormTime,
+        endTime: this.data.tempFormEndTime,
+        title: this.data.tempFormTitle,
+        location: this.data.tempFormLocation,
+        note: this.data.tempFormNote,
+        done: this.data.tempFormDone,
+      })
+      if (res && res.ok && isEdit && wasRecurring) {
+        localStore.deleteRecurringEvent(this.data.tempFormId)
+      }
+    }
     if (!res || !res.ok) {
       wx.showToast({ title: (res && res.msg) || '请检查输入内容', icon: 'none' })
       return
     }
-    var isEdit = !!this.data.tempFormId
     this.setData({ tempModalShow: false })
     this.refreshTimeline()
     wx.showToast({ title: isEdit ? '已更新' : '已添加', icon: 'success' })
@@ -408,7 +507,9 @@ Page({
   onToggleTempDone: function (e) {
     var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
     if (!id) return
-    var updated = localStore.toggleTempEventDone(this.data.selectedDate, id)
+    var updated = id.indexOf('re_') === 0
+      ? localStore.toggleRecurringDoneForDate(id, this.data.selectedDate)
+      : localStore.toggleTempEventDone(this.data.selectedDate, id)
     if (updated) {
       this.refreshTimeline()
     }
@@ -417,16 +518,110 @@ Page({
   onDeleteTemp: function (e) {
     var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
     if (!id) return
+    var isRecurring = id.indexOf('re_') === 0
     var that = this
     wx.showModal({
-      title: '删除临时安排',
-      content: '确认删除这条临时安排吗？',
+      title: isRecurring ? '删除每周安排' : '删除临时安排',
+      content: isRecurring ? '确认删除这条每周重复安排吗？' : '确认删除这条临时安排吗？',
       confirmText: '删除',
       cancelText: '取消',
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
-        localStore.deleteTempEvent(that.data.selectedDate, id)
+        if (isRecurring) localStore.deleteRecurringEvent(id)
+        else localStore.deleteTempEvent(that.data.selectedDate, id)
+        that.refreshTimeline()
+        wx.showToast({ title: '已删除', icon: 'success' })
+      },
+      fail: function () {
+        wx.showToast({ title: '操作失败，请重试', icon: 'none' })
+      },
+    })
+  },
+
+  // ── 重要日程倒计时 ──
+  onOpenAddCountdown: function () {
+    var now = getNowInfo()
+    var defDate = scheduleUtil.addDays(this.data.selectedDate || now.todayStr, 7) || now.todayStr
+    this.setData({
+      countdownModalShow: true,
+      countdownModalMode: 'add',
+      countdownFormId: '',
+      countdownFormTitle: '',
+      countdownFormDate: defDate,
+    })
+  },
+
+  onTapCountdown: function (e) {
+    var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
+    if (!id) return
+    var list = this.data.countdowns || []
+    var hit = null
+    var i
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === id) {
+        hit = list[i]
+        break
+      }
+    }
+    if (!hit) return
+    this.setData({
+      countdownModalShow: true,
+      countdownModalMode: 'edit',
+      countdownFormId: hit.id,
+      countdownFormTitle: hit.title,
+      countdownFormDate: hit.targetDate,
+    })
+  },
+
+  onCloseCountdownModal: function () {
+    this.setData({ countdownModalShow: false })
+  },
+
+  onCountdownTitleInput: function (e) {
+    this.setData({ countdownFormTitle: (e && e.detail && e.detail.value) || '' })
+  },
+
+  onCountdownPresetTap: function (e) {
+    var name = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.name
+    if (name) this.setData({ countdownFormTitle: name })
+  },
+
+  onCountdownDateChange: function (e) {
+    var val = e && e.detail && e.detail.value
+    if (val) this.setData({ countdownFormDate: val })
+  },
+
+  onSaveCountdown: function () {
+    var res = localStore.saveCountdown({
+      id: this.data.countdownFormId,
+      title: this.data.countdownFormTitle,
+      targetDate: this.data.countdownFormDate,
+    })
+    if (!res || !res.ok) {
+      wx.showToast({ title: (res && res.msg) || '请检查输入', icon: 'none' })
+      return
+    }
+    var isEdit = !!this.data.countdownFormId
+    this.setData({ countdownModalShow: false })
+    this.refreshTimeline()
+    wx.showToast({ title: isEdit ? '已更新' : '已添加', icon: 'success' })
+  },
+
+  onDeleteCountdown: function () {
+    var id = this.data.countdownFormId
+    if (!id) return
+    var that = this
+    wx.showModal({
+      title: '删除倒计时',
+      content: '确认删除这条倒计时吗？',
+      confirmText: '删除',
+      cancelText: '取消',
+      confirmColor: '#e04f4f',
+      success: function (res) {
+        if (!res || !res.confirm) return
+        localStore.deleteCountdown(id)
+        that.setData({ countdownModalShow: false })
         that.refreshTimeline()
         wx.showToast({ title: '已删除', icon: 'success' })
       },
@@ -444,11 +639,42 @@ Page({
     this.setData({
       detailShow: true,
       detail: node,
+      detailNoteEditing: false,
+      detailNoteDraft: node.noteText || '',
     })
   },
 
+  onStartDetailNoteEdit: function () {
+    var cur = this.data.detail
+    this.setData({
+      detailNoteEditing: true,
+      detailNoteDraft: (cur && cur.noteText) ? cur.noteText : '',
+    })
+  },
+
+  onDetailNoteInput: function (e) {
+    this.setData({ detailNoteDraft: (e && e.detail && e.detail.value) || '' })
+  },
+
+  onSaveDetailNote: function () {
+    var cur = this.data.detail
+    if (!cur || cur.kind !== 'course' || cur.owner !== 'me') return
+    var res = localStore.saveCourseNote(cur.title, this.data.detailNoteDraft)
+    if (!res || !res.ok) {
+      wx.showToast({ title: (res && res.msg) || '保存失败', icon: 'none' })
+      return
+    }
+    this.setData({
+      detailNoteEditing: false,
+      'detail.hasNote': !!res.note,
+      'detail.noteText': res.note || '',
+    })
+    this.refreshTimeline()
+    wx.showToast({ title: res.note ? '便签已保存' : '便签已清空', icon: 'success' })
+  },
+
   onDetailClose: function () {
-    this.setData({ detailShow: false })
+    this.setData({ detailShow: false, detailNoteEditing: false })
   },
 
   noop: function () {},

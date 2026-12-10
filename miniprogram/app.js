@@ -28,6 +28,22 @@ App({
     }
   },
 
+  // 系统主题切换（仅当外观配置为跟随系统时动态刷新当前栈顶页）
+  onThemeChange: function () {
+    try {
+      var theme = require('./utils/theme.js')
+      var ap = theme.getAppearance()
+      if (!ap || ap.darkMode !== 'system') return
+      if (typeof getCurrentPages !== 'function') return
+      var pages = getCurrentPages()
+      var top = pages && pages.length ? pages[pages.length - 1] : null
+      if (!top || !top.route) return
+      var segs = String(top.route).split('/')
+      var pageName = segs.length ? segs[segs.length - 1] : 'index'
+      theme.applyPageTheme(top, pageName)
+    } catch (e) { /* 忽略主题切换异常 */ }
+  },
+
   // 全局未捕获异常日志：App 级兜底记录，便于线上排查（不影响正常流程）
   onError(error) {
     console.error('[app] 未捕获异常:', error)

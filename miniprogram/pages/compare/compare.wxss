@@ -8,7 +8,7 @@
 .section-title {
   font-size: 24rpx;
   font-weight: 600;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   margin: 22rpx 0 12rpx 12rpx;
 }
 
@@ -35,13 +35,13 @@
 .empty-sync-title {
   font-size: 27rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .empty-sync-sub {
   margin-top: 6rpx;
   font-size: 23rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   line-height: 1.45;
 }
 
@@ -71,7 +71,7 @@
 }
 
 .tonal-pill {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   color: var(--theme-primary, #1A64B8);
   border: 1rpx solid var(--theme-border, #DCE4F0);
 }
@@ -87,7 +87,7 @@
 
 .info-label {
   font-size: 25rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   flex-shrink: 0;
   margin-right: 16rpx;
 }
@@ -95,7 +95,7 @@
 .info-val {
   font-size: 25rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   text-align: right;
 }
 
@@ -123,7 +123,7 @@
 .field-label {
   font-size: 25rpx;
   font-weight: 600;
-  color: #475569;
+  color: var(--theme-text-sub, #5B6678);
   margin-bottom: 10rpx;
 }
 
@@ -133,12 +133,12 @@
 
 .text-input {
   height: 78rpx;
-  background: #F8FAFC;
+  background: var(--theme-input-bg, #F4F7FC);
   border: 1rpx solid #E2E8F0;
   border-radius: 16rpx;
   padding: 0 20rpx;
   font-size: 27rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   box-sizing: border-box;
 }
 
@@ -183,7 +183,7 @@ button.primary-btn::after {
 .qr-canvas {
   width: 220px;
   height: 220px;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 16rpx;
   border: 1rpx solid #E2E8F0;
 }
@@ -191,7 +191,7 @@ button.primary-btn::after {
 .qr-hint {
   margin-top: 10rpx;
   font-size: 22rpx;
-  color: #64748B;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .qr-fallback-box {
@@ -209,7 +209,7 @@ button.primary-btn::after {
 }
 
 .code-preview {
-  background: #F8FAFC;
+  background: var(--theme-input-bg, #F4F7FC);
   border: 1rpx solid #E2E8F0;
   border-radius: 16rpx;
   padding: 16rpx 18rpx;
@@ -249,7 +249,7 @@ button.primary-btn::after {
 
 .save-pill {
   background: var(--theme-tint, #EFF3F9);
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   border: 1rpx solid var(--theme-border, #DCE4F0);
 }
 
@@ -307,18 +307,18 @@ button.primary-btn::after {
 .partner-time {
   margin-top: 4rpx;
   font-size: 21rpx;
-  color: #64748B;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .code-textarea {
   width: 100%;
   height: 180rpx;
-  background: #F8FAFC;
+  background: var(--theme-input-bg, #F4F7FC);
   border: 1rpx solid #E2E8F0;
   border-radius: 16rpx;
   padding: 16rpx 18rpx;
   font-size: 24rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   box-sizing: border-box;
   line-height: 1.45;
 }
@@ -368,5 +368,5 @@ button.primary-btn::after {
   margin-top: 14rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }

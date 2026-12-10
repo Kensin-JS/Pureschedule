@@ -21,6 +21,7 @@ var build = require('./build.js')
 var LOCAL_KEY = 'localData'
 var SESSION_TICKET_KEY = 'jwSessionTicket'
 var ROOM_META_KEY = 'roomMetaCache'
+var CREDIT_PROGRESS_KEY = 'creditProgressCache'
 
 // 数据版本号：每次 saveLocalData 自增。页面 onLoad 记下当时版本，onShow 时比对，
 // 版本变了说明别处（登录页云同步 / 其它页同步）刚写过新缓存 → 重新读缓存渲染。
@@ -336,6 +337,7 @@ function clearLocalData() {
   try { wx.removeStorageSync(LOCAL_KEY) } catch (e) { /* 忽略 */ }
   clearSessionTicket()
   try { wx.removeStorageSync(ROOM_META_KEY) } catch (e) { /* 忽略 */ }
+  try { wx.removeStorageSync(CREDIT_PROGRESS_KEY) } catch (e2) { /* 忽略 */ }
   dataVersion += 1
 }
 
@@ -1108,6 +1110,94 @@ function fetchTermGradeDetailsViaTicket(yearText, term) {
   })
 }
 
+function loadCreditProgress() {
+  try {
+    if (typeof wx === 'undefined' || !wx.getStorageSync) return null
+    var d = wx.getStorageSync(CREDIT_PROGRESS_KEY)
+    return (d && typeof d === 'object' && typeof d.source === 'string' && (d.source.indexOf('N255076') >= 0 || d.source.indexOf('N105515') >= 0)) ? d : null
+  } catch (e) {
+    return null
+  }
+}
+
+function hasAnyCreditNumber(cp) {
+  if (!cp || typeof cp !== 'object') return false
+  return typeof cp.requiredTotal === 'number'
+    || typeof cp.earnedTotal === 'number'
+    || typeof cp.selectedTotal === 'number'
+    || typeof cp.publicElectiveRequired === 'number'
+    || typeof cp.innovationRequired === 'number'
+}
+
+function saveCreditProgress(cpData) {
+  if (!cpData || typeof cpData !== 'object') return
+  try {
+    if (typeof wx !== 'undefined' && wx.setStorageSync) {
+      wx.setStorageSync(CREDIT_PROGRESS_KEY, cpData)
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+/** 复用会话票据拉取 N255076/N105515 学业学分进度（独立隔离缓存，不影响 localData 契约） */
+function fetchCreditProgressViaTicket() {
+  var ticket = loadSessionTicket()
+  if (!ticket) {
+    return Promise.resolve({ ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' })
+  }
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
+  }
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'getSchedule',
+      data: {
+        action: 'syncWithTicket',
+        sessionTicket: ticket,
+        scope: 'creditProgress',
+      },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
+    }
+    if (r.code === 1002) {
+      clearSessionTicket()
+      return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
+    }
+    if (r.code !== 0) {
+      return { ok: false, msg: r.msg || '获取培养方案学分失败，请重试' }
+    }
+    var data = r.data || {}
+    if (data.sessionTicket) saveSessionTicket(data.sessionTicket)
+    var cp = data.creditProgress || null
+    if (!cp) {
+      return {
+        ok: false,
+        needDeploy: true,
+        msg: '云函数 getSchedule 尚未更新部署，请先在微信开发者工具上传并部署 cloudfunctions/getSchedule',
+      }
+    }
+    if (!hasAnyCreditNumber(cp)) {
+      return {
+        ok: false,
+        empty: true,
+        msg: '教务页暂未返回培养方案学分，可先点「设置目标」手动填写',
+        diag: data.diag || null,
+      }
+    }
+    saveCreditProgress(cp)
+    return { ok: true, creditProgress: cp }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    return { ok: false, msg: msg }
+  })
+}
+
 module.exports = {
   loadLocalData: loadLocalData,
   loadTermConfig: loadTermConfig,
@@ -1123,6 +1213,10 @@ module.exports = {
   clearSessionTicket: clearSessionTicket,
   loadRoomMeta: loadRoomMeta,
   saveRoomMeta: saveRoomMeta,
+  loadCreditProgress: loadCreditProgress,
+  saveCreditProgress: saveCreditProgress,
+  fetchCreditProgressViaTicket: fetchCreditProgressViaTicket,
+  CREDIT_PROGRESS_KEY: CREDIT_PROGRESS_KEY,
   runSyncFlow: runSyncFlow,
   guideFirstUse: guideFirstUse,
   loadDataFor: loadDataFor,

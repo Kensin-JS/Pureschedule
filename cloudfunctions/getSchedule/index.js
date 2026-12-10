@@ -88,6 +88,13 @@ const ENDPOINTS = {
   roomIndex: JW_BASE + '/cdjy/cdjy_cxCdjyIndex.html?gnmkdm=N2155&layout=default',
   // 空闲教室查询端点（N2155）
   emptyRooms: JW_BASE + '/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155',
+  // 学业学分及退课情况查询页（N255076）
+  creditProgress: JW_BASE + '/xkcx/xkmdcx_cxXkxfhtqkIndex.html?gnmkdm=N255076&layout=default&hasHeader=true',
+  creditProgressQuery: JW_BASE + '/xkcx/xkmdcx_cxXkxfhtqkIndex.html?doType=query&gnmkdm=N255076',
+  // 学业情况查询主页与教学执行计划学分树（N105515，兜底方案要求学分）
+  academicIndex: JW_BASE + '/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default',
+  academicIndexQuery: JW_BASE + '/xsxy/xsxyqk_cxXsxyqkIndex.html?doType=query&gnmkdm=N105515',
+  academicPlanJson: JW_BASE + '/xsxy/xsxyqk_cxJxzxjhxfyq.html?gnmkdm=N105515',
 }
 
 // 成绩/考试的公共请求体（xnm/xqm 留空 = 拉全量，当前学期过滤交给 build.js）
@@ -2621,7 +2628,126 @@ async function handleRoomAction(action, ev) {
   }
 }
 
-/** 复用 6 小时会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail） */
+/** 解析教务 N255076（学生选课学分及退课情况查询）HTML 页面，仅提取数值白名单，绝不返回原始文本或 PII */
+function parseCreditProgressHtml(html) {
+  const raw = String(html || '')
+  const plain = raw
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0) })
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  function matchNum(patterns) {
+    for (let i = 0; i < patterns.length; i++) {
+      const m = patterns[i].exec(plain)
+      if (m && m[1] !== undefined) {
+        const n = parseFloat(m[1])
+        if (!isNaN(n) && n >= 0) return Math.round(n * 100) / 100
+      }
+    }
+    return null
+  }
+
+  const requiredTotal = matchNum([
+    /培养方案[^0-9]{0,20}(?:最低)?要求学分[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
+    /(?:计划要求总学分|要求总学分|毕业最低学分|最低要求学分|要求学分)[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
+    /毕业要求总?学分[是为：:\s]*(\d+(?:\.\d+)?)/,
+  ])
+  const innovationRequired = matchNum([
+    /创新创业实践学分[^0-9]{0,16}(?:要求|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
+    /创新创业[^0-9]{0,20}(?:要求|需修)[为是：:\s]*(\d+(?:\.\d+)?)/,
+  ])
+  const innovationEarned = matchNum([
+    /创新创业实践学分[^。；\n]{0,40}已获得[^0-9]{0,8}(\d+(?:\.\d+)?)/,
+    /已获得[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)[^。；\n]{0,16}创新创业/,
+  ])
+  const earnedTotal = matchNum([
+    /(?:毕业总学分|累计已获|已获得总?学分|已修总?学分|已获得学分)[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)?/,
+    /已获得[：:\s]*(\d+(?:\.\d+)?)\s*(?:分|学分)/,
+  ])
+  const selectedTotal = matchNum([
+    /共选修了?\s*(\d+(?:\.\d+)?)\s*学?分/,
+    /累计选修[：:\s]*(\d+(?:\.\d+)?)\s*学?分/,
+  ])
+  const publicElectiveRequired = matchNum([
+    /(?:通识选修课?|公共选修课?|公选课?)[^0-9]{0,18}(?:最低)?(?:要求|应修|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
+  ])
+
+  return {
+    source: 'N255076',
+    requiredTotal: requiredTotal,
+    earnedTotal: earnedTotal,
+    selectedTotal: selectedTotal,
+    publicElectiveRequired: publicElectiveRequired,
+    innovationRequired: innovationRequired,
+    innovationEarned: innovationEarned,
+    fetchedAt: new Date().toISOString(),
+  }
+}
+
+/** 解析正方 N105515（学业情况查询）教学执行计划学分树 JSON，仅提取数值白名单 */
+function parseAcademicPlanJson(payload) {
+  const list = Array.isArray(payload) ? payload : itemsOf(payload)
+  let requiredTotal = null
+  let earnedTotal = null
+  let publicElectiveRequired = null
+  let innovationRequired = null
+  let innovationEarned = null
+
+  function toCredit(v) {
+    if (v === null || v === undefined || v === '') return null
+    const n = parseFloat(v)
+    return (!isNaN(n) && n >= 0) ? Math.round(n * 100) / 100 : null
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i]
+    if (!it || typeof it !== 'object') continue
+    const name = String(it.xfyqjd_mc || it.kclbmc || it.kcxzmc || it.mc || it.jdmc || '').trim()
+    const req = toCredit(it.yqzxf !== undefined ? it.yqzxf : (it.xfyq !== undefined ? it.xfyq : it.zxf))
+    const earned = toCredit(it.hdzxf !== undefined ? it.hdzxf : (it.yhxf !== undefined ? it.yhxf : it.yxzxf))
+    if (!name) continue
+    if (/毕业|总学分|培养方案|主修/.test(name) && req !== null && req > 0) {
+      if (requiredTotal === null || req > requiredTotal) {
+        requiredTotal = req
+        if (earned !== null) earnedTotal = earned
+      }
+    }
+    if (/通识选修|公共选修|公选/.test(name) && req !== null && req > 0) {
+      if (publicElectiveRequired === null) publicElectiveRequired = req
+    }
+    if (/创新创业/.test(name)) {
+      if (req !== null && innovationRequired === null) innovationRequired = req
+      if (earned !== null && innovationEarned === null) innovationEarned = earned
+    }
+  }
+
+  return {
+    source: 'N105515',
+    requiredTotal: requiredTotal,
+    earnedTotal: earnedTotal,
+    selectedTotal: null,
+    publicElectiveRequired: publicElectiveRequired,
+    innovationRequired: innovationRequired,
+    innovationEarned: innovationEarned,
+    itemCount: list.length,
+    fetchedAt: new Date().toISOString(),
+  }
+}
+
+async function getJwPageWith901(url, jar, budget) {
+  let resp = await getPage(url, jar, { Referer: WFW_REFERER }, budget)
+  if (resp && resp.status === 901) {
+    await enterJwHome(jar, budget)
+    resp = await getPage(url, jar, { Referer: WFW_REFERER }, budget)
+  }
+  return resp
+}
+
+/** 复用 6 小时会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail）或 N255076/N105515（creditProgress） */
 async function handleSyncWithTicket(ev) {
   const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
@@ -2631,6 +2757,134 @@ async function handleSyncWithTicket(ev) {
   const budget = createBudget(TOTAL_TIMEOUT)
 
   try {
+    if (ev.scope === 'creditProgress') {
+      let resp
+      try {
+        resp = await getJwPageWith901(ENDPOINTS.creditProgress, jar, budget)
+      } catch (e) {
+        if (isSessionExpiredError(e)) {
+          return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
+        }
+        throw e
+      }
+      const html = String((resp && resp.data) || '')
+      const htmlTitle = extractHtmlTitle(html)
+      if (looksLikeLoginForm(html) || /统一身份认证|用户登录/.test(htmlTitle)) {
+        return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
+      }
+      const parsed = parseCreditProgressHtml(html)
+      const apiHints = []
+      const apiRe = /[\w/]*_cx[\w]*\.html/gi
+      let am
+      while ((am = apiRe.exec(html)) !== null && apiHints.length < 6) {
+        if (apiHints.indexOf(am[0]) < 0) apiHints.push(am[0])
+      }
+      const diag = {
+        n255076Status: resp ? resp.status : 0,
+        n255076Len: html.length,
+        n255076Apis: apiHints,
+        n255076QueryStatus: 0,
+        n255076QueryErr: '',
+        n105515Status: 0,
+        n105515Len: 0,
+        n105515JsonCount: 0,
+        n105515JsonErr: '',
+      }
+      const hitSources = []
+      function hasAnyVal(p) {
+        return !!(p && (p.requiredTotal !== null || p.earnedTotal !== null || p.selectedTotal !== null || p.publicElectiveRequired !== null || p.innovationRequired !== null))
+      }
+      if (hasAnyVal(parsed)) hitSources.push('N255076')
+
+      function mergeCp(dst, src) {
+        if (!src) return
+        const fields = ['requiredTotal', 'earnedTotal', 'selectedTotal', 'publicElectiveRequired', 'innovationRequired', 'innovationEarned']
+        for (let fi = 0; fi < fields.length; fi++) {
+          const fk = fields[fi]
+          if (dst[fk] === null && src[fk] !== null && src[fk] !== undefined) dst[fk] = src[fk]
+        }
+      }
+
+      // Step B: N255076 AJAX Query
+      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null) {
+        try {
+          const qPayload = await postJwJson(ENDPOINTS.creditProgressQuery, 'xnm=&xqm=&queryModel.showCount=200&queryModel.currentPage=1', jar, budget)
+          diag.n255076QueryStatus = 200
+          const qPlan = parseAcademicPlanJson(qPayload)
+          const qText = parseCreditProgressHtml(typeof qPayload === 'string' ? qPayload : JSON.stringify(qPayload || {}))
+          if (hasAnyVal(qPlan)) {
+            mergeCp(parsed, qPlan)
+            if (hitSources.indexOf('N255076') < 0) hitSources.push('N255076')
+          }
+          if (hasAnyVal(qText)) {
+            mergeCp(parsed, qText)
+            if (hitSources.indexOf('N255076') < 0) hitSources.push('N255076')
+          }
+        } catch (eq) {
+          diag.n255076QueryErr = safeMessage(eq, '').slice(0, 60)
+        }
+      }
+
+      // Step C: N105515 先页后树（先 GET 学业情况主页拿文本与 xfyqjd_id，再 POST 学分树 JSON）
+      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null) {
+        let xfyqjdId = ''
+        try {
+          const idxResp = await getJwPageWith901(ENDPOINTS.academicIndex, jar, budget)
+          diag.n105515Status = idxResp ? idxResp.status : 0
+          const idxHtml = String((idxResp && idxResp.data) || '')
+          diag.n105515Len = idxHtml.length
+          if (!looksLikeLoginForm(idxHtml)) {
+            const xm1 = /id=["']xfyqjd_id["'][^>]*value=["']([^"']+)["']/i.exec(idxHtml)
+              || /xfyqjd_id\s*[:=]\s*["']([^"']+)["']/i.exec(idxHtml)
+            if (xm1 && xm1[1]) xfyqjdId = xm1[1].trim()
+            const idxParsed = parseCreditProgressHtml(idxHtml)
+            if (hasAnyVal(idxParsed)) {
+              mergeCp(parsed, idxParsed)
+              if (hitSources.indexOf('N105515') < 0) hitSources.push('N105515')
+            }
+          }
+        } catch (e2) { /* 兜底页面失败不阻断 */ }
+
+        try {
+          const treeBody = xfyqjdId ? ('xfyqjd_id=' + encodeURIComponent(xfyqjdId)) : 'xnm=&xqm='
+          const planPayload = await postJwJson(ENDPOINTS.academicPlanJson, treeBody, jar, budget)
+          const planParsed = parseAcademicPlanJson(planPayload)
+          diag.n105515JsonCount = planParsed.itemCount || 0
+          if (hasAnyVal(planParsed)) {
+            mergeCp(parsed, planParsed)
+            if (hitSources.indexOf('N105515') < 0) hitSources.push('N105515')
+          }
+        } catch (e1) {
+          diag.n105515JsonErr = safeMessage(e1, '').slice(0, 60)
+        }
+
+        if (parsed.requiredTotal === null) {
+          try {
+            const idxQPayload = await postJwJson(ENDPOINTS.academicIndexQuery, 'xnm=&xqm=&queryModel.showCount=200&queryModel.currentPage=1', jar, budget)
+            const idxQParsed = parseAcademicPlanJson(idxQPayload)
+            if (hasAnyVal(idxQParsed)) {
+              mergeCp(parsed, idxQParsed)
+              if (hitSources.indexOf('N105515') < 0) hitSources.push('N105515')
+            }
+          } catch (e3) { /* 忽略 */ }
+        }
+      }
+
+      parsed.source = hitSources.length > 0 ? hitSources.join('+') : 'N255076'
+      diag.hasAny = hasAnyVal(parsed)
+      console.log('[getSchedule] creditProgress:', JSON.stringify(diag))
+
+      return {
+        code: 0,
+        msg: 'ok',
+        data: {
+          creditProgress: parsed,
+          diag: diag,
+          sessionTicket: buildSessionTicket(jar),
+        },
+      }
+    }
+
     if (ev.scope === 'gradeDetail') {
       const yearStr = String(ev.yearText || '').trim()
       const xnm = yearStr.split('-')[0].slice(0, 4)
@@ -2803,4 +3057,6 @@ exports._internal = {
   parseRoomMetaHtml: parseRoomMetaHtml,
   buildRoomsPayload: buildRoomsPayload,
   handleRoomAction: handleRoomAction,
+  parseCreditProgressHtml: parseCreditProgressHtml,
+  parseAcademicPlanJson: parseAcademicPlanJson,
 }

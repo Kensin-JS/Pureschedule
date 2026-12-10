@@ -38,6 +38,131 @@ function fmt2(n) {
   return (Math.round(n * 100) / 100).toFixed(2)
 }
 
+/** 广海 5.0 制百分制换算绩点：<60 -> 0，60..100 -> (score-50)/10 */
+function scoreToGpa(score) {
+  var n = toNum(score)
+  if (isNaN(n)) return 0
+  if (n < 60) return 0
+  if (n > 100) n = 100
+  return Math.round(((n - 50) / 10) * 100) / 100
+}
+
+/** 增强过滤与排序：支持关键词、性质标签（all/required/elective/failed）与排序 */
+function filterCoursesAdvanced(courses, opts) {
+  var o = opts || {}
+  var kw = String(o.keyword || '').replace(/^\s+|\s+$/g, '').toLowerCase()
+  var searchAll = !!(kw && o.searchAllTerms)
+  var tag = o.filterTag || 'all'
+  var sortBy = o.sortBy || 'default'
+  var list = (courses || []).filter(function (c) {
+    if (!c) return false
+    if (!searchAll) {
+      if (o.year && c.yearText !== o.year) return false
+      if (o.term && String(c.term) !== String(o.term)) return false
+    }
+    if (kw) {
+      var hay = [c.courseName || '', c.teacher || '', c.courseCode || ''].join(' ').toLowerCase()
+      if (hay.indexOf(kw) < 0) return false
+    }
+    if (tag === 'required') {
+      if (String(c.nature || '').indexOf('必修') < 0) return false
+    } else if (tag === 'elective') {
+      var nat = String(c.nature || '')
+      var tp = String(c.type || '')
+      if (nat.indexOf('选修') < 0 && tp.indexOf('选修') < 0) return false
+    } else if (tag === 'failed') {
+      var sn = toNum(c.score)
+      var gn = toNum(c.gp)
+      var rawS = String(c.score || '')
+      var isFail = (!isNaN(sn) && sn < 60)
+        || (!isNaN(gn) && gn <= 0 && rawS !== '')
+        || /不及格|缺考|作弊|取消/.test(rawS)
+      if (!isFail) return false
+    }
+    return true
+  })
+  if (sortBy === 'scoreDesc') {
+    list = list.slice().sort(function (a, b) {
+      var sa = toNum(a.score); var sb = toNum(b.score)
+      if (isNaN(sa) && isNaN(sb)) return 0
+      if (isNaN(sa)) return 1
+      if (isNaN(sb)) return -1
+      return sb - sa
+    })
+  } else if (sortBy === 'scoreAsc') {
+    list = list.slice().sort(function (a, b) {
+      var sa = toNum(a.score); var sb = toNum(b.score)
+      if (isNaN(sa) && isNaN(sb)) return 0
+      if (isNaN(sa)) return 1
+      if (isNaN(sb)) return -1
+      return sa - sb
+    })
+  } else if (sortBy === 'creditDesc') {
+    list = list.slice().sort(function (a, b) {
+      return (toNum(b.credit) || 0) - (toNum(a.credit) || 0)
+    })
+  }
+  return list
+}
+
+/** GPA 模拟试算：在已有课程上叠加模拟课程（credit, gp） */
+function computeSimulatedGpa(baseCourses, simItems) {
+  var base = weightedGpa(baseCourses || [])
+  var sumGp = 0
+  var creditGp = 0
+  ;(baseCourses || []).forEach(function (c) {
+    var credit = toNum(c && c.credit)
+    var g = toNum(c && c.gp)
+    if (!isNaN(credit) && credit > 0 && !isNaN(g)) {
+      sumGp += g * credit
+      creditGp += credit
+    }
+  })
+  var addedCredit = 0
+  ;(simItems || []).forEach(function (it) {
+    if (!it) return
+    var c = toNum(it.credit)
+    var g = toNum(it.gp)
+    if (isNaN(c) || c <= 0 || isNaN(g)) return
+    sumGp += g * c
+    creditGp += c
+    addedCredit += c
+  })
+  var origNum = creditGp > 0 && base.avgGp !== '—' ? parseFloat(base.avgGp) : NaN
+  var simNum = creditGp > 0 ? (sumGp / creditGp) : NaN
+  var delta = (!isNaN(origNum) && !isNaN(simNum)) ? (simNum - origNum) : 0
+  var deltaRounded = Math.round(delta * 100) / 100
+  var deltaText = deltaRounded > 0 ? ('+' + fmt2(deltaRounded)) : (deltaRounded < 0 ? fmt2(deltaRounded) : '0.00')
+  return {
+    origGpa: base.avgGp,
+    simGpa: !isNaN(simNum) ? fmt2(simNum) : '—',
+    delta: deltaRounded,
+    deltaText: deltaText,
+    addedCredit: fmt2(addedCredit),
+    totalCredit: fmt2(creditGp),
+  }
+}
+
+/** 将 byTerm 转换为 Canvas 2D 趋势图点集 */
+function buildTrendPoints(byTerm) {
+  var out = []
+  ;(byTerm || []).forEach(function (t) {
+    if (!t) return
+    var g = parseFloat(t.gpa)
+    if (isNaN(g)) return
+    var m = /^(\d{4})-(\d{4})-(\d+)/.exec(String(t.key || ''))
+    var shortLabel = m ? (m[1].slice(2) + '-' + m[3]) : String(t.key || '')
+    out.push({
+      key: t.key,
+      label: t.label || t.key,
+      shortLabel: shortLabel,
+      gpa: g,
+      gpaText: fmt2(g),
+    })
+  })
+  return out
+}
+
 /** 小计：共N门 / 加权平均分(Σscore·credit/Σcredit，非数字成绩跳过) / 总学分(Σcredit) / 平均绩点(Σgp·credit/Σcredit，非数字绩点跳过) */
 function computeSubtotal(list) {
   const rows = list || []
@@ -143,6 +268,7 @@ Page({
     yearIndex: 0,
     termIndex: 0,
     selYear: '',
+    yearLabel: '全部学年',
     selTerm: '',              // '' = 全部学期
     termLabel: '全部',
     rows: [],                 // 过滤后的展示行（含 scoreColor/isNumScore/rowKey）
@@ -153,16 +279,41 @@ Page({
     fetchingDetails: false,   // 按学期拉取明细请求中
     showDetail: false,
     detail: null,             // {courseName, fields:[{label,value,color?}]}
+    keyword: '',
+    searchAllTerms: false,
+    filterTag: 'all',
+    sortBy: 'default',
+    filterTags: [
+      { id: 'all', label: '全部' },
+      { id: 'required', label: '必修' },
+      { id: 'elective', label: '选修' },
+      { id: 'failed', label: '不及格' },
+    ],
+    showTrend: false,
+    hasTrendData: false,
+    trendPoints: [],
+    showSimModal: false,
+    simItems: [],
+    simResult: { origGpa: '—', simGpa: '—', delta: 0, deltaText: '0.00', addedCredit: '0.00', totalCredit: '0.00' },
+    simFormName: '',
+    simFormCredit: '2',
+    simFormScore: '85',
+    simFormGp: '3.50',
   },
 
   onLoad() {
-    theme.applyPageTheme(this, 'grades')
+    var t = theme.applyPageTheme(this, 'grades')
+    this._themePrimary = (t && t.primary) ? t.primary : '#1A64B8'
     this.loadGrades()
   },
 
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
   onShow() {
-    theme.applyPageTheme(this, 'grades')
+    var t = theme.applyPageTheme(this, 'grades')
+    this._themePrimary = (t && t.primary) ? t.primary : '#1A64B8'
+    if (this.data.showTrend) {
+      this.drawTrendChart()
+    }
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       return
@@ -213,7 +364,7 @@ Page({
     // GPA 汇总基于全部课程（不受 picker 过滤影响），只在数据加载时算一次
     const gpaSummary = computeGpaSummary(this.rawCourses)
     // 学年选项保持接口顺序；学期选项 = [全部, 第1学期, 第2学期...]（去重升序）
-    const yearOptions = []
+    const yearOptions = ['']
     const termSet = []
     ;(Array.isArray(d.semesters) ? d.semesters : []).forEach(function (s) {
       if (!s) return
@@ -226,42 +377,55 @@ Page({
     })
     termSet.sort(function (a, b) { return Number(a) - Number(b) })
     const yearDisplayOptions = yearOptions.map(function (year) {
-      return year === build.CURRENT_TERM.xnmc ? `${year}（当前学期）` : year
+      if (!year) return '全部学年'
+      return year === build.CURRENT_TERM.xnmc ? (year + '（当前学期）') : year
     })
-    const termOptions = ['全部'].concat(termSet.map(function (t) { return `第${t}学期` }))
+    const termOptions = ['全部'].concat(termSet.map(function (t) { return '第' + t + '学期' }))
     this.termValues = [''].concat(termSet) // picker 索引 → 学期值（0 = 全部）
-    // 默认选中最新学年学期（semesters 数组最后一项）
-    const semesters = Array.isArray(d.semesters) ? d.semesters : []
-    const last = semesters.length ? semesters[semesters.length - 1] : null
-    const yearIndex = last && last.year ? Math.max(0, yearOptions.indexOf(last.year)) : 0
-    const lastTerm = last && last.term !== null && last.term !== undefined ? String(last.term) : ''
-    const rawTermIndex = lastTerm ? this.termValues.indexOf(lastTerm) : 0
-    const termIndex = rawTermIndex < 0 ? 0 : rawTermIndex
+    // 默认选中全部学年 + 全部学期，一次列出全部成绩
+    const yearIndex = 0
+    const termIndex = 0
+    var trendPoints = buildTrendPoints(gpaSummary.byTerm)
     this.setData({
       loading: false,
       sourceBadge: badge || '',
       needHistoryBanner: !sync.hasRecentHistorySync(30),
       gpaSummary,
+      hasTrendData: trendPoints.length >= 2,
+      trendPoints: trendPoints,
       yearOptions,
       yearDisplayOptions,
       termOptions,
       yearIndex,
       termIndex,
-      selYear: (last && last.year) || '',
-      selTerm: lastTerm,
-      termLabel: termOptions[termIndex] || '全部',
+      selYear: '',
+      yearLabel: '全部学年',
+      selTerm: '',
+      termLabel: '全部',
     })
     this.applyFilter()
+    this.refreshSimResult()
+    if (this.data.showTrend && trendPoints.length >= 2) {
+      this.drawTrendChart()
+    }
   },
 
-  /** picker 变化 → 纯前端过滤，不重新发请求；同时刷新底部栏学年 GPA */
+  /** picker / 搜索 / 筛选变化 → 纯前端过滤，不重新发请求；同时刷新底部栏学年 GPA */
   applyFilter() {
-    const list = filterCourses(this.rawCourses || [], this.data.selYear, this.data.selTerm)
-    // 底部栏「学年平均绩点」：选中学年的加权 GPA（与学期筛选无关，学年固定）
+    const list = filterCoursesAdvanced(this.rawCourses || [], {
+      year: this.data.selYear,
+      term: this.data.selTerm,
+      keyword: this.data.keyword,
+      searchAllTerms: this.data.searchAllTerms,
+      filterTag: this.data.filterTag,
+      sortBy: this.data.sortBy,
+    })
+    // 底部栏「学年平均绩点」：选中学年的加权 GPA；全部学年时显示当前筛选列表的平均绩点
+    const sub = computeSubtotal(list)
     const yearList = this.data.selYear
       ? (this.rawCourses || []).filter((c) => c && c.yearText === this.data.selYear)
-      : this.rawCourses || []
-    const yGpa = weightedGpa(yearList)
+      : []
+    const yGpa = this.data.selYear ? weightedGpa(yearList) : { avgGp: sub.avgGp }
     this.setData({
       rows: list.map(function (c, i) {
         const row = Object.assign({}, c)
@@ -270,14 +434,25 @@ Page({
         row.isNumScore = !isNaN(toNum(c && c.score))
         return row
       }),
-      subtotal: computeSubtotal(list),
+      subtotal: sub,
       yearGpa: yGpa.avgGp || '—',
     })
   },
 
   onYearPick(e) {
     const idx = parseInt(e.detail.value, 10) || 0
-    this.setData({ yearIndex: idx, selYear: this.data.yearOptions[idx] || '' })
+    const nextYear = this.data.yearOptions[idx] || ''
+    const patch = {
+      yearIndex: idx,
+      selYear: nextYear,
+      yearLabel: nextYear || '全部学年',
+    }
+    if (!nextYear) {
+      patch.termIndex = 0
+      patch.selTerm = ''
+      patch.termLabel = '全部'
+    }
+    this.setData(patch)
     this.applyFilter()
   },
 
@@ -290,6 +465,220 @@ Page({
     })
     this.applyFilter()
   },
+
+  onKeywordInput: function (e) {
+    this.setData({ keyword: (e && e.detail && e.detail.value) || '' })
+    this.applyFilter()
+  },
+
+  onClearKeyword: function () {
+    this.setData({ keyword: '' })
+    this.applyFilter()
+  },
+
+  onToggleSearchAllTerms: function () {
+    this.setData({ searchAllTerms: !this.data.searchAllTerms })
+    this.applyFilter()
+  },
+
+  onSelectFilterTag: function (e) {
+    var tag = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.tag
+    if (!tag) return
+    this.setData({ filterTag: tag })
+    this.applyFilter()
+  },
+
+  onCycleSort: function () {
+    var order = ['default', 'scoreDesc', 'scoreAsc', 'creditDesc']
+    var cur = this.data.sortBy || 'default'
+    var next = order[(order.indexOf(cur) + 1) % order.length]
+    this.setData({ sortBy: next })
+    this.applyFilter()
+  },
+
+  // ── 学期 GPA 趋势图（Canvas 2D） ──
+  onToggleTrend: function () {
+    if (!this.data.hasTrendData) {
+      wx.showToast({ title: '至少需要 2 个学期成绩才可生成趋势图', icon: 'none' })
+      return
+    }
+    var next = !this.data.showTrend
+    this.setData({ showTrend: next })
+    if (next) {
+      var that = this
+      setTimeout(function () { that.drawTrendChart() }, 60)
+    }
+  },
+
+  drawTrendChart: function () {
+    var points = this.data.trendPoints || []
+    if (points.length < 2 || typeof wx === 'undefined' || typeof wx.createSelectorQuery !== 'function') return
+    var that = this
+    var isDark = !!this.data.isDark
+    var primary = this._themePrimary || '#1A64B8'
+    wx.createSelectorQuery().in(this).select('#gpaTrendCanvas').fields({ node: true, size: true }).exec(function (res) {
+      var item = res && res[0]
+      if (!item || !item.node) return
+      var canvas = item.node
+      var ctx = canvas.getContext('2d')
+      var dpr = 2
+      try {
+        if (typeof wx.getWindowInfo === 'function') dpr = wx.getWindowInfo().pixelRatio || 2
+        else if (typeof wx.getSystemInfoSync === 'function') dpr = wx.getSystemInfoSync().pixelRatio || 2
+      } catch (e) { /* 忽略 */ }
+      var w = item.width || 320
+      var h = item.height || 160
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+      ctx.scale(dpr, dpr)
+      ctx.clearRect(0, 0, w, h)
+
+      var padL = 34
+      var padR = 20
+      var padT = 22
+      var padB = 28
+      var plotW = Math.max(40, w - padL - padR)
+      var plotH = Math.max(40, h - padT - padB)
+
+      var minG = 5.0
+      var maxG = 0.0
+      var i
+      for (i = 0; i < points.length; i++) {
+        if (points[i].gpa < minG) minG = points[i].gpa
+        if (points[i].gpa > maxG) maxG = points[i].gpa
+      }
+      minG = Math.max(0, Math.floor((minG - 0.4) * 2) / 2)
+      maxG = Math.min(5.0, Math.ceil((maxG + 0.3) * 2) / 2)
+      if (maxG - minG < 0.5) maxG = Math.min(5.0, minG + 1.0)
+
+      ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.28)'
+      ctx.fillStyle = isDark ? '#94A3B8' : '#64748B'
+      ctx.font = '10px sans-serif'
+      ctx.lineWidth = 1
+      for (i = 0; i <= 2; i++) {
+        var frac = i / 2
+        var gy = padT + plotH * (1 - frac)
+        var gVal = (minG + (maxG - minG) * frac).toFixed(1)
+        ctx.beginPath()
+        ctx.moveTo(padL, gy)
+        ctx.lineTo(w - padR, gy)
+        ctx.stroke()
+        ctx.textAlign = 'right'
+        ctx.fillText(gVal, padL - 6, gy + 3)
+      }
+
+      var coords = []
+      for (i = 0; i < points.length; i++) {
+        var px = points.length === 1 ? (padL + plotW / 2) : (padL + (plotW * i) / (points.length - 1))
+        var py = padT + plotH * (1 - (points[i].gpa - minG) / (maxG - minG))
+        coords.push({ x: px, y: py, pt: points[i] })
+      }
+
+      // 填充区域
+      ctx.beginPath()
+      ctx.moveTo(coords[0].x, padT + plotH)
+      for (i = 0; i < coords.length; i++) ctx.lineTo(coords[i].x, coords[i].y)
+      ctx.lineTo(coords[coords.length - 1].x, padT + plotH)
+      ctx.closePath()
+      ctx.fillStyle = isDark ? 'rgba(96,165,250,0.16)' : 'rgba(26,100,184,0.12)'
+      ctx.fill()
+
+      // 折线
+      ctx.beginPath()
+      for (i = 0; i < coords.length; i++) {
+        if (i === 0) ctx.moveTo(coords[i].x, coords[i].y)
+        else ctx.lineTo(coords[i].x, coords[i].y)
+      }
+      ctx.strokeStyle = primary
+      ctx.lineWidth = 2.2
+      ctx.stroke()
+
+      // 节点圆点 + 数值 + 学期标签
+      for (i = 0; i < coords.length; i++) {
+        var c = coords[i]
+        ctx.beginPath()
+        ctx.arc(c.x, c.y, 4, 0, Math.PI * 2)
+        ctx.fillStyle = primary
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(c.x, c.y, 2, 0, Math.PI * 2)
+        ctx.fillStyle = isDark ? '#171E29' : '#FFFFFF'
+        ctx.fill()
+
+        ctx.fillStyle = isDark ? '#E2E8F0' : '#1E293B'
+        ctx.textAlign = 'center'
+        ctx.font = 'bold 10px sans-serif'
+        ctx.fillText(c.pt.gpaText, c.x, c.y - 8)
+
+        ctx.fillStyle = isDark ? '#94A3B8' : '#64748B'
+        ctx.font = '10px sans-serif'
+        ctx.fillText(c.pt.shortLabel, c.x, h - 8)
+      }
+    })
+  },
+
+  // ── GPA 模拟器 ──
+  refreshSimResult: function () {
+    var res = computeSimulatedGpa(this.rawCourses || [], this.data.simItems || [])
+    this.setData({ simResult: res })
+  },
+
+  onOpenSimModal: function () {
+    this.refreshSimResult()
+    this.setData({ showSimModal: true })
+  },
+
+  onCloseSimModal: function () {
+    this.setData({ showSimModal: false })
+  },
+
+  onSimNameInput: function (e) { this.setData({ simFormName: (e && e.detail && e.detail.value) || '' }) },
+  onSimCreditInput: function (e) { this.setData({ simFormCredit: (e && e.detail && e.detail.value) || '' }) },
+  onSimScoreInput: function (e) {
+    var val = (e && e.detail && e.detail.value) || ''
+    var gp = scoreToGpa(val)
+    this.setData({ simFormScore: val, simFormGp: fmt2(gp) })
+  },
+  onSimGpInput: function (e) { this.setData({ simFormGp: (e && e.detail && e.detail.value) || '' }) },
+
+  onAddSimCourse: function () {
+    var name = String(this.data.simFormName || '').replace(/^\s+|\s+$/g, '') || ('预估课程 ' + ((this.data.simItems || []).length + 1))
+    var credit = toNum(this.data.simFormCredit)
+    var gp = toNum(this.data.simFormGp)
+    if (isNaN(credit) || credit <= 0 || credit > 30) {
+      wx.showToast({ title: '请输入有效学分（0.5-30）', icon: 'none' })
+      return
+    }
+    if (isNaN(gp) || gp < 0 || gp > 5) {
+      wx.showToast({ title: '请输入有效绩点（0-5）', icon: 'none' })
+      return
+    }
+    var list = (this.data.simItems || []).slice()
+    list.push({
+      id: 'sim_' + Date.now() + '_' + list.length,
+      name: name,
+      credit: credit,
+      score: this.data.simFormScore || '',
+      gp: gp,
+    })
+    this.setData({ simItems: list, simFormName: '' })
+    this.refreshSimResult()
+  },
+
+  onRemoveSimCourse: function (e) {
+    var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
+    if (!id) return
+    var list = (this.data.simItems || []).filter(function (x) { return x && x.id !== id })
+    this.setData({ simItems: list })
+    this.refreshSimResult()
+  },
+
+  onResetSim: function () {
+    this.setData({ simItems: [] })
+    this.refreshSimResult()
+  },
+
+  noop: function () {},
 
   /* 同步成绩：小程序内登录教务直抓（未登录引导去登录页） */
   onSyncGrades() {
@@ -473,4 +862,16 @@ Page({
 })
 
 /* 供 Node 冒烟测试直接调用纯函数（不影响小程序运行） */
-module.exports = { toNum, scoreColor, filterCourses, fmt2, computeSubtotal, computeGpaSummary, weightedGpa }
+module.exports = {
+  toNum: toNum,
+  scoreColor: scoreColor,
+  filterCourses: filterCourses,
+  filterCoursesAdvanced: filterCoursesAdvanced,
+  fmt2: fmt2,
+  scoreToGpa: scoreToGpa,
+  computeSubtotal: computeSubtotal,
+  computeGpaSummary: computeGpaSummary,
+  weightedGpa: weightedGpa,
+  computeSimulatedGpa: computeSimulatedGpa,
+  buildTrendPoints: buildTrendPoints,
+}

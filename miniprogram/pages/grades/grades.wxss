@@ -104,7 +104,7 @@
 
 .pick-label {
   font-size: 24rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   margin-right: 12rpx;
   flex-shrink: 0;
 }
@@ -154,7 +154,7 @@
   border-bottom: 1rpx solid var(--theme-border, #EDF1F7);
   padding: 0 24rpx;
   font-size: 24rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }
 
 .col-name {
@@ -236,7 +236,7 @@
 
 .g-empty {
   text-align: center;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   font-size: 26rpx;
   padding: 60rpx 0;
 }
@@ -253,7 +253,7 @@
 
 .st-line {
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   line-height: 1.7;
 }
 
@@ -280,7 +280,7 @@
   right: 0;
   bottom: 0;
   z-index: 21;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 36rpx 36rpx 0 0;
   box-sizing: border-box;
   padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
@@ -495,11 +495,299 @@
 .gpa-footer-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .gpa-footer-divider {
   width: 1rpx;
   height: 64rpx;
   background: var(--theme-border, #E1E7F0);
+}
+
+/* ── v1.2.0 搜索筛选、趋势图与 GPA 模拟器 ── */
+.grade-tools-card {
+  margin: 16rpx 16rpx 14rpx;
+  padding: 16rpx 18rpx;
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 24rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background: var(--theme-input-bg, #F4F7FC);
+  border-radius: 999rpx;
+  padding: 0 14rpx 0 22rpx;
+  height: 68rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 25rpx;
+  color: var(--theme-text, #1A1F29);
+}
+
+.search-clear {
+  padding: 8rpx 12rpx;
+  font-size: 24rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.search-scope {
+  margin-left: 8rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 600;
+  background: var(--theme-surface, #FFFFFF);
+  color: var(--theme-text-sub, #5B6678);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.search-scope-active {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  border-color: var(--theme-primary, #1A64B8);
+}
+
+.filter-bar {
+  margin-top: 14rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.filter-chips,
+.tool-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.filter-chip {
+  padding: 6rpx 16rpx;
+  margin-right: 10rpx;
+  margin-bottom: 6rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.filter-chip-active {
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
+  font-weight: 600;
+}
+
+.tool-pill {
+  padding: 6rpx 16rpx;
+  margin-left: 8rpx;
+  margin-bottom: 6rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-primary, #1A64B8);
+}
+
+.tool-pill-active,
+.tool-pill-sim {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+}
+
+.trend-card {
+  margin: 0 16rpx 16rpx;
+  padding: 20rpx;
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 24rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.trend-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.trend-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--theme-text, #1A1F29);
+}
+
+.trend-sub {
+  font-size: 22rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.trend-canvas {
+  width: 100%;
+  height: 300rpx;
+}
+
+.sim-summary-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18rpx 22rpx;
+  border-radius: 20rpx;
+  background: var(--theme-tint, #EFF3F9);
+  margin-bottom: 18rpx;
+}
+
+.sim-stat {
+  display: flex;
+  flex-direction: column;
+}
+
+.sim-k {
+  font-size: 21rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.sim-v {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+}
+
+.sim-v-primary {
+  color: var(--theme-primary, #1A64B8);
+}
+
+.sim-arrow {
+  font-size: 28rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.sim-delta {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 700;
+  background: var(--theme-surface, #FFFFFF);
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.sim-up {
+  background: #DCFCE7;
+  color: #15803D;
+}
+
+.sim-down {
+  background: #FEE2E2;
+  color: #B91C1C;
+}
+
+.sim-form-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 14rpx;
+}
+
+.sim-input {
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 12rpx;
+  box-sizing: border-box;
+  border-radius: 12rpx;
+  background: var(--theme-input-bg, #F4F7FC);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  font-size: 23rpx;
+  color: var(--theme-text, #1A1F29);
+  margin-right: 8rpx;
+}
+
+.sim-input-name {
+  flex: 1.4;
+  min-width: 0;
+}
+
+.sim-input-num {
+  width: 86rpx;
+  text-align: center;
+}
+
+.sim-add-btn {
+  flex-shrink: 0;
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 18rpx;
+  border-radius: 12rpx;
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+
+.sim-list {
+  max-height: 320rpx;
+}
+
+.sim-empty {
+  padding: 32rpx 12rpx;
+  text-align: center;
+  font-size: 23rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.sim-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 4rpx;
+  border-bottom: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.sim-row-main {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12rpx;
+}
+
+.sim-row-name {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--theme-text, #1A1F29);
+}
+
+.sim-row-meta {
+  font-size: 22rpx;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.sim-row-del {
+  font-size: 22rpx;
+  color: #E04F4F;
+  padding: 6rpx 12rpx;
+}
+
+.sim-foot {
+  margin-top: 14rpx;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sim-reset-btn {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: #FEE2E2;
+  color: #B91C1C;
+  font-size: 23rpx;
+  font-weight: 600;
 }

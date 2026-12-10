@@ -1,5 +1,5 @@
 <!-- pages/appearance/appearance.wxml —— 主题配色与自定义背景设置 -->
-<view class="ap-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+<view class="ap-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -22,7 +22,7 @@
           </view>
           <view class="preview-pill">{{activeTheme.name}}</view>
         </view>
-        <view class="preview-grid" style="background: {{previewHasBg ? 'rgba(255,255,255,0.86)' : '#FFFFFF'}};">
+        <view class="preview-grid" style="background: {{previewHasBg ? (isDark ? 'rgba(23,30,42,0.88)' : 'rgba(255,255,255,0.86)') : (isDark ? '#171E29' : '#FFFFFF')}};">
           <view class="preview-days">
             <view class="preview-day">一</view>
             <view class="preview-day preview-day-today">二</view>
@@ -34,6 +34,27 @@
               <view class="pb-loc">@{{item.loc}}</view>
             </view>
           </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 显示模式 -->
+    <view class="section-title">显示模式</view>
+    <view class="section-card">
+      <view class="dark-mode-row">
+        <view class="dark-mode-info">
+          <view class="dark-mode-title">深色模式</view>
+          <view class="dark-mode-sub">{{darkModeDesc}}</view>
+        </view>
+        <view class="dark-seg-group">
+          <view
+            wx:for="{{darkModeOptions}}"
+            wx:key="id"
+            class="dark-seg-item {{darkMode === item.id ? 'dark-seg-active' : ''}}"
+            hover-class="hover-dim"
+            data-mode="{{item.id}}"
+            bindtap="onSelectDarkMode"
+          >{{item.label}}</view>
         </view>
       </view>
     </view>

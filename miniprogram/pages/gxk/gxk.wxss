@@ -111,7 +111,7 @@
   margin-right: 16rpx;
   font-size: 30rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .term-count {
@@ -120,7 +120,7 @@
   box-sizing: border-box;
   text-align: center;
   font-size: 22rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   padding: 4rpx 0;
   border-radius: 999rpx;
@@ -193,6 +193,254 @@
 .meta-value {
   margin-top: 4rpx;
   font-size: 26rpx;
-  color: #333;
+  color: var(--theme-text, #1A1F29);
   font-weight: 500;
+}
+
+/* ── v1.2.0 公选目标与学业学分进度卡 ── */
+.progress-card {
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 24rpx;
+  padding: 24rpx 28rpx;
+  margin-bottom: 24rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+}
+
+.progress-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.progress-title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+}
+
+.progress-ops {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.prog-op-btn {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-text-sub, #5B6678);
+  margin-left: 10rpx;
+}
+
+.prog-op-primary {
+  background: var(--theme-primary-container, #D8E7FF);
+  color: var(--theme-on-primary-container, #0A366A);
+}
+
+.prog-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.prog-label {
+  font-size: 24rpx;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.prog-val {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--theme-primary, #1A64B8);
+}
+
+.prog-bar-bg {
+  width: 100%;
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: var(--theme-tint, #EFF3F9);
+  overflow: hidden;
+  margin-bottom: 8rpx;
+}
+
+.prog-bar-sm {
+  height: 10rpx;
+}
+
+.prog-bar-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: var(--theme-primary, #1A64B8);
+}
+
+.prog-bar-done {
+  background: #16A34A;
+}
+
+.prog-sub {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  font-size: 22rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.prog-src {
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.prog-divider {
+  height: 1rpx;
+  background: var(--theme-border, #E8EDF5);
+  margin: 18rpx 0;
+}
+
+.prog-disclaimer {
+  margin-top: 12rpx;
+  font-size: 20rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.mod-prog-wrap {
+  padding: 12rpx 0 6rpx;
+}
+
+.mod-prog-meta {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  font-size: 21rpx;
+  color: var(--theme-text-sub, #5B6678);
+  margin-bottom: 6rpx;
+}
+
+.target-mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(15, 23, 42, 0.5);
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28rpx;
+}
+
+.target-sheet {
+  width: 100%;
+  max-width: 620rpx;
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 28rpx;
+  padding: 28rpx;
+  box-sizing: border-box;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.target-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+  margin-bottom: 18rpx;
+}
+
+.target-field {
+  margin-bottom: 14rpx;
+}
+
+.target-label {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--theme-text-sub, #5B6678);
+  margin-bottom: 6rpx;
+}
+
+.target-input {
+  width: 100%;
+  height: 68rpx;
+  line-height: 68rpx;
+  padding: 0 18rpx;
+  box-sizing: border-box;
+  border-radius: 14rpx;
+  background: var(--theme-input-bg, #F4F7FC);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  font-size: 25rpx;
+  color: var(--theme-text, #1A1F29);
+}
+
+.target-sub-head {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--theme-text-sub, #5B6678);
+  margin: 14rpx 0 8rpx;
+}
+
+.target-mod-scroll {
+  max-height: 260rpx;
+}
+
+.target-mod-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.target-mod-name {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12rpx;
+  font-size: 23rpx;
+  color: var(--theme-text, #1A1F29);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.target-mod-input {
+  width: 130rpx;
+  height: 58rpx;
+  line-height: 58rpx;
+  text-align: center;
+  border-radius: 12rpx;
+  background: var(--theme-input-bg, #F4F7FC);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  font-size: 24rpx;
+  color: var(--theme-text, #1A1F29);
+}
+
+.target-actions {
+  margin-top: 20rpx;
+  display: flex;
+  flex-direction: row;
+}
+
+.target-btn {
+  flex: 1;
+  height: 76rpx;
+  line-height: 76rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.target-cancel {
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-text-sub, #5B6678);
+  margin-right: 14rpx;
+}
+
+.target-save {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
 }

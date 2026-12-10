@@ -1,5 +1,5 @@
 <!-- pages/grades/grades.wxml —— 成绩查询 -->
-<view class="container theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+<view class="container theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -13,7 +13,7 @@
     <picker class="pick-wrap" mode="selector" range="{{yearDisplayOptions}}" value="{{yearIndex}}" bindchange="onYearPick">
       <view class="pick-item">
         <text class="pick-label">学年</text>
-        <text class="pick-value">{{selYear || '请选择学年'}}</text>
+        <text class="pick-value">{{yearLabel || '全部学年'}}</text>
         <text class="pick-arrow">▾</text>
       </view>
     </picker>
@@ -46,6 +46,41 @@
   </view>
 
   <block wx:else>
+    <!-- 搜索、筛选与工具入口 -->
+    <view class="grade-tools-card">
+      <view class="search-row">
+        <input class="search-input" value="{{keyword}}" placeholder="搜索课程名 / 教师 / 课程号" bindinput="onKeywordInput" />
+        <view class="search-clear" wx:if="{{keyword}}" hover-class="hover-dim" bindtap="onClearKeyword">✕</view>
+        <view class="search-scope {{searchAllTerms ? 'search-scope-active' : ''}}" hover-class="hover-dim" bindtap="onToggleSearchAllTerms">全学期</view>
+      </view>
+      <view class="filter-bar">
+        <view class="filter-chips">
+          <view
+            wx:for="{{filterTags}}"
+            wx:key="id"
+            class="filter-chip {{filterTag === item.id ? 'filter-chip-active' : ''}}"
+            hover-class="hover-dim"
+            data-tag="{{item.id}}"
+            bindtap="onSelectFilterTag"
+          >{{item.label}}</view>
+        </view>
+        <view class="tool-actions">
+          <view class="tool-pill" hover-class="hover-dim" bindtap="onCycleSort">{{sortBy === 'scoreDesc' ? '高分↓' : (sortBy === 'scoreAsc' ? '低分↑' : (sortBy === 'creditDesc' ? '学分↓' : '排序'))}}</view>
+          <view class="tool-pill {{showTrend ? 'tool-pill-active' : ''}}" hover-class="hover-dim" bindtap="onToggleTrend">趋势</view>
+          <view class="tool-pill tool-pill-sim" hover-class="hover-dim" bindtap="onOpenSimModal">GPA模拟</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 学期 GPA 趋势图（Canvas 2D） -->
+    <view class="trend-card" wx:if="{{showTrend && hasTrendData}}">
+      <view class="trend-head">
+        <text class="trend-title">各学期平均绩点趋势</text>
+        <text class="trend-sub">共 {{trendPoints.length}} 个学期</text>
+      </view>
+      <canvas type="2d" id="gpaTrendCanvas" class="trend-canvas"></canvas>
+    </view>
+
     <!-- 成绩表格（view/flex 实现） -->
     <view class="g-table">
       <view class="g-head">
@@ -57,7 +92,7 @@
         <view class="col-name g-name">
           <view class="g-title">{{r.courseName}}</view>
           <view class="g-sub">
-            {{r.credit}}学分{{r.nature ? ' · ' + r.nature : ''}}
+            <text wx:if="{{(!selYear || searchAllTerms) && r.yearText}}">{{r.yearText}} 第{{r.term}}学期 · </text>{{r.credit}}学分{{r.nature ? ' · ' + r.nature : ''}}
             <text
               wx:if="{{r.score}}"
               class="g-badge {{r.scoreColor ? '' : 'g-badge-gray'}}"
@@ -70,7 +105,7 @@
           <view class="btn-view" hover-class="hover-dim" data-idx="{{ri}}" bindtap="onShowDetail">查看</view>
         </view>
       </view>
-      <view class="g-empty" wx:if="{{!rows.length}}">该学期暂无成绩记录</view>
+      <view class="g-empty" wx:if="{{!rows.length}}">{{selYear ? '该学期暂无成绩记录' : '暂无符合条件的成绩记录'}}</view>
     </view>
 
     <!-- 小计 -->
@@ -81,13 +116,13 @@
   </block>
 
   <!-- 底部固定栏空间预留：避免固定 GPA 栏遮挡表格/小计最后一行 -->
-  <view class="footer-spacer" wx:if="{{gpaSummary && selYear}}"></view>
+  <view class="footer-spacer" wx:if="{{gpaSummary}}"></view>
 
-  <!-- 底部固定栏：学年 GPA + 总 GPA 两大数字（参考 WakeUp 截图样式） -->
-  <view class="gpa-footer" wx:if="{{gpaSummary && selYear}}">
+  <!-- 底部固定栏：学年/筛选 GPA + 总 GPA 两大数字（参考 WakeUp 截图样式） -->
+  <view class="gpa-footer" wx:if="{{gpaSummary}}">
     <view class="gpa-footer-item">
       <view class="gpa-footer-num">{{yearGpa}}</view>
-      <view class="gpa-footer-label">{{selYear}} 平均绩点</view>
+      <view class="gpa-footer-label">{{selYear ? (selYear + ' 平均绩点') : '当前筛选绩点'}}</view>
     </view>
     <view class="gpa-footer-divider"></view>
     <view class="gpa-footer-item">
@@ -127,6 +162,46 @@
         <view class="dt-value" style="{{item.color ? 'color:' + item.color + ';font-weight:600' : ''}}">{{item.value}}</view>
       </view>
     </scroll-view>
+  </view>
+  <!-- GPA 模拟器弹层 -->
+  <view class="mask" wx:if="{{showSimModal}}" bindtap="onCloseSimModal"></view>
+  <view class="detail-panel" wx:if="{{showSimModal}}" catchtap="noop">
+    <view class="detail-head">
+      <view class="detail-title">GPA 模拟器</view>
+      <view class="detail-close" hover-class="hover-dim" bindtap="onCloseSimModal">✕</view>
+    </view>
+    <view class="sim-summary-card">
+      <view class="sim-stat">
+        <text class="sim-k">当前总 GPA</text>
+        <text class="sim-v">{{simResult.origGpa}}</text>
+      </view>
+      <view class="sim-arrow">→</view>
+      <view class="sim-stat">
+        <text class="sim-k">模拟后 GPA</text>
+        <text class="sim-v sim-v-primary">{{simResult.simGpa}}</text>
+      </view>
+      <view class="sim-delta {{simResult.delta > 0 ? 'sim-up' : (simResult.delta < 0 ? 'sim-down' : '')}}">{{simResult.deltaText}}</view>
+    </view>
+    <view class="sim-form-row">
+      <input class="sim-input sim-input-name" value="{{simFormName}}" maxlength="24" placeholder="课程名称（选填）" bindinput="onSimNameInput" />
+      <input class="sim-input sim-input-num" type="digit" value="{{simFormCredit}}" placeholder="学分" bindinput="onSimCreditInput" />
+      <input class="sim-input sim-input-num" type="digit" value="{{simFormScore}}" placeholder="分数" bindinput="onSimScoreInput" />
+      <input class="sim-input sim-input-num" type="digit" value="{{simFormGp}}" placeholder="绩点" bindinput="onSimGpInput" />
+      <view class="sim-add-btn" hover-class="hover-dim" bindtap="onAddSimCourse">+ 加</view>
+    </view>
+    <scroll-view scroll-y class="sim-list">
+      <view class="sim-empty" wx:if="{{!simItems.length}}">输入预估学分与分数/绩点，实时测算总 GPA 变化</view>
+      <view class="sim-row" wx:for="{{simItems}}" wx:key="id">
+        <view class="sim-row-main">
+          <text class="sim-row-name">{{item.name}}</text>
+          <text class="sim-row-meta">{{item.credit}} 学分 · 绩点 {{item.gp}}</text>
+        </view>
+        <view class="sim-row-del" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onRemoveSimCourse">移除</view>
+      </view>
+    </scroll-view>
+    <view class="sim-foot" wx:if="{{simItems.length}}">
+      <view class="sim-reset-btn" hover-class="hover-dim" bindtap="onResetSim">清空试算</view>
+    </view>
   </view>
   </view>
 </view>

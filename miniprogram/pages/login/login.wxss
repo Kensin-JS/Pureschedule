@@ -25,14 +25,14 @@
 .login-title {
   font-size: 40rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   text-align: center;
 }
 
 .login-sub {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   text-align: center;
   line-height: 1.6;
 }
@@ -53,12 +53,12 @@
   line-height: 68rpx;
   text-align: center;
   font-size: 28rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   border-radius: 999rpx;
 }
 
 .mode-tab-active {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   color: var(--theme-primary, #1A64B8);
   font-weight: 600;
   box-shadow: 0 2rpx 8rpx rgba(15, 23, 42, 0.08);
@@ -114,7 +114,7 @@
 
 .sms-send-btn-disabled {
   background: var(--theme-tint, #EFF3F9);
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }
 
 .form-item {
@@ -125,7 +125,7 @@
   display: block;
   font-size: 26rpx;
   font-weight: 500;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   margin-bottom: 12rpx;
 }
 
@@ -137,13 +137,13 @@
   background: var(--theme-tint, #EFF3F9);
   border-radius: 18rpx;
   font-size: 30rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .captcha-tip {
   margin-top: 10rpx;
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }
 
 button.login-btn:not([size='mini']) {
@@ -188,7 +188,7 @@ button.login-btn::after {
   justify-content: center;
   text-align: center;
   font-size: 26rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .jw-link {
@@ -217,7 +217,7 @@ button.login-btn::after {
 .privacy-note {
   margin-top: 36rpx;
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   text-align: center;
   line-height: 1.6;
   padding: 0 40rpx;
@@ -239,7 +239,7 @@ button.login-btn::after {
 
 .mfa-panel {
   width: 600rpx;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 36rpx;
   padding: 44rpx 36rpx 36rpx;
   box-sizing: border-box;
@@ -249,14 +249,14 @@ button.login-btn::after {
 .mfa-title {
   font-size: 34rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   text-align: center;
 }
 
 .mfa-hint {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   text-align: center;
   line-height: 1.6;
 }
@@ -269,7 +269,7 @@ button.login-btn::after {
   background: var(--theme-tint, #EFF3F9);
   border-radius: 18rpx;
   font-size: 30rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .mfa-actions {
@@ -301,11 +301,11 @@ button.login-btn::after {
 
 .mfa-btn-ghost {
   background: var(--theme-tint, #EFF3F9);
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   padding: 0 20rpx;
 }
 
 .mfa-btn-disabled {
   background: var(--theme-tint, #EFF3F9);
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }

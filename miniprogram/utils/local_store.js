@@ -1,7 +1,14 @@
 // utils/local_store.js —— 个人临时日程、好友比对课表与升级引导隔离存储（严格 ES5）
 var scheduleUtil = require('./schedule_util.js')
+var build = require('./build.js')
 
 var TEMP_EVENTS_KEY = 'dailyTempEvents'
+var RECURRING_EVENTS_KEY = 'dailyRecurringEvents'
+var COUNTDOWNS_KEY = 'importantCountdowns'
+var COURSE_NOTES_KEY = 'courseNotes'
+var CUSTOM_COURSES_KEY = 'customCourses'
+var COURSE_OVERRIDES_KEY = 'courseOverrides'
+var GXK_TARGETS_KEY = 'gxkCreditTargets'
 var PARTNER_KEY = 'partnerSchedule'
 var V110_GUIDE_KEY = 'v110GuideShown'
 var COMPARE_AUTO_KEY = 'compareAutoEnable'
@@ -264,6 +271,9 @@ function clearAllTempEvents() {
   try {
     wx.removeStorageSync(TEMP_EVENTS_KEY)
   } catch (e) { /* 忽略 */ }
+  try {
+    wx.removeStorageSync(RECURRING_EVENTS_KEY)
+  } catch (e2) { /* 忽略 */ }
 }
 
 function countTempEvents() {
@@ -274,7 +284,727 @@ function countTempEvents() {
   for (i = 0; i < keys.length; i++) {
     total += all[keys[i]].length
   }
+  total += loadRecurringEvents().length
   return total
+}
+
+// ── 每周重复临时日程 ──
+
+function cloneRecurringEvent(ev) {
+  if (!ev || typeof ev !== 'object') return null
+  var doneDates = {}
+  if (ev.doneDates && typeof ev.doneDates === 'object' && !Array.isArray(ev.doneDates)) {
+    var dk = Object.keys(ev.doneDates)
+    var i
+    for (i = 0; i < dk.length; i++) {
+      if (ev.doneDates[dk[i]]) doneDates[dk[i]] = true
+    }
+  }
+  return {
+    id: ev.id || '',
+    weekday: parseInt(ev.weekday, 10) || 1,
+    startWeek: parseInt(ev.startWeek, 10) || 0,
+    endWeek: parseInt(ev.endWeek, 10) || 0,
+    time: ev.time || '',
+    endTime: ev.endTime || '',
+    title: ev.title || '',
+    location: ev.location || '',
+    note: ev.note || '',
+    doneDates: doneDates,
+    createdAt: ev.createdAt || 0,
+    updatedAt: ev.updatedAt || 0,
+  }
+}
+
+function validateRecurringEvent(input) {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, msg: '无效的重复日程数据' }
+  }
+  var weekday = parseInt(input.weekday, 10)
+  if (isNaN(weekday) || weekday < 1 || weekday > 7) {
+    return { ok: false, msg: '请选择有效星期（周一至周日）' }
+  }
+  var startWeek = input.startWeek === '' || input.startWeek === undefined || input.startWeek === null
+    ? 0 : parseInt(input.startWeek, 10)
+  var endWeek = input.endWeek === '' || input.endWeek === undefined || input.endWeek === null
+    ? 0 : parseInt(input.endWeek, 10)
+  if (isNaN(startWeek) || startWeek < 0 || startWeek > 25) startWeek = 0
+  if (isNaN(endWeek) || endWeek < 0 || endWeek > 25) endWeek = 0
+  if ((startWeek > 0 && endWeek === 0) || (endWeek > 0 && startWeek === 0)) {
+    return { ok: false, msg: '请完整填写起止周次，或均留空表示每周' }
+  }
+  if (startWeek > 0 && endWeek > 0 && endWeek < startWeek) {
+    return { ok: false, msg: '结束周次不能早于起始周次' }
+  }
+  var timeStr = scheduleUtil.normalizeDigits(trimStr(input.time)).replace(/：/g, ':')
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(timeStr)) {
+    return { ok: false, msg: '请填写有效开始时间（HH:mm）' }
+  }
+  var endTimeStr = scheduleUtil.normalizeDigits(trimStr(input.endTime)).replace(/：/g, ':')
+  if (endTimeStr) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(endTimeStr)) {
+      return { ok: false, msg: '请填写有效结束时间（HH:mm）' }
+    }
+    if (scheduleUtil.timeToMin(endTimeStr) <= scheduleUtil.timeToMin(timeStr)) {
+      return { ok: false, msg: '结束时间需晚于开始时间' }
+    }
+  }
+  var title = trimStr(input.title)
+  if (!title) return { ok: false, msg: '请输入日程标题' }
+  if (title.length > 60) return { ok: false, msg: '标题不能超过60个字' }
+  var location = trimStr(input.location)
+  if (location.length > 60) return { ok: false, msg: '地点不能超过60个字' }
+  var note = trimStr(input.note)
+  if (note.length > 200) return { ok: false, msg: '备注不能超过200个字' }
+  return {
+    ok: true,
+    event: {
+      id: trimStr(input.id),
+      weekday: weekday,
+      startWeek: startWeek,
+      endWeek: endWeek,
+      time: timeStr,
+      endTime: endTimeStr,
+      title: title,
+      location: location,
+      note: note,
+    },
+  }
+}
+
+function loadRecurringEvents() {
+  var out = []
+  if (!hasWxStorage()) return out
+  try {
+    var raw = wx.getStorageSync(RECURRING_EVENTS_KEY)
+    if (!Array.isArray(raw)) return out
+    var i
+    for (i = 0; i < raw.length; i++) {
+      var c = cloneRecurringEvent(raw[i])
+      if (c && c.id && c.time && c.title) out.push(c)
+    }
+    sortEventsAsc(out)
+  } catch (e) { /* 忽略异常缓存 */ }
+  return out
+}
+
+function persistRecurringEvents(list) {
+  if (!hasWxStorage()) return
+  try {
+    if (!list || list.length === 0) {
+      wx.removeStorageSync(RECURRING_EVENTS_KEY)
+    } else {
+      wx.setStorageSync(RECURRING_EVENTS_KEY, list)
+    }
+  } catch (e) { /* 忽略写入异常 */ }
+}
+
+function saveRecurringEvent(input) {
+  var valid = validateRecurringEvent(input)
+  if (!valid.ok) return valid
+  var list = loadRecurringEvents()
+  var now = Date.now()
+  var evId = valid.event.id
+  var prevCreatedAt = 0
+  var prevDoneDates = {}
+  var i
+  if (evId) {
+    for (i = list.length - 1; i >= 0; i--) {
+      if (list[i].id === evId) {
+        prevCreatedAt = list[i].createdAt || 0
+        prevDoneDates = list[i].doneDates || {}
+        list.splice(i, 1)
+      }
+    }
+  } else {
+    evId = 're_' + now + '_' + Math.floor(Math.random() * 10000)
+  }
+  var saved = {
+    id: evId,
+    weekday: valid.event.weekday,
+    startWeek: valid.event.startWeek,
+    endWeek: valid.event.endWeek,
+    time: valid.event.time,
+    endTime: valid.event.endTime,
+    title: valid.event.title,
+    location: valid.event.location,
+    note: valid.event.note,
+    doneDates: prevDoneDates,
+    createdAt: prevCreatedAt || now,
+    updatedAt: now,
+  }
+  list.push(saved)
+  sortEventsAsc(list)
+  persistRecurringEvents(list)
+  return { ok: true, event: cloneRecurringEvent(saved) }
+}
+
+function deleteRecurringEvent(id) {
+  var targetId = trimStr(id)
+  if (!targetId) return false
+  var list = loadRecurringEvents()
+  var i
+  var removed = false
+  for (i = list.length - 1; i >= 0; i--) {
+    if (list[i].id === targetId) {
+      list.splice(i, 1)
+      removed = true
+    }
+  }
+  if (!removed) return false
+  persistRecurringEvents(list)
+  return true
+}
+
+function toggleRecurringDoneForDate(id, dateStr) {
+  var targetId = trimStr(id)
+  var d = trimStr(dateStr)
+  if (!targetId || !d) return null
+  var list = loadRecurringEvents()
+  var i
+  for (i = 0; i < list.length; i++) {
+    if (list[i].id === targetId) {
+      if (!list[i].doneDates || typeof list[i].doneDates !== 'object') {
+        list[i].doneDates = {}
+      }
+      if (list[i].doneDates[d]) {
+        delete list[i].doneDates[d]
+      } else {
+        list[i].doneDates[d] = true
+      }
+      list[i].updatedAt = Date.now()
+      persistRecurringEvents(list)
+      return cloneRecurringEvent(list[i])
+    }
+  }
+  return null
+}
+
+function getRecurringEventsForDate(dateStr, rawWeek) {
+  var d = trimStr(dateStr)
+  var weekday = scheduleUtil.getIsoWeekday(d)
+  if (!weekday) return []
+  var rw = parseInt(rawWeek, 10) || 0
+  var list = loadRecurringEvents()
+  var out = []
+  var i
+  for (i = 0; i < list.length; i++) {
+    var ev = list[i]
+    if (ev.weekday !== weekday) continue
+    if (ev.startWeek > 0 && ev.endWeek > 0 && rw > 0) {
+      if (rw < ev.startWeek || rw > ev.endWeek) continue
+    }
+    var weekDesc = (ev.startWeek > 0 && ev.endWeek > 0)
+      ? ('第' + ev.startWeek + '-' + ev.endWeek + '周 每' + scheduleUtil.getWeekdayLabel(ev.weekday))
+      : ('每' + scheduleUtil.getWeekdayLabel(ev.weekday))
+    out.push({
+      id: ev.id,
+      date: d,
+      time: ev.time,
+      endTime: ev.endTime,
+      title: ev.title,
+      location: ev.location,
+      note: ev.note,
+      done: !!(ev.doneDates && ev.doneDates[d]),
+      isRecurring: true,
+      repeatLabel: weekDesc,
+      weekday: ev.weekday,
+      startWeek: ev.startWeek,
+      endWeek: ev.endWeek,
+      createdAt: ev.createdAt,
+      updatedAt: ev.updatedAt,
+    })
+  }
+  return out
+}
+
+function getEffectiveTempEventsForDate(dateStr, rawWeek) {
+  var single = getTempEventsForDate(dateStr)
+  var recurring = getRecurringEventsForDate(dateStr, rawWeek)
+  var merged = single.concat(recurring)
+  sortEventsAsc(merged)
+  return merged
+}
+
+// ── 重要日程倒计时 ──
+
+function loadCountdowns() {
+  var out = []
+  if (!hasWxStorage()) return out
+  try {
+    var raw = wx.getStorageSync(COUNTDOWNS_KEY)
+    if (!Array.isArray(raw)) return out
+    var i
+    for (i = 0; i < raw.length; i++) {
+      var item = raw[i]
+      if (!item || typeof item !== 'object') continue
+      var title = trimStr(item.title)
+      var targetDate = trimStr(item.targetDate)
+      if (!item.id || !title || !scheduleUtil.parseLocalDate(targetDate)) continue
+      out.push({
+        id: String(item.id),
+        title: title.slice(0, 30),
+        targetDate: targetDate,
+        createdAt: item.createdAt || 0,
+        updatedAt: item.updatedAt || 0,
+      })
+    }
+  } catch (e) { /* 忽略 */ }
+  return out
+}
+
+function persistCountdowns(list) {
+  if (!hasWxStorage()) return
+  try {
+    if (!list || list.length === 0) wx.removeStorageSync(COUNTDOWNS_KEY)
+    else wx.setStorageSync(COUNTDOWNS_KEY, list)
+  } catch (e) { /* 忽略 */ }
+}
+
+function saveCountdown(input) {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, msg: '无效的倒计时数据' }
+  }
+  var title = trimStr(input.title)
+  if (!title) return { ok: false, msg: '请输入倒计时名称' }
+  if (title.length > 30) return { ok: false, msg: '名称不能超过30个字' }
+  var targetDate = trimStr(input.targetDate)
+  if (!scheduleUtil.parseLocalDate(targetDate)) {
+    return { ok: false, msg: '请选择有效目标日期' }
+  }
+  var list = loadCountdowns()
+  var id = trimStr(input.id)
+  var now = Date.now()
+  var prevCreatedAt = 0
+  var i
+  if (id) {
+    for (i = list.length - 1; i >= 0; i--) {
+      if (list[i].id === id) {
+        prevCreatedAt = list[i].createdAt || 0
+        list.splice(i, 1)
+      }
+    }
+  } else {
+    if (list.length >= 12) {
+      return { ok: false, msg: '最多添加 12 条重要日程倒计时' }
+    }
+    id = 'cd_' + now + '_' + Math.floor(Math.random() * 10000)
+  }
+  var saved = {
+    id: id,
+    title: title,
+    targetDate: targetDate,
+    createdAt: prevCreatedAt || now,
+    updatedAt: now,
+  }
+  list.push(saved)
+  persistCountdowns(list)
+  return { ok: true, countdown: saved }
+}
+
+function deleteCountdown(id) {
+  var targetId = trimStr(id)
+  if (!targetId) return false
+  var list = loadCountdowns()
+  var i
+  var removed = false
+  for (i = list.length - 1; i >= 0; i--) {
+    if (list[i].id === targetId) {
+      list.splice(i, 1)
+      removed = true
+    }
+  }
+  if (!removed) return false
+  persistCountdowns(list)
+  return true
+}
+
+function clearAllCountdowns() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(COUNTDOWNS_KEY) } catch (e) { /* 忽略 */ }
+}
+
+// ── 课程便签（按课程名存储，重同步不丢失） ──
+
+function loadAllCourseNotes() {
+  var out = {}
+  if (!hasWxStorage()) return out
+  try {
+    var raw = wx.getStorageSync(COURSE_NOTES_KEY)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+    var keys = Object.keys(raw)
+    var i
+    for (i = 0; i < keys.length; i++) {
+      var k = trimStr(keys[i])
+      var v = raw[keys[i]]
+      if (!k || !v || typeof v !== 'object') continue
+      var txt = trimStr(v.note)
+      if (txt) {
+        out[k] = {
+          note: txt.slice(0, 500),
+          updatedAt: v.updatedAt || 0,
+        }
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  return out
+}
+
+function getCourseNote(courseName) {
+  var key = trimStr(courseName)
+  if (!key) return ''
+  var all = loadAllCourseNotes()
+  return (all[key] && all[key].note) ? all[key].note : ''
+}
+
+function saveCourseNote(courseName, noteText) {
+  var key = trimStr(courseName)
+  if (!key) return { ok: false, msg: '缺少课程名称' }
+  var txt = trimStr(noteText)
+  if (txt.length > 500) return { ok: false, msg: '便签内容不能超过500字' }
+  var all = loadAllCourseNotes()
+  if (!txt) {
+    delete all[key]
+  } else {
+    all[key] = { note: txt, updatedAt: Date.now() }
+  }
+  if (hasWxStorage()) {
+    try {
+      if (Object.keys(all).length === 0) wx.removeStorageSync(COURSE_NOTES_KEY)
+      else wx.setStorageSync(COURSE_NOTES_KEY, all)
+    } catch (e) { /* 忽略 */ }
+  }
+  return { ok: true, note: txt }
+}
+
+function clearAllCourseNotes() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(COURSE_NOTES_KEY) } catch (e) { /* 忽略 */ }
+}
+
+// ── 自定义课程 ──
+
+function validateCustomCourse(input) {
+  if (!input || typeof input !== 'object') return { ok: false, msg: '无效的课程数据' }
+  var name = trimStr(input.name)
+  if (!name) return { ok: false, msg: '请输入课程名称' }
+  if (name.length > 40) return { ok: false, msg: '课程名称不能超过40字' }
+  var day = parseInt(input.day, 10)
+  if (isNaN(day) || day < 1 || day > 7) return { ok: false, msg: '请选择有效星期' }
+  var sectionStart = parseInt(input.sectionStart, 10)
+  var sectionEnd = parseInt(input.sectionEnd, 10)
+  if (isNaN(sectionStart) || sectionStart < 1 || sectionStart > 10) {
+    return { ok: false, msg: '开始节次需在 1-10 之间' }
+  }
+  if (isNaN(sectionEnd) || sectionEnd < sectionStart || sectionEnd > 10) {
+    return { ok: false, msg: '结束节次需不小于开始节次且不超过 10' }
+  }
+  var weeksText = trimStr(input.weeksText)
+  if (!weeksText) return { ok: false, msg: '请填写上课周次（如 1-16周）' }
+  var parsedWeeks = build.parseWeeks(weeksText)
+  if (!Array.isArray(parsedWeeks) || parsedWeeks.length === 0) {
+    return { ok: false, msg: '周次格式无法解析（示例：1-16周 或 1,3,5周）' }
+  }
+  var location = trimStr(input.location)
+  if (location.length > 40) return { ok: false, msg: '地点不能超过40字' }
+  var teacher = trimStr(input.teacher)
+  if (teacher.length > 30) return { ok: false, msg: '教师姓名不能超过30字' }
+  var note = trimStr(input.note)
+  if (note.length > 200) return { ok: false, msg: '备注不能超过200字' }
+  return {
+    ok: true,
+    course: {
+      id: trimStr(input.id),
+      termKey: trimStr(input.termKey),
+      name: name,
+      day: day,
+      sectionStart: sectionStart,
+      sectionEnd: sectionEnd,
+      weeks: parsedWeeks,
+      weeksText: weeksText,
+      location: location,
+      teacher: teacher,
+      note: note,
+      type: '自定义',
+      category: '手动添加',
+      isCustom: true,
+    },
+  }
+}
+
+function loadCustomCourses(termKey) {
+  var out = []
+  if (!hasWxStorage()) return out
+  try {
+    var raw = wx.getStorageSync(CUSTOM_COURSES_KEY)
+    if (!Array.isArray(raw)) return out
+    var filterKey = trimStr(termKey)
+    var i
+    for (i = 0; i < raw.length; i++) {
+      var c = raw[i]
+      if (!c || typeof c !== 'object' || !c.id || !c.name) continue
+      if (filterKey && c.termKey && c.termKey !== filterKey) continue
+      out.push({
+        id: String(c.id),
+        termKey: c.termKey || '',
+        name: c.name,
+        day: parseInt(c.day, 10) || 1,
+        sectionStart: parseInt(c.sectionStart, 10) || 1,
+        sectionEnd: parseInt(c.sectionEnd, 10) || 1,
+        weeks: Array.isArray(c.weeks) ? c.weeks.slice() : [],
+        weeksText: c.weeksText || '',
+        location: c.location || '',
+        teacher: c.teacher || '',
+        note: c.note || '',
+        type: '自定义',
+        category: '手动添加',
+        isCustom: true,
+        createdAt: c.createdAt || 0,
+        updatedAt: c.updatedAt || 0,
+      })
+    }
+  } catch (e) { /* 忽略 */ }
+  return out
+}
+
+function persistCustomCourses(list) {
+  if (!hasWxStorage()) return
+  try {
+    if (!list || list.length === 0) wx.removeStorageSync(CUSTOM_COURSES_KEY)
+    else wx.setStorageSync(CUSTOM_COURSES_KEY, list)
+  } catch (e) { /* 忽略 */ }
+}
+
+function saveCustomCourse(input) {
+  var valid = validateCustomCourse(input)
+  if (!valid.ok) return valid
+  var list = loadCustomCourses('')
+  var id = valid.course.id
+  var now = Date.now()
+  var prevCreatedAt = 0
+  var i
+  if (id) {
+    for (i = list.length - 1; i >= 0; i--) {
+      if (list[i].id === id) {
+        prevCreatedAt = list[i].createdAt || 0
+        list.splice(i, 1)
+      }
+    }
+  } else {
+    id = 'cc_' + now + '_' + Math.floor(Math.random() * 10000)
+  }
+  var saved = {
+    id: id,
+    termKey: valid.course.termKey,
+    name: valid.course.name,
+    day: valid.course.day,
+    sectionStart: valid.course.sectionStart,
+    sectionEnd: valid.course.sectionEnd,
+    weeks: valid.course.weeks,
+    weeksText: valid.course.weeksText,
+    location: valid.course.location,
+    teacher: valid.course.teacher,
+    note: valid.course.note,
+    type: '自定义',
+    category: '手动添加',
+    isCustom: true,
+    createdAt: prevCreatedAt || now,
+    updatedAt: now,
+  }
+  list.push(saved)
+  persistCustomCourses(list)
+  return { ok: true, course: saved }
+}
+
+function deleteCustomCourse(id) {
+  var targetId = trimStr(id)
+  if (!targetId) return false
+  var list = loadCustomCourses('')
+  var i
+  var removed = false
+  for (i = list.length - 1; i >= 0; i--) {
+    if (list[i].id === targetId) {
+      list.splice(i, 1)
+      removed = true
+    }
+  }
+  if (!removed) return false
+  persistCustomCourses(list)
+  return true
+}
+
+function clearAllCustomCourses() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(CUSTOM_COURSES_KEY) } catch (e) { /* 忽略 */ }
+}
+
+// ── 教务调课 / 隐藏覆写 ──
+
+function courseSlotKey(c) {
+  if (!c || typeof c !== 'object') return ''
+  return [
+    trimStr(c.name),
+    parseInt(c.day, 10) || 0,
+    parseInt(c.sectionStart, 10) || 0,
+    parseInt(c.sectionEnd, 10) || 0,
+    trimStr(c.weeksText),
+  ].join('|')
+}
+
+function loadCourseOverrides() {
+  var out = {}
+  if (!hasWxStorage()) return out
+  try {
+    var raw = wx.getStorageSync(COURSE_OVERRIDES_KEY)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+    var keys = Object.keys(raw)
+    var i
+    for (i = 0; i < keys.length; i++) {
+      var k = keys[i]
+      var v = raw[k]
+      if (!k || !v || typeof v !== 'object') continue
+      out[k] = {
+        hidden: !!v.hidden,
+        location: v.location !== undefined ? trimStr(v.location) : undefined,
+        day: v.day ? parseInt(v.day, 10) : undefined,
+        sectionStart: v.sectionStart ? parseInt(v.sectionStart, 10) : undefined,
+        sectionEnd: v.sectionEnd ? parseInt(v.sectionEnd, 10) : undefined,
+        weeksText: v.weeksText !== undefined ? trimStr(v.weeksText) : undefined,
+        weeks: Array.isArray(v.weeks) ? v.weeks.slice() : undefined,
+        updatedAt: v.updatedAt || 0,
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  return out
+}
+
+function persistCourseOverrides(map) {
+  if (!hasWxStorage()) return
+  try {
+    if (!map || Object.keys(map).length === 0) wx.removeStorageSync(COURSE_OVERRIDES_KEY)
+    else wx.setStorageSync(COURSE_OVERRIDES_KEY, map)
+  } catch (e) { /* 忽略 */ }
+}
+
+function saveCourseOverride(slotKey, patch) {
+  var k = trimStr(slotKey)
+  if (!k || !patch || typeof patch !== 'object') return { ok: false, msg: '无效的调课参数' }
+  var ov = {
+    hidden: !!patch.hidden,
+    updatedAt: Date.now(),
+  }
+  if (!ov.hidden) {
+    if (patch.location !== undefined) ov.location = trimStr(patch.location)
+    if (patch.day !== undefined) {
+      var d = parseInt(patch.day, 10)
+      if (isNaN(d) || d < 1 || d > 7) return { ok: false, msg: '请选择有效星期' }
+      ov.day = d
+    }
+    if (patch.sectionStart !== undefined || patch.sectionEnd !== undefined) {
+      var s = parseInt(patch.sectionStart, 10)
+      var e = parseInt(patch.sectionEnd, 10)
+      if (isNaN(s) || s < 1 || s > 10 || isNaN(e) || e < s || e > 10) {
+        return { ok: false, msg: '请填写有效节次（1-10 节）' }
+      }
+      ov.sectionStart = s
+      ov.sectionEnd = e
+    }
+    if (patch.weeksText !== undefined) {
+      var wt = trimStr(patch.weeksText)
+      if (!wt) return { ok: false, msg: '请填写周次' }
+      var parsed = build.parseWeeks(wt)
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return { ok: false, msg: '周次格式无法解析' }
+      }
+      ov.weeksText = wt
+      ov.weeks = parsed
+    }
+  }
+  var all = loadCourseOverrides()
+  all[k] = ov
+  persistCourseOverrides(all)
+  return { ok: true, override: ov }
+}
+
+function removeCourseOverride(slotKey) {
+  var k = trimStr(slotKey)
+  if (!k) return false
+  var all = loadCourseOverrides()
+  if (!Object.prototype.hasOwnProperty.call(all, k)) return false
+  delete all[k]
+  persistCourseOverrides(all)
+  return true
+}
+
+function clearAllCourseOverrides() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(COURSE_OVERRIDES_KEY) } catch (e) { /* 忽略 */ }
+}
+
+// ── 公选 / 毕业目标学分（本地自填兜底） ──
+
+function toTargetNum(v) {
+  if (v === '' || v === null || v === undefined) return 0
+  var n = parseFloat(v)
+  if (isNaN(n) || n <= 0) return 0
+  return Math.round(n * 10) / 10
+}
+
+function loadGxkTargets() {
+  var fallback = { totalTarget: 0, gradTotalTarget: 0, modules: {}, updatedAt: 0 }
+  if (!hasWxStorage()) return fallback
+  try {
+    var raw = wx.getStorageSync(GXK_TARGETS_KEY)
+    if (!raw || typeof raw !== 'object') return fallback
+    var modules = {}
+    if (raw.modules && typeof raw.modules === 'object') {
+      var mKeys = Object.keys(raw.modules)
+      var i
+      for (i = 0; i < mKeys.length; i++) {
+        var mk = trimStr(mKeys[i])
+        var mv = toTargetNum(raw.modules[mKeys[i]])
+        if (mk && mv > 0) modules[mk] = mv
+      }
+    }
+    return {
+      totalTarget: toTargetNum(raw.totalTarget),
+      gradTotalTarget: toTargetNum(raw.gradTotalTarget),
+      modules: modules,
+      updatedAt: raw.updatedAt || 0,
+    }
+  } catch (e) {
+    return fallback
+  }
+}
+
+function saveGxkTargets(patch) {
+  var cur = loadGxkTargets()
+  var next = {
+    totalTarget: patch && patch.totalTarget !== undefined ? toTargetNum(patch.totalTarget) : cur.totalTarget,
+    gradTotalTarget: patch && patch.gradTotalTarget !== undefined ? toTargetNum(patch.gradTotalTarget) : cur.gradTotalTarget,
+    modules: cur.modules || {},
+    updatedAt: Date.now(),
+  }
+  if (patch && patch.modules && typeof patch.modules === 'object') {
+    var mods = {}
+    var keys = Object.keys(patch.modules)
+    var i
+    for (i = 0; i < keys.length; i++) {
+      var mk = trimStr(keys[i])
+      var mv = toTargetNum(patch.modules[keys[i]])
+      if (mk && mv > 0) mods[mk] = mv
+    }
+    next.modules = mods
+  }
+  if (hasWxStorage()) {
+    try { wx.setStorageSync(GXK_TARGETS_KEY, next) } catch (e) { /* 忽略 */ }
+  }
+  return next
+}
+
+function clearGxkTargets() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(GXK_TARGETS_KEY) } catch (e) { /* 忽略 */ }
 }
 
 function sanitizePartnerSchedule(partnerData) {
@@ -367,6 +1097,12 @@ function markV110GuideShown() {
 
 module.exports = {
   TEMP_EVENTS_KEY: TEMP_EVENTS_KEY,
+  RECURRING_EVENTS_KEY: RECURRING_EVENTS_KEY,
+  COUNTDOWNS_KEY: COUNTDOWNS_KEY,
+  COURSE_NOTES_KEY: COURSE_NOTES_KEY,
+  CUSTOM_COURSES_KEY: CUSTOM_COURSES_KEY,
+  COURSE_OVERRIDES_KEY: COURSE_OVERRIDES_KEY,
+  GXK_TARGETS_KEY: GXK_TARGETS_KEY,
   PARTNER_KEY: PARTNER_KEY,
   V110_GUIDE_KEY: V110_GUIDE_KEY,
   validateTempEvent: validateTempEvent,
@@ -377,6 +1113,34 @@ module.exports = {
   deleteTempEvent: deleteTempEvent,
   clearAllTempEvents: clearAllTempEvents,
   countTempEvents: countTempEvents,
+  validateRecurringEvent: validateRecurringEvent,
+  loadRecurringEvents: loadRecurringEvents,
+  saveRecurringEvent: saveRecurringEvent,
+  deleteRecurringEvent: deleteRecurringEvent,
+  toggleRecurringDoneForDate: toggleRecurringDoneForDate,
+  getRecurringEventsForDate: getRecurringEventsForDate,
+  getEffectiveTempEventsForDate: getEffectiveTempEventsForDate,
+  loadCountdowns: loadCountdowns,
+  saveCountdown: saveCountdown,
+  deleteCountdown: deleteCountdown,
+  clearAllCountdowns: clearAllCountdowns,
+  loadAllCourseNotes: loadAllCourseNotes,
+  getCourseNote: getCourseNote,
+  saveCourseNote: saveCourseNote,
+  clearAllCourseNotes: clearAllCourseNotes,
+  validateCustomCourse: validateCustomCourse,
+  loadCustomCourses: loadCustomCourses,
+  saveCustomCourse: saveCustomCourse,
+  deleteCustomCourse: deleteCustomCourse,
+  clearAllCustomCourses: clearAllCustomCourses,
+  courseSlotKey: courseSlotKey,
+  loadCourseOverrides: loadCourseOverrides,
+  saveCourseOverride: saveCourseOverride,
+  removeCourseOverride: removeCourseOverride,
+  clearAllCourseOverrides: clearAllCourseOverrides,
+  loadGxkTargets: loadGxkTargets,
+  saveGxkTargets: saveGxkTargets,
+  clearGxkTargets: clearGxkTargets,
   getPartnerSchedule: getPartnerSchedule,
   savePartnerSchedule: savePartnerSchedule,
   clearPartnerSchedule: clearPartnerSchedule,

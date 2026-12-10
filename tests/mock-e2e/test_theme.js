@@ -51,7 +51,7 @@ async function run() {
   const themes = theme.getThemePresets()
   const bgs = theme.getBgPresets()
   const hexRe = /^#[0-9A-Fa-f]{6}$/
-  const allThemesValid = themes.length === 6 && themes.every(function (t) {
+  const allThemesValid = themes.length === 10 && themes.every(function (t) {
     return t.id && t.name
       && hexRe.test(t.primary)
       && hexRe.test(t.primaryDark)
@@ -64,7 +64,7 @@ async function run() {
       && Array.isArray(t.palette) && t.palette.length === 10
       && t.palette.every(function (c) { return hexRe.test(c) })
   })
-  kit.ok('T1.1 6 套 MD3 主题预设字段与 10 色盘合法', allThemesValid, 'count=' + themes.length)
+  kit.ok('T1.1 10 套 MD3 主题预设字段与 10 色盘合法', allThemesValid, 'count=' + themes.length)
 
   const allBgsValid = bgs.length === 4 && bgs.every(function (b) {
     return b.id && b.name && typeof b.gradient === 'string' && b.gradient.indexOf('linear-gradient(') === 0

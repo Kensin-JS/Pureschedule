@@ -16,13 +16,13 @@
 .ci-title {
   font-size: 36rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .ci-sub {
   margin-top: 14rpx;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   line-height: 1.6;
 }
 
@@ -35,7 +35,7 @@
 
 .ci-step {
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   line-height: 1.9;
 }
 
@@ -52,7 +52,7 @@
   display: block;
   font-size: 26rpx;
   font-weight: 500;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   margin-bottom: 12rpx;
 }
 
@@ -64,7 +64,7 @@
   background: var(--theme-tint, #EFF3F9);
   border-radius: 18rpx;
   font-size: 26rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   line-height: 1.6;
 }
 
@@ -116,7 +116,7 @@ button.ci-btn::after {
 .ci-note {
   margin-top: 32rpx;
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   text-align: center;
   line-height: 1.6;
   padding: 0 40rpx;

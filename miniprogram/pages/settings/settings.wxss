@@ -8,7 +8,7 @@
 .section-title {
   font-size: 24rpx;
   font-weight: 600;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   margin: 28rpx 0 12rpx 16rpx;
 }
 
@@ -71,13 +71,13 @@
 
 .row-label {
   font-size: 30rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   line-height: 1.4;
 }
 
 .row-sub {
   font-size: 24rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   margin-top: 6rpx;
   line-height: 1.4;
 }
@@ -91,7 +91,7 @@
 
 .row-status {
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
@@ -106,13 +106,13 @@
 
 .row-value {
   font-size: 25rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   text-align: right;
 }
 
 .row-arrow {
   font-size: 36rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   line-height: 1;
 }
 
@@ -132,7 +132,7 @@
 
 .row-value-sub {
   font-size: 24rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   margin-right: 10rpx;
 }
 
@@ -154,7 +154,7 @@
   padding: 0 20rpx;
   font-size: 23rpx;
   font-weight: 500;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   border-radius: 999rpx;
   white-space: nowrap;
 }
@@ -187,7 +187,7 @@
 .changelog-panel {
   width: 620rpx;
   max-height: 76vh;
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   border-radius: 36rpx;
   padding: 40rpx 36rpx 32rpx;
   box-sizing: border-box;
@@ -208,7 +208,7 @@
 .changelog-title {
   font-size: 34rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .changelog-ver {
@@ -259,7 +259,7 @@
 
 .cl-item {
   font-size: 25rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   line-height: 1.65;
   margin-top: 4rpx;
 }

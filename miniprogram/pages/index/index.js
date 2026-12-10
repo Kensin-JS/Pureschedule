@@ -145,6 +145,30 @@ Page({
     showV110Guide: false,
     weekAnim: 'light',
     gridAnimClass: '',
+    hiddenCourseCount: 0,
+    detailNoteEditing: false,
+    detailNoteDraft: '',
+    customModalShow: false,
+    customModalMode: 'add',
+    customFormId: '',
+    customFormName: '',
+    customFormDayIdx: 0,
+    customFormSecStartIdx: 0,
+    customFormSecEndIdx: 1,
+    customFormWeeksText: '1-16周',
+    customFormLocation: '',
+    customFormTeacher: '',
+    customFormNote: '',
+    overrideModalShow: false,
+    overrideSlotKey: '',
+    overrideCourseName: '',
+    overrideDayIdx: 0,
+    overrideSecStartIdx: 0,
+    overrideSecEndIdx: 1,
+    overrideWeeksText: '',
+    overrideLocation: '',
+    weekdayOptions: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
+    sectionOptions: ['第1节', '第2节', '第3节', '第4节', '第5节', '第6节', '第7节', '第8节', '第9节', '第10节'],
   },
 
   onLoad: function () {
@@ -225,7 +249,7 @@ Page({
     if (this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadSchedule()
-    } else if (themeChanged || compareChanged) {
+    } else if (themeChanged || compareChanged || this.data.hasData || localStore.loadCustomCourses('').length > 0) {
       this.buildGrid()
     }
   },
@@ -395,6 +419,13 @@ Page({
     var courseList = Array.isArray(coursesArg)
       ? coursesArg
       : (Array.isArray(this._activeCourses) ? this._activeCourses : (Array.isArray(data.courses) ? data.courses : []))
+    var curTermKey = this._getCurrentTermKey()
+    var customCourses = localStore.loadCustomCourses(curTermKey)
+    var overrides = localStore.loadCourseOverrides()
+    var notesMap = localStore.loadAllCourseNotes()
+    var mergedUser = scheduleUtil.mergeCoursesWithUserEdits(courseList, customCourses, overrides, curTermKey)
+    courseList = mergedUser.courses
+    var hiddenCourseCount = mergedUser.hiddenCount || 0
 
     var partner = (this._partnerSchedule !== undefined) ? this._partnerSchedule : localStore.getPartnerSchedule()
     var isCompare = !!(this.data.compareMode && partner)
@@ -449,8 +480,10 @@ Page({
       var key = c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + c.weeksText + '|' + c.location
       if (seen[key]) continue
       seen[key] = true
+      var noteObj = notesMap[String(c.name || '').replace(/^\s+|\s+$/g, '')]
+      var noteText = (noteObj && noteObj.note) ? noteObj.note : (c.note || '')
       meCols[dayIdx].push({
-        key: 'me|' + key,
+        key: 'me|' + key + '|' + (c.customId || ''),
         owner: 'me',
         ownerLabel: '我',
         half: '',
@@ -471,6 +504,12 @@ Page({
         color: pal[colorIndexOf(c.name, pal.length)],
         top: (s - 1) * ROW_H,
         height: (visEnd - s + 1) * ROW_H - 4,
+        hasNote: !!noteText,
+        noteText: noteText,
+        isCustom: !!c.isCustom,
+        customId: c.customId || '',
+        isOverridden: !!c.isOverridden,
+        origSlotKey: c.origSlotKey || '',
       })
     }
 
@@ -587,6 +626,7 @@ Page({
       freeColumns: freeColumns,
       weekLabel: '第' + week + '周',
       currentMonth: currentMonth,
+      hiddenCourseCount: hiddenCourseCount,
       gridAnimClass: animDir ? this._nextAnimClass(animDir) : '',
     }
     if (weekOverride !== undefined) {
@@ -681,11 +721,252 @@ Page({
   onCourseTap(e) {
     const card = e.currentTarget.dataset.card
     if (!card) return
-    this.setData({ detail: card, detailShow: true })
+    this.setData({
+      detail: card,
+      detailShow: true,
+      detailNoteEditing: false,
+      detailNoteDraft: card.noteText || '',
+    })
   },
 
   onDetailClose() {
-    this.setData({ detailShow: false })
+    this.setData({ detailShow: false, detailNoteEditing: false })
+  },
+
+  onStartDetailNoteEdit: function () {
+    var d = this.data.detail
+    this.setData({
+      detailNoteEditing: true,
+      detailNoteDraft: (d && d.noteText) ? d.noteText : '',
+    })
+  },
+
+  onDetailNoteInput: function (e) {
+    this.setData({ detailNoteDraft: (e && e.detail && e.detail.value) || '' })
+  },
+
+  onSaveDetailNote: function () {
+    var d = this.data.detail
+    if (!d || d.owner !== 'me') return
+    var res = localStore.saveCourseNote(d.name, this.data.detailNoteDraft)
+    if (!res || !res.ok) {
+      wx.showToast({ title: (res && res.msg) || '保存失败', icon: 'none' })
+      return
+    }
+    this.setData({
+      detailNoteEditing: false,
+      'detail.hasNote': !!res.note,
+      'detail.noteText': res.note || '',
+    })
+    this.buildGrid()
+    wx.showToast({ title: res.note ? '便签已保存' : '便签已清空', icon: 'success' })
+  },
+
+  // ── 自定义课程（手动添加 / 编辑 / 删除） ──
+  onOpenAddCustomCourse: function () {
+    this.setData({
+      customModalShow: true,
+      customModalMode: 'add',
+      customFormId: '',
+      customFormName: '',
+      customFormDayIdx: 0,
+      customFormSecStartIdx: 0,
+      customFormSecEndIdx: 1,
+      customFormWeeksText: '1-16周',
+      customFormLocation: '',
+      customFormTeacher: '',
+      customFormNote: '',
+    })
+  },
+
+  onOpenEditCustomCourse: function () {
+    var d = this.data.detail
+    if (!d || !d.isCustom || !d.customId) return
+    this.setData({
+      detailShow: false,
+      customModalShow: true,
+      customModalMode: 'edit',
+      customFormId: d.customId,
+      customFormName: d.name || '',
+      customFormDayIdx: Math.max(0, Math.min(6, d.dayIdx || 0)),
+      customFormSecStartIdx: Math.max(0, Math.min(9, (d.sectionStart || 1) - 1)),
+      customFormSecEndIdx: Math.max(0, Math.min(9, (d.sectionEnd || 1) - 1)),
+      customFormWeeksText: d.weeksText || '1-16周',
+      customFormLocation: d.location || '',
+      customFormTeacher: d.teacher || '',
+      customFormNote: d.noteText || '',
+    })
+  },
+
+  onCloseCustomModal: function () {
+    this.setData({ customModalShow: false })
+  },
+
+  onCustomNameInput: function (e) { this.setData({ customFormName: (e && e.detail && e.detail.value) || '' }) },
+  onCustomDayPick: function (e) { this.setData({ customFormDayIdx: parseInt(e && e.detail && e.detail.value, 10) || 0 }) },
+  onCustomSecStartPick: function (e) {
+    var s = parseInt(e && e.detail && e.detail.value, 10) || 0
+    var en = this.data.customFormSecEndIdx < s ? s : this.data.customFormSecEndIdx
+    this.setData({ customFormSecStartIdx: s, customFormSecEndIdx: en })
+  },
+  onCustomSecEndPick: function (e) { this.setData({ customFormSecEndIdx: parseInt(e && e.detail && e.detail.value, 10) || 0 }) },
+  onCustomWeeksInput: function (e) { this.setData({ customFormWeeksText: (e && e.detail && e.detail.value) || '' }) },
+  onCustomLocationInput: function (e) { this.setData({ customFormLocation: (e && e.detail && e.detail.value) || '' }) },
+  onCustomTeacherInput: function (e) { this.setData({ customFormTeacher: (e && e.detail && e.detail.value) || '' }) },
+  onCustomNoteInput: function (e) { this.setData({ customFormNote: (e && e.detail && e.detail.value) || '' }) },
+
+  onSaveCustomCourse: function () {
+    var res = localStore.saveCustomCourse({
+      id: this.data.customFormId,
+      termKey: this._getCurrentTermKey(),
+      name: this.data.customFormName,
+      day: (this.data.customFormDayIdx || 0) + 1,
+      sectionStart: (this.data.customFormSecStartIdx || 0) + 1,
+      sectionEnd: (this.data.customFormSecEndIdx || 0) + 1,
+      weeksText: this.data.customFormWeeksText,
+      location: this.data.customFormLocation,
+      teacher: this.data.customFormTeacher,
+      note: this.data.customFormNote,
+    })
+    if (!res || !res.ok) {
+      wx.showToast({ title: (res && res.msg) || '请检查输入', icon: 'none' })
+      return
+    }
+    if (this.data.customFormNote) {
+      localStore.saveCourseNote(res.course.name, this.data.customFormNote)
+    }
+    var isEdit = !!this.data.customFormId
+    this.setData({ customModalShow: false })
+    this.buildGrid()
+    wx.showToast({ title: isEdit ? '课程已更新' : '课程已添加', icon: 'success' })
+  },
+
+  onDeleteCustomCourse: function () {
+    var d = this.data.detail
+    if (!d || !d.isCustom || !d.customId) return
+    var that = this
+    wx.showModal({
+      title: '删除自定义课程',
+      content: '确认删除「' + d.name + '」吗？',
+      confirmText: '删除',
+      cancelText: '取消',
+      confirmColor: '#e04f4f',
+      success: function (res) {
+        if (!res || !res.confirm) return
+        localStore.deleteCustomCourse(d.customId)
+        that.setData({ detailShow: false })
+        that.buildGrid()
+        wx.showToast({ title: '已删除', icon: 'success' })
+      },
+      fail: function () {
+        wx.showToast({ title: '操作失败，请重试', icon: 'none' })
+      },
+    })
+  },
+
+  // ── 教务调课 / 隐藏覆写 ──
+  onOpenOverrideModal: function () {
+    var d = this.data.detail
+    if (!d || d.owner !== 'me' || d.isCustom || !d.origSlotKey) return
+    this.setData({
+      detailShow: false,
+      overrideModalShow: true,
+      overrideSlotKey: d.origSlotKey,
+      overrideCourseName: d.name || '',
+      overrideDayIdx: Math.max(0, Math.min(6, d.dayIdx || 0)),
+      overrideSecStartIdx: Math.max(0, Math.min(9, (d.sectionStart || 1) - 1)),
+      overrideSecEndIdx: Math.max(0, Math.min(9, (d.sectionEnd || 1) - 1)),
+      overrideWeeksText: d.weeksText || '',
+      overrideLocation: d.location || '',
+    })
+  },
+
+  onCloseOverrideModal: function () { this.setData({ overrideModalShow: false }) },
+  onOverrideDayPick: function (e) { this.setData({ overrideDayIdx: parseInt(e && e.detail && e.detail.value, 10) || 0 }) },
+  onOverrideSecStartPick: function (e) {
+    var s = parseInt(e && e.detail && e.detail.value, 10) || 0
+    var en = this.data.overrideSecEndIdx < s ? s : this.data.overrideSecEndIdx
+    this.setData({ overrideSecStartIdx: s, overrideSecEndIdx: en })
+  },
+  onOverrideSecEndPick: function (e) { this.setData({ overrideSecEndIdx: parseInt(e && e.detail && e.detail.value, 10) || 0 }) },
+  onOverrideWeeksInput: function (e) { this.setData({ overrideWeeksText: (e && e.detail && e.detail.value) || '' }) },
+  onOverrideLocationInput: function (e) { this.setData({ overrideLocation: (e && e.detail && e.detail.value) || '' }) },
+
+  onSaveOverride: function () {
+    var res = localStore.saveCourseOverride(this.data.overrideSlotKey, {
+      hidden: false,
+      day: (this.data.overrideDayIdx || 0) + 1,
+      sectionStart: (this.data.overrideSecStartIdx || 0) + 1,
+      sectionEnd: (this.data.overrideSecEndIdx || 0) + 1,
+      weeksText: this.data.overrideWeeksText,
+      location: this.data.overrideLocation,
+    })
+    if (!res || !res.ok) {
+      wx.showToast({ title: (res && res.msg) || '请检查输入', icon: 'none' })
+      return
+    }
+    this.setData({ overrideModalShow: false })
+    this.buildGrid()
+    wx.showToast({ title: '调课已保存', icon: 'success' })
+  },
+
+  onHideCourseFromOverride: function () {
+    var key = this.data.overrideSlotKey
+    var name = this.data.overrideCourseName
+    if (!key) return
+    var that = this
+    wx.showModal({
+      title: '隐藏此课程',
+      content: '隐藏「' + name + '」后将不在课表显示，可随时在页面底部恢复。',
+      confirmText: '隐藏',
+      cancelText: '取消',
+      success: function (res) {
+        if (!res || !res.confirm) return
+        localStore.saveCourseOverride(key, { hidden: true })
+        that.setData({ overrideModalShow: false })
+        that.buildGrid()
+        wx.showToast({ title: '已隐藏课程', icon: 'success' })
+      },
+      fail: function () {
+        wx.showToast({ title: '操作失败，请重试', icon: 'none' })
+      },
+    })
+  },
+
+  onResetCourseOverride: function () {
+    var d = this.data.detail
+    var key = (d && d.origSlotKey) || this.data.overrideSlotKey
+    if (!key) return
+    localStore.removeCourseOverride(key)
+    this.setData({ detailShow: false, overrideModalShow: false })
+    this.buildGrid()
+    wx.showToast({ title: '已恢复原课', icon: 'success' })
+  },
+
+  onRestoreHiddenCourses: function () {
+    var that = this
+    wx.showModal({
+      title: '恢复隐藏课程',
+      content: '确认恢复全部已隐藏的教务课程吗？',
+      confirmText: '恢复',
+      cancelText: '取消',
+      success: function (res) {
+        if (!res || !res.confirm) return
+        var ovs = localStore.loadCourseOverrides()
+        var ks = Object.keys(ovs)
+        var i
+        for (i = 0; i < ks.length; i++) {
+          if (ovs[ks[i]] && ovs[ks[i]].hidden) {
+            localStore.removeCourseOverride(ks[i])
+          }
+        }
+        that.buildGrid()
+        wx.showToast({ title: '已恢复全部', icon: 'success' })
+      },
+      fail: function () {
+        wx.showToast({ title: '操作失败，请重试', icon: 'none' })
+      },
+    })
   },
 
   // 遮罩内白卡片拦截冒泡

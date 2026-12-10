@@ -11,6 +11,7 @@ page {
   box-sizing: border-box;
   position: relative;
   background: var(--theme-bg, #F5F7FB);
+  color: var(--theme-text, #1A1F29);
 }
 
 .theme-root.has-custom-bg {
@@ -42,7 +43,7 @@ page {
 }
 
 .page-bg-scrim {
-  background: #FFFFFF;
+  background: var(--theme-scrim, #FFFFFF);
 }
 
 .page-fg {
@@ -107,7 +108,7 @@ page {
 
 .state-text {
   font-size: 26rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   text-align: center;
   padding: 0 60rpx;
   line-height: 1.6;
@@ -136,4 +137,18 @@ button.retry-btn:not([size='mini']) {
 /* 原生 button 自带的 1px 描边（::after）会破坏纯色圆角按钮，统一去掉 */
 button.retry-btn::after {
   border: none;
+}
+
+/* ── 全局深色模式兜底覆写 ── */
+.theme-root.theme-dark .card {
+  box-shadow: 0 4rpx 18rpx rgba(0, 0, 0, 0.32);
+}
+
+.theme-root.theme-dark .empty {
+  color: var(--theme-text-muted, #7E8B9E);
+}
+
+.theme-root.theme-dark input,
+.theme-root.theme-dark textarea {
+  color: var(--theme-text, #EEF2F7);
 }

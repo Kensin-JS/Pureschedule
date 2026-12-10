@@ -1,5 +1,5 @@
 <!-- pages/today/today.wxml —— 今日日程时间轴 -->
-<view class="today-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}}" style="{{themeStyle}}">
+<view class="today-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -30,6 +30,7 @@
           <text class="semester-tag muted-tag" wx:else>离线日程视图</text>
         </view>
         <view class="action-btns">
+          <view class="pill-btn add-cd-btn" hover-class="hover-dim" bindtap="onOpenAddCountdown">+ 倒计时</view>
           <view class="pill-btn add-temp-btn" hover-class="hover-dim" bindtap="onOpenAddTemp">+ 临时</view>
           <view class="pill-btn compare-chip {{compareMode ? 'compare-chip-active' : ''}}" hover-class="hover-dim" bindtap="onToggleCompare">
             <text>{{compareMode ? '比对中' : '比对'}}</text>
@@ -39,6 +40,23 @@
     </view>
 
     <view class="body-wrap">
+      <!-- 重要日程倒计时横向条 -->
+      <scroll-view scroll-x class="cd-scroll" enable-flex="true" wx:if="{{countdowns.length > 0}}">
+        <view class="cd-row">
+          <view
+            wx:for="{{countdowns}}"
+            wx:key="id"
+            class="cd-pill {{item.isUrgent ? 'cd-pill-urgent' : ''}} {{item.isPast ? 'cd-pill-past' : ''}}"
+            hover-class="hover-dim"
+            data-id="{{item.id}}"
+            bindtap="onTapCountdown"
+          >
+            <text class="cd-title">{{item.title}}</text>
+            <text class="cd-days">{{item.statusText}}</text>
+          </view>
+        </view>
+      </scroll-view>
+
       <!-- 未登录/未同步课表的非阻塞提示卡 -->
       <view class="notice-card unlogged-card" wx:if="{{!hasSchedule}}">
         <view class="unlogged-text">暂未同步课表（仅显示临时安排）</view>
@@ -103,15 +121,16 @@
           </view>
 
           <!-- 课程 / 考试 / 临时安排节点 -->
-          <view class="tl-row" wx:else>
+          <view class="tl-row {{item.isOngoing ? 'tl-row-ongoing' : ''}} {{item.isPast ? 'tl-row-past' : ''}}" wx:else>
             <view class="tl-time-col">
               <view class="tl-time-start">{{item.startTime}}</view>
+              <view class="tl-time-now" wx:if="{{item.isOngoing}}">{{item.nowText}}</view>
               <view class="tl-time-end" wx:if="{{item.endTime && item.endTime !== item.startTime}}">{{item.endTime}}</view>
             </view>
 
             <view class="tl-axis-col">
-              <view class="tl-line-top"></view>
-              <view class="tl-dot tl-dot-{{item.kind}} {{item.owner === 'partner' ? 'tl-dot-partner' : ''}}" style="background: {{item.color}};"></view>
+              <view class="tl-line-top {{item.isOngoing ? 'tl-line-ongoing' : ''}}"></view>
+              <view class="tl-dot tl-dot-{{item.kind}} {{item.owner === 'partner' ? 'tl-dot-partner' : ''}} {{item.isOngoing ? 'tl-dot-ongoing' : ''}}" style="background: {{item.color}};"></view>
               <view class="tl-line-bottom"></view>
             </view>
 
@@ -119,7 +138,7 @@
               <!-- 课程卡片（本人 / 好友） -->
               <view
                 wx:if="{{item.kind === 'course'}}"
-                class="tl-card {{item.owner === 'partner' ? 'tl-card-partner' : 'tl-card-me'}}"
+                class="tl-card {{item.owner === 'partner' ? 'tl-card-partner' : 'tl-card-me'}} {{item.isOngoing ? 'tl-card-ongoing' : ''}}"
                 hover-class="hover-dim"
                 data-idx="{{idx}}"
                 bindtap="onNodeTap"
@@ -128,6 +147,7 @@
                 <view class="tl-card-body">
                   <view class="tl-card-top">
                     <text class="tl-title">{{item.title}}</text>
+                    <text class="ongoing-badge" wx:if="{{item.isOngoing}}">进行中</text>
                     <text class="owner-badge {{item.owner === 'partner' ? 'owner-partner' : 'owner-me'}}">{{item.ownerLabel}}</text>
                   </view>
                   <view class="tl-meta-row">
@@ -137,13 +157,19 @@
                     <text class="tl-meta-sep" wx:if="{{item.teacher}}">·</text>
                     <text class="tl-meta-item" wx:if="{{item.teacher}}">{{item.teacher}}</text>
                   </view>
+                  <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
+                    <view class="ongoing-prog-track">
+                      <view class="ongoing-prog-fill" style="width: {{item.progressPct}}%;"></view>
+                    </view>
+                    <text class="ongoing-prog-text">{{item.ongoingLabel}}</text>
+                  </view>
                 </view>
               </view>
 
               <!-- 考试卡片 -->
               <view
                 wx:elif="{{item.kind === 'exam'}}"
-                class="tl-card tl-card-exam"
+                class="tl-card tl-card-exam {{item.isOngoing ? 'tl-card-ongoing' : ''}}"
                 hover-class="hover-dim"
                 data-idx="{{idx}}"
                 bindtap="onNodeTap"
@@ -152,6 +178,7 @@
                 <view class="tl-card-body">
                   <view class="tl-card-top">
                     <text class="tl-title">{{item.title}}</text>
+                    <text class="ongoing-badge" wx:if="{{item.isOngoing}}">进行中</text>
                     <text class="owner-badge owner-exam">考试</text>
                   </view>
                   <view class="tl-meta-row">
@@ -161,11 +188,17 @@
                     <text class="tl-meta-sep" wx:if="{{item.campus}}">·</text>
                     <text class="tl-meta-item" wx:if="{{item.campus}}">{{item.campus}}</text>
                   </view>
+                  <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
+                    <view class="ongoing-prog-track">
+                      <view class="ongoing-prog-fill" style="width: {{item.progressPct}}%;"></view>
+                    </view>
+                    <text class="ongoing-prog-text">{{item.ongoingLabel}}</text>
+                  </view>
                 </view>
               </view>
 
               <!-- 个人临时安排卡片 -->
-              <view wx:elif="{{item.kind === 'temp'}}" class="tl-card tl-card-temp {{item.done ? 'tl-card-done' : ''}}">
+              <view wx:elif="{{item.kind === 'temp'}}" class="tl-card tl-card-temp {{item.done ? 'tl-card-done' : ''}} {{item.isOngoing ? 'tl-card-ongoing' : ''}}">
                 <view class="tl-card-body temp-body">
                   <view class="temp-main-row">
                     <view class="temp-check {{item.done ? 'temp-check-done' : ''}}" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onToggleTempDone">
@@ -174,15 +207,24 @@
                     <view class="temp-content" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onOpenEditTemp">
                       <view class="temp-title-row">
                         <text class="tl-title {{item.done ? 'title-strike' : ''}}">{{item.title}}</text>
-                        <text class="owner-badge owner-temp">临时</text>
+                        <text class="ongoing-badge" wx:if="{{item.isOngoing}}">进行中</text>
+                        <text class="owner-badge {{item.isRecurring ? 'owner-recurring' : 'owner-temp'}}">{{item.isRecurring ? '每周' : '临时'}}</text>
                         <text class="overlap-tag" wx:if="{{item.hasOverlap}}">{{item.overlapText}}</text>
                       </view>
-                      <view class="tl-meta-row" wx:if="{{item.location || item.note}}">
+                      <view class="tl-meta-row" wx:if="{{item.repeatLabel || item.location || item.note}}">
+                        <text class="tl-meta-item" wx:if="{{item.repeatLabel}}">{{item.repeatLabel}}</text>
+                        <text class="tl-meta-sep" wx:if="{{item.repeatLabel && (item.location || item.note)}}">·</text>
                         <text class="tl-meta-item" wx:if="{{item.location}}">{{item.location}}</text>
                         <text class="tl-meta-sep" wx:if="{{item.location && item.note}}">·</text>
                         <text class="tl-meta-item" wx:if="{{item.note}}">{{item.note}}</text>
                       </view>
                     </view>
+                  </view>
+                  <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
+                    <view class="ongoing-prog-track">
+                      <view class="ongoing-prog-fill" style="width: {{item.progressPct}}%;"></view>
+                    </view>
+                    <text class="ongoing-prog-text">{{item.ongoingLabel}}</text>
                   </view>
                   <view class="temp-ops">
                     <view class="temp-op-btn" hover-class="hover-dim" data-id="{{item.id}}" bindtap="onOpenEditTemp">编辑</view>
@@ -214,9 +256,36 @@
       <view class="sheet-card" catchtap="noop">
         <view class="sheet-title">{{tempModalMode === 'edit' ? '编辑临时安排' : '添加临时安排'}}</view>
         <view class="form-row">
+          <view class="form-label">重复方式</view>
+          <view class="repeat-seg">
+            <view class="repeat-seg-btn {{tempRepeatMode === 'single' ? 'repeat-seg-active' : ''}}" data-mode="single" bindtap="onSwitchRepeatMode">仅当天</view>
+            <view class="repeat-seg-btn {{tempRepeatMode === 'weekly' ? 'repeat-seg-active' : ''}}" data-mode="weekly" bindtap="onSwitchRepeatMode">每周重复</view>
+          </view>
+        </view>
+        <view class="form-row" wx:if="{{tempRepeatMode === 'single'}}">
           <view class="form-label">日期</view>
           <view class="form-readonly">{{tempFormDate}}</view>
         </view>
+        <block wx:else>
+          <view class="form-row">
+            <view class="form-label">每周星期</view>
+            <picker mode="selector" range="{{weekdayLabels}}" value="{{tempRepeatWeekday - 1}}" bindchange="onRepeatWeekdayPick">
+              <view class="form-picker" hover-class="hover-dim">
+                <text>{{weekdayLabels[tempRepeatWeekday - 1]}}</text>
+                <text class="picker-arrow">▾</text>
+              </view>
+            </picker>
+          </view>
+          <view class="form-row">
+            <view class="form-label">周次范围（选填）</view>
+            <view class="week-range-group">
+              <input class="week-num-input" type="number" maxlength="2" value="{{tempRepeatStartWeek}}" placeholder="起" bindinput="onRepeatStartWeekInput" />
+              <text class="week-range-sep">至</text>
+              <input class="week-num-input" type="number" maxlength="2" value="{{tempRepeatEndWeek}}" placeholder="止" bindinput="onRepeatEndWeekInput" />
+              <text class="week-range-unit">周</text>
+            </view>
+          </view>
+        </block>
         <view class="form-row">
           <view class="form-label">开始时间 <text class="req-star">*</text></view>
           <picker mode="time" value="{{tempFormTime}}" bindchange="onTempTimeChange">
@@ -287,7 +356,53 @@
         <view class="detail-row" wx:if="{{detail.examName}}"><text class="dr-k">场次</text><text class="dr-v">{{detail.examName}}</text></view>
         <view class="detail-row" wx:if="{{detail.campus}}"><text class="dr-k">校区</text><text class="dr-v">{{detail.campus}}</text></view>
         <view class="detail-row" wx:if="{{detail.type}}"><text class="dr-k">考核</text><text class="dr-v">{{detail.type}}</text></view>
+        <view class="detail-note-box" wx:if="{{detail.kind === 'course' && detail.owner === 'me'}}">
+          <view class="detail-note-head">
+            <text class="detail-note-label">课程便签</text>
+            <text class="detail-note-edit" wx:if="{{!detailNoteEditing}}" hover-class="hover-dim" bindtap="onStartDetailNoteEdit">{{detail.hasNote ? '编辑' : '+ 记一笔'}}</text>
+          </view>
+          <view class="detail-note-text" wx:if="{{!detailNoteEditing}}">{{detail.noteText || '暂无便签（可记录作业、老师群号、考核占比等）'}}</view>
+          <view class="detail-note-editor" wx:else>
+            <textarea class="detail-note-textarea" value="{{detailNoteDraft}}" maxlength="500" placeholder="记录这门课的作业、参考书、群号等…" bindinput="onDetailNoteInput" />
+            <view class="detail-note-save" hover-class="hover-dim" bindtap="onSaveDetailNote">保存便签</view>
+          </view>
+        </view>
         <view class="detail-close-btn" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
+      </view>
+    </view>
+
+    <!-- 重要日程倒计时弹层 -->
+    <view class="modal-mask" wx:if="{{countdownModalShow}}" bindtap="onCloseCountdownModal">
+      <view class="sheet-card" catchtap="noop">
+        <view class="sheet-title">{{countdownModalMode === 'edit' ? '编辑重要倒计时' : '添加重要倒计时'}}</view>
+        <view class="cd-preset-row">
+          <view
+            wx:for="{{countdownPresets}}"
+            wx:key="*this"
+            class="cd-preset-chip"
+            hover-class="hover-dim"
+            data-name="{{item}}"
+            bindtap="onCountdownPresetTap"
+          >{{item}}</view>
+        </view>
+        <view class="form-field">
+          <view class="form-label">事件名称 <text class="req-star">*</text></view>
+          <input class="form-input" value="{{countdownFormTitle}}" maxlength="30" placeholder="例如：英语四级考试" bindinput="onCountdownTitleInput" />
+        </view>
+        <view class="form-row">
+          <view class="form-label">目标日期 <text class="req-star">*</text></view>
+          <picker mode="date" value="{{countdownFormDate}}" bindchange="onCountdownDateChange">
+            <view class="form-picker" hover-class="hover-dim">
+              <text>{{countdownFormDate}}</text>
+              <text class="picker-arrow">▾</text>
+            </view>
+          </picker>
+        </view>
+        <view class="sheet-actions">
+          <view class="sheet-btn sheet-del" wx:if="{{countdownModalMode === 'edit'}}" hover-class="hover-dim" bindtap="onDeleteCountdown">删除</view>
+          <view class="sheet-btn sheet-cancel" hover-class="hover-dim" bindtap="onCloseCountdownModal">取消</view>
+          <view class="sheet-btn sheet-save" hover-class="hover-dim" bindtap="onSaveCountdown">保存</view>
+        </view>
       </view>
     </view>
 

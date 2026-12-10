@@ -417,6 +417,16 @@ function computeWeekSharedFreeSlots(weekDaysOrOpts, myScheduleArg, partnerSchedu
   return freeMap
 }
 
+function formatRemainMin(m) {
+  var mins = Math.max(0, parseInt(m, 10) || 0)
+  if (mins >= 60) {
+    var h = Math.floor(mins / 60)
+    var r = mins % 60
+    return r > 0 ? (h + '小时' + r + '分') : (h + '小时')
+  }
+  return mins + '分钟'
+}
+
 function buildDayTimeline(params) {
   var p = params || {}
   var dateStr = p.dateStr || ''
@@ -616,6 +626,11 @@ function buildDayTimeline(params) {
       startMin: sMin,
       endMin: eMin,
       color: '#475569',
+      isRecurring: !!te.isRecurring,
+      repeatLabel: te.repeatLabel || '',
+      weekday: te.weekday || 0,
+      startWeek: te.startWeek || 0,
+      endWeek: te.endWeek || 0,
     })
   }
 
@@ -627,27 +642,52 @@ function buildDayTimeline(params) {
     return (kindRank[a.kind] || 9) - (kindRank[b.kind] || 9)
   })
 
-  // 6. 今日实时时间线标记（仅当天且存在节点时插入）
+  // 6. 今日实时时间线标记与进行中节点状态（仅当天且存在节点时计算）
   var nowLineIndex = -1
+  var hasOngoing = false
   if (dateStr && dateStr === todayStr && nowMinutes >= 0 && nodes.length > 0) {
-    var insertIdx = nodes.length
+    var nowText = minToTime(nowMinutes)
     for (i = 0; i < nodes.length; i++) {
-      if (nodes[i].startMin >= nowMinutes) {
-        insertIdx = i
-        break
+      var n = nodes[i]
+      var hasDuration = n.endMin > n.startMin
+      if (hasDuration && n.startMin <= nowMinutes && nowMinutes < n.endMin) {
+        n.timeStatus = 'ongoing'
+        n.isOngoing = true
+        n.isPast = false
+        n.nowText = nowText
+        n.remainMin = n.endMin - nowMinutes
+        n.progressPct = Math.max(0, Math.min(100, Math.round(((nowMinutes - n.startMin) / (n.endMin - n.startMin)) * 100)))
+        n.ongoingLabel = '此刻 ' + nowText + ' · 剩' + formatRemainMin(n.remainMin)
+        hasOngoing = true
+      } else if (hasDuration ? (n.endMin <= nowMinutes) : (n.startMin < nowMinutes)) {
+        n.timeStatus = 'past'
+        n.isOngoing = false
+        n.isPast = true
+      } else {
+        n.timeStatus = 'upcoming'
+        n.isOngoing = false
+        n.isPast = false
       }
     }
-    var nowText = minToTime(nowMinutes)
-    nodes.splice(insertIdx, 0, {
-      kind: 'now',
-      startMin: nowMinutes,
-      endMin: nowMinutes,
-      time: nowText,
-      startTime: nowText,
-      timeText: nowText,
-      label: '此刻 ' + nowText,
-    })
-    nowLineIndex = insertIdx
+    if (!hasOngoing) {
+      var insertIdx = nodes.length
+      for (i = 0; i < nodes.length; i++) {
+        if (nodes[i].startMin >= nowMinutes) {
+          insertIdx = i
+          break
+        }
+      }
+      nodes.splice(insertIdx, 0, {
+        kind: 'now',
+        startMin: nowMinutes,
+        endMin: nowMinutes,
+        time: nowText,
+        startTime: nowText,
+        timeText: nowText,
+        label: '此刻 ' + nowText,
+      })
+      nowLineIndex = insertIdx
+    }
   }
 
   // 7. 双人比对共同空闲摘要
@@ -676,6 +716,118 @@ function buildDayTimeline(params) {
     unscheduledWeek: unscheduledWeek,
     sharedFreeSummary: sharedFreeSummary,
     nowLineIndex: nowLineIndex,
+    hasOngoing: hasOngoing,
+  }
+}
+
+function computeCountdownItems(countdowns, todayStr) {
+  var list = Array.isArray(countdowns) ? countdowns : []
+  var todayDt = parseLocalDate(todayStr)
+  if (!todayDt) todayDt = parseLocalDate(formatLocalDate(new Date()))
+  var todayUtc = Date.UTC(todayDt.getFullYear(), todayDt.getMonth(), todayDt.getDate())
+  var items = []
+  var i
+  for (i = 0; i < list.length; i++) {
+    var cd = list[i]
+    if (!cd || typeof cd !== 'object') continue
+    var dt = parseLocalDate(cd.targetDate)
+    if (!dt) continue
+    var targetUtc = Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate())
+    var daysLeft = Math.round((targetUtc - todayUtc) / 86400000)
+    var statusText
+    if (daysLeft === 0) statusText = '就是今天'
+    else if (daysLeft > 0) statusText = '还有 ' + daysLeft + ' 天'
+    else statusText = '已过 ' + Math.abs(daysLeft) + ' 天'
+    items.push({
+      id: cd.id || '',
+      title: cd.title || '',
+      targetDate: cd.targetDate || '',
+      daysLeft: daysLeft,
+      statusText: statusText,
+      isToday: daysLeft === 0,
+      isPast: daysLeft < 0,
+      isUrgent: daysLeft >= 0 && daysLeft <= 7,
+    })
+  }
+  items.sort(function (a, b) {
+    if (a.isPast !== b.isPast) return a.isPast ? 1 : -1
+    if (!a.isPast) return a.daysLeft - b.daysLeft
+    return b.daysLeft - a.daysLeft
+  })
+  return items
+}
+
+function buildCourseSlotKey(c) {
+  if (!c || typeof c !== 'object') return ''
+  var trim = function (v) { return String(v == null ? '' : v).replace(/^\s+|\s+$/g, '') }
+  return [
+    trim(c.name),
+    parseInt(c.day, 10) || 0,
+    parseInt(c.sectionStart, 10) || 0,
+    parseInt(c.sectionEnd, 10) || 0,
+    trim(c.weeksText),
+  ].join('|')
+}
+
+function mergeCoursesWithUserEdits(baseCourses, customCourses, overrides, termKey) {
+  var base = Array.isArray(baseCourses) ? baseCourses : []
+  var custom = Array.isArray(customCourses) ? customCourses : []
+  var ovMap = (overrides && typeof overrides === 'object') ? overrides : {}
+  var result = []
+  var hiddenCount = 0
+  var i
+  for (i = 0; i < base.length; i++) {
+    var c = base[i]
+    if (!c || typeof c !== 'object') continue
+    var slotKey = buildCourseSlotKey(c)
+    var ov = slotKey ? ovMap[slotKey] : null
+    if (ov && ov.hidden) {
+      hiddenCount += 1
+      continue
+    }
+    var copy = {}
+    var ks = Object.keys(c)
+    var ki
+    for (ki = 0; ki < ks.length; ki++) {
+      copy[ks[ki]] = Array.isArray(c[ks[ki]]) ? c[ks[ki]].slice() : c[ks[ki]]
+    }
+    copy.origSlotKey = slotKey
+    if (ov) {
+      copy.isOverridden = true
+      if (ov.location !== undefined) copy.location = ov.location
+      if (ov.day !== undefined) copy.day = ov.day
+      if (ov.sectionStart !== undefined) copy.sectionStart = ov.sectionStart
+      if (ov.sectionEnd !== undefined) copy.sectionEnd = ov.sectionEnd
+      if (ov.weeksText !== undefined) copy.weeksText = ov.weeksText
+      if (Array.isArray(ov.weeks)) copy.weeks = ov.weeks.slice()
+    }
+    result.push(copy)
+  }
+  for (i = 0; i < custom.length; i++) {
+    var cc = custom[i]
+    if (!cc || typeof cc !== 'object') continue
+    if (termKey && cc.termKey && cc.termKey !== termKey) continue
+    result.push({
+      name: cc.name || '',
+      day: cc.day || 1,
+      sectionStart: cc.sectionStart || 1,
+      sectionEnd: cc.sectionEnd || 1,
+      weeks: Array.isArray(cc.weeks) ? cc.weeks.slice() : [],
+      weeksText: cc.weeksText || '',
+      location: cc.location || '',
+      teacher: cc.teacher || '',
+      teacherTitle: '',
+      credit: '',
+      category: cc.category || '手动添加',
+      type: cc.type || '自定义',
+      note: cc.note || '',
+      isCustom: true,
+      customId: cc.id || '',
+    })
+  }
+  return {
+    courses: result,
+    hiddenCount: hiddenCount,
   }
 }
 
@@ -698,4 +850,7 @@ module.exports = {
   buildDayTimeline: buildDayTimeline,
   computeDaySharedFreeSlots: computeDaySharedFreeSlots,
   computeWeekSharedFreeSlots: computeWeekSharedFreeSlots,
+  computeCountdownItems: computeCountdownItems,
+  buildCourseSlotKey: buildCourseSlotKey,
+  mergeCoursesWithUserEdits: mergeCoursesWithUserEdits,
 }

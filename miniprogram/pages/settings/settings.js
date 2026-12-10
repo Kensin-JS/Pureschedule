@@ -70,7 +70,8 @@ Page({
     var ap = theme.getAppearance()
     var curTheme = theme.getThemeById(ap.themeId, ap)
     var hasBg = ap.bgType !== 'none'
-    var appearanceSummary = curTheme.name + (hasBg ? ' · 自定义背景' : '')
+    var darkLabel = ap.darkMode === 'dark' ? ' · 深色' : (ap.darkMode === 'system' ? ' · 跟随系统' : '')
+    var appearanceSummary = curTheme.name + darkLabel + (hasBg ? ' · 自定义背景' : '')
     var weekAnim = ap.weekAnim || 'light'
     var weekAnimDesc = weekAnimDescOf(weekAnim)
     var tempEventCount = (localStore && typeof localStore.countTempEvents === 'function')

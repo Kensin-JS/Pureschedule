@@ -26,14 +26,14 @@
 .reauth-title {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   margin-bottom: 12rpx;
 }
 
 .reauth-desc {
   font-size: 25rpx;
   line-height: 1.6;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   margin-bottom: 32rpx;
 }
 
@@ -91,14 +91,14 @@
 .summary-text {
   font-size: 26rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   line-height: 1.4;
 }
 
 .summary-sub {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .summary-toggle {
@@ -131,7 +131,7 @@
 .filter-term {
   font-size: 28rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .collapse-btn {
@@ -157,7 +157,7 @@
 .field-label {
   font-size: 24rpx;
   font-weight: 600;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .quick-group {
@@ -190,7 +190,7 @@
   margin-bottom: 10rpx;
   font-size: 23rpx;
   font-weight: 500;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   border-radius: 14rpx;
 }
@@ -208,7 +208,7 @@
   margin-right: 10rpx;
   font-size: 24rpx;
   font-weight: 500;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   border-radius: 14rpx;
 }
@@ -245,21 +245,21 @@
 .picker-key {
   width: 96rpx;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .picker-val {
   flex: 1;
   font-size: 25rpx;
   font-weight: 500;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   text-align: right;
   margin-right: 10rpx;
 }
 
 .picker-arrow {
   font-size: 28rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }
 
 /* 输入框行 */
@@ -290,7 +290,7 @@
 .m3-input {
   width: 100%;
   font-size: 25rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 /* 查询按钮 */
@@ -332,12 +332,12 @@
 .result-count {
   font-size: 25rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .result-shown {
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
 }
 
 /* 空结果卡 */
@@ -352,13 +352,13 @@
 .empty-title {
   font-size: 28rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   margin-bottom: 10rpx;
 }
 
 .empty-desc {
   font-size: 24rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   line-height: 1.5;
 }
 
@@ -382,7 +382,7 @@
 .room-name {
   font-size: 30rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   margin-right: 12rpx;
 }
 
@@ -406,7 +406,7 @@
   margin-right: 10rpx;
   margin-bottom: 6rpx;
   font-size: 22rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   border-radius: 10rpx;
 }
@@ -414,7 +414,7 @@
 .room-note {
   margin-top: 10rpx;
   font-size: 22rpx;
-  color: #8A94A6;
+  color: var(--theme-text-muted, #8A94A6);
   line-height: 1.5;
 }
 

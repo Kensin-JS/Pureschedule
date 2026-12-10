@@ -34,6 +34,7 @@ const FILES = [
   'test_v110_today.js',
   'test_v110_transfer_qr.js',
   'test_v110_compare_nav.js',
+  'test_v120_features.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES

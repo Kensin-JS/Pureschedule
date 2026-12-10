@@ -149,7 +149,7 @@
 .exam-name {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
   line-height: 1.4;
   flex: 1;
   min-width: 0;

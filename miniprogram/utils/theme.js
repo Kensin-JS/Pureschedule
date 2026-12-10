@@ -86,6 +86,62 @@ var THEME_PRESETS = [
     todayBg: '#ECEFF3',
     palette: ['#4A6B82', '#557A6E', '#8F6A56', '#675F80', '#8A7652', '#497B8C', '#8C5B6E', '#5D7D59', '#5B677D', '#6D7A72'],
   },
+  {
+    id: 'teal-lagoon',
+    name: '碧海青岚',
+    primary: '#0F766E',
+    primaryDark: '#064E3B',
+    primaryContainer: '#CCFBF1',
+    onPrimaryContainer: '#064E3B',
+    accent: '#14B8A6',
+    pageBg: '#F3FAF9',
+    tintBg: '#E7F5F3',
+    border: '#D5ECE8',
+    todayBg: '#E4F7F4',
+    palette: ['#0D9488', '#2563EB', '#D97706', '#7C3AED', '#059669', '#0284C7', '#DB2777', '#65A30D', '#4F46E5', '#EA580C'],
+  },
+  {
+    id: 'crimson-coral',
+    name: '绯霞丹红',
+    primary: '#C0392B',
+    primaryDark: '#6E1810',
+    primaryContainer: '#FFDAD6',
+    onPrimaryContainer: '#6E1810',
+    accent: '#E15241',
+    pageBg: '#FCF6F5',
+    tintBg: '#F8ECEA',
+    border: '#EFE0DD',
+    todayBg: '#FDECE9',
+    palette: ['#D6453A', '#1E88E5', '#00897B', '#8E24AA', '#F4511E', '#3949AB', '#C2185B', '#43A047', '#6D4C41', '#039BE5'],
+  },
+  {
+    id: 'indigo-dusk',
+    name: '暮色靛青',
+    primary: '#3949AB',
+    primaryDark: '#1A237E',
+    primaryContainer: '#DCE1FF',
+    onPrimaryContainer: '#1A237E',
+    accent: '#5C6BC0',
+    pageBg: '#F5F6FC',
+    tintBg: '#ECEFF9',
+    border: '#DFE3F4',
+    todayBg: '#E8ECFA',
+    palette: ['#3F51B5', '#009688', '#E65100', '#7B1FA2', '#0277BD', '#2E7D32', '#C2185B', '#F9A825', '#5D4037', '#00838F'],
+  },
+  {
+    id: 'olive-matcha',
+    name: '抹茶青柠',
+    primary: '#557A2E',
+    primaryDark: '#2D4415',
+    primaryContainer: '#E3F3CC',
+    onPrimaryContainer: '#2D4415',
+    accent: '#689F38',
+    pageBg: '#F7FAF3',
+    tintBg: '#EFF5E7',
+    border: '#E1ECD4',
+    todayBg: '#ECF4E1',
+    palette: ['#689F38', '#00897B', '#D84315', '#5E35B1', '#1E88E5', '#8D6E63', '#C0CA33', '#AD1457', '#039BE5', '#546E7A'],
+  },
 ]
 
 var BG_PRESETS = [
@@ -93,21 +149,25 @@ var BG_PRESETS = [
     id: 'sea-breeze',
     name: '海风微光',
     gradient: 'linear-gradient(160deg, #E8F3FF 0%, #F5FAFF 52%, #E3F6F5 100%)',
+    darkGradient: 'linear-gradient(160deg, #0D1B2E 0%, #101A29 52%, #0C2329 100%)',
   },
   {
     id: 'aurora-mist',
     name: '极光柔雾',
     gradient: 'linear-gradient(155deg, #ECE8FF 0%, #F7F5FF 48%, #E4F5F2 100%)',
+    darkGradient: 'linear-gradient(155deg, #1B1633 0%, #141626 48%, #0E2424 100%)',
   },
   {
     id: 'warm-paper',
     name: '暖阳米纸',
     gradient: 'linear-gradient(160deg, #FFF3E4 0%, #FFFBF5 55%, #FDECE2 100%)',
+    darkGradient: 'linear-gradient(160deg, #241A14 0%, #1A1512 55%, #261816 100%)',
   },
   {
     id: 'sakura-dusk',
     name: '樱落微醺',
     gradient: 'linear-gradient(155deg, #FFE8F0 0%, #FFF7FA 50%, #F0EAFF 100%)',
+    darkGradient: 'linear-gradient(155deg, #2A1622 0%, #1A1420 50%, #1C162B 100%)',
   },
 ]
 
@@ -128,6 +188,65 @@ var DEFAULT_APPEARANCE = {
   bgOpacity: 100,
   bgScope: 'all',
   weekAnim: 'light',
+  darkMode: 'light',
+}
+
+function getSystemTheme() {
+  try {
+    if (typeof wx !== 'undefined') {
+      if (typeof wx.getAppBaseInfo === 'function') {
+        var base = wx.getAppBaseInfo()
+        if (base && base.theme === 'dark') return 'dark'
+        if (base && base.theme === 'light') return 'light'
+      }
+      if (typeof wx.getSystemInfoSync === 'function') {
+        var sys = wx.getSystemInfoSync()
+        if (sys && sys.theme === 'dark') return 'dark'
+      }
+    }
+  } catch (e) { /* 忽略不支持系统主题的运行环境 */ }
+  return 'light'
+}
+
+function resolveIsDark(ap) {
+  var mode = (ap && ap.darkMode) ? ap.darkMode : 'light'
+  if (mode === 'dark') return true
+  if (mode === 'system') return getSystemTheme() === 'dark'
+  return false
+}
+
+function buildDarkTheme(lightTheme) {
+  var base = lightTheme || THEME_PRESETS[0]
+  var primary = mixHex(base.primary || '#1A64B8', '#FFFFFF', 0.34)
+  var primaryDark = mixHex(base.primary || '#1A64B8', '#FFFFFF', 0.68)
+  var primaryContainer = mixHex(base.primary || '#1A64B8', '#0F172A', 0.66)
+  var onPrimaryContainer = mixHex(base.primary || '#1A64B8', '#FFFFFF', 0.80)
+  var accent = mixHex(base.accent || base.primary || '#3B7DDD', '#FFFFFF', 0.24)
+  var pageBg = mixHex('#0E131B', base.primary || '#1A64B8', 0.05)
+  var tintBg = mixHex('#18212E', base.primary || '#1A64B8', 0.08)
+  var todayBg = mixHex('#182233', base.primary || '#1A64B8', 0.18)
+  var srcPal = Array.isArray(base.palette) ? base.palette : THEME_PRESETS[0].palette
+  var palette = []
+  var i
+  for (i = 0; i < srcPal.length; i++) {
+    var hsl = hexToHsl(srcPal[i])
+    var nextL = hsl.l > 50 ? 48 : hsl.l
+    palette.push(hslToHex(hsl.h, hsl.s, nextL))
+  }
+  return {
+    id: base.id,
+    name: base.name,
+    primary: primary,
+    primaryDark: primaryDark,
+    primaryContainer: primaryContainer,
+    onPrimaryContainer: onPrimaryContainer,
+    accent: accent,
+    pageBg: pageBg,
+    tintBg: tintBg,
+    border: '#263143',
+    todayBg: todayBg,
+    palette: palette,
+  }
 }
 
 function cloneObj(obj) {
@@ -423,6 +542,9 @@ function normalizeAppearance(raw) {
   base.weekAnim = (raw.weekAnim === 'off' || raw.weekAnim === 'light' || raw.weekAnim === 'vivid')
     ? raw.weekAnim
     : DEFAULT_APPEARANCE.weekAnim
+  base.darkMode = (raw.darkMode === 'light' || raw.darkMode === 'dark' || raw.darkMode === 'system')
+    ? raw.darkMode
+    : DEFAULT_APPEARANCE.darkMode
   return base
 }
 
@@ -611,8 +733,31 @@ function saveCustomBgTempFile(tempPath, callback) {
   })
 }
 
-function buildThemeStyle(theme, hasCustomBg) {
-  var surface = hasCustomBg ? 'rgba(255,255,255,0.86)' : '#FFFFFF'
+function buildThemeStyle(theme, hasCustomBg, isDark) {
+  var surface
+  var surfaceElevated
+  var textMain
+  var textSub
+  var textMuted
+  var scrimColor
+  var inputBg
+  if (isDark) {
+    surface = hasCustomBg ? 'rgba(23,30,42,0.88)' : '#171E29'
+    surfaceElevated = '#1E2736'
+    textMain = '#EEF2F7'
+    textSub = '#A7B3C4'
+    textMuted = '#7E8B9E'
+    scrimColor = '#0A0E15'
+    inputBg = '#1E2736'
+  } else {
+    surface = hasCustomBg ? 'rgba(255,255,255,0.86)' : '#FFFFFF'
+    surfaceElevated = '#FFFFFF'
+    textMain = '#1A1F29'
+    textSub = '#5B6678'
+    textMuted = '#8A94A6'
+    scrimColor = '#FFFFFF'
+    inputBg = '#F4F7FC'
+  }
   return '--theme-primary:' + theme.primary
     + ';--theme-primary-dark:' + theme.primaryDark
     + ';--theme-primary-container:' + theme.primaryContainer
@@ -623,19 +768,27 @@ function buildThemeStyle(theme, hasCustomBg) {
     + ';--theme-border:' + theme.border
     + ';--theme-today-bg:' + theme.todayBg
     + ';--theme-surface:' + surface
+    + ';--theme-surface-elevated:' + surfaceElevated
+    + ';--theme-text:' + textMain
+    + ';--theme-text-sub:' + textSub
+    + ';--theme-text-muted:' + textMuted
+    + ';--theme-scrim:' + scrimColor
+    + ';--theme-input-bg:' + inputBg
     + ';'
 }
 
 function buildThemeData(pageName) {
   var ap = getAppearance()
-  var theme = getThemeById(ap.themeId, ap)
+  var baseTheme = getThemeById(ap.themeId, ap)
+  var isDark = resolveIsDark(ap)
+  var theme = isDark ? buildDarkTheme(baseTheme) : baseTheme
   var preset = ap.bgType === 'gradient' ? getBgPresetById(ap.bgPresetId) : null
   var validImage = ap.bgType === 'image' && !!ap.bgImage
   var validGradient = ap.bgType === 'gradient' && !!preset
   var scopeMatch = ap.bgScope === 'all' || pageName === 'index'
   var hasCustomBg = !!(scopeMatch && (validImage || validGradient))
 
-  var themeStyle = buildThemeStyle(theme, hasCustomBg)
+  var themeStyle = buildThemeStyle(theme, hasCustomBg, isDark)
 
   var bgImage = ''
   var bgGradient = ''
@@ -648,18 +801,22 @@ function buildThemeData(pageName) {
     bgMediaOpacity = (ap.bgOpacity / 100).toFixed(2)
     if (validImage) {
       bgImage = ap.bgImage
-      bgImgStyle = 'filter:blur(' + ap.bgBlur + 'px);transform:scale(' + (ap.bgBlur > 0 ? '1.06' : '1') + ');opacity:' + bgMediaOpacity + ';'
-      bgScrimOpacity = (ap.bgScrim / 100).toFixed(2)
+      var imgFilter = 'blur(' + ap.bgBlur + 'px)' + (isDark ? ' brightness(0.58)' : '')
+      bgImgStyle = 'filter:' + imgFilter + ';transform:scale(' + (ap.bgBlur > 0 ? '1.06' : '1') + ');opacity:' + bgMediaOpacity + ';'
+      bgScrimOpacity = (isDark ? Math.max(ap.bgScrim, 40) / 100 : ap.bgScrim / 100).toFixed(2)
     } else if (validGradient) {
-      bgGradient = preset.gradient
-      bgGradStyle = 'background:' + preset.gradient + ';opacity:' + bgMediaOpacity + ';'
-      bgScrimOpacity = ((ap.bgScrim * 0.35) / 100).toFixed(2)
+      var activeGrad = (isDark && preset.darkGradient) ? preset.darkGradient : preset.gradient
+      bgGradient = activeGrad
+      bgGradStyle = 'background:' + activeGrad + ';opacity:' + bgMediaOpacity + ';'
+      bgScrimOpacity = (isDark ? (Math.max(ap.bgScrim, 25) * 0.45) / 100 : (ap.bgScrim * 0.35) / 100).toFixed(2)
     }
   }
 
   return {
     themeId: theme.id,
     themeStyle: themeStyle,
+    isDark: isDark,
+    darkMode: ap.darkMode,
     hasCustomBg: hasCustomBg,
     bgImage: bgImage,
     bgGradient: bgGradient,
@@ -671,15 +828,27 @@ function buildThemeData(pageName) {
   }
 }
 
-function applyTabBarTheme(themeObj) {
+function applyNavBarTheme(isDark) {
+  if (typeof wx === 'undefined' || typeof wx.setNavigationBarColor !== 'function') return
+  try {
+    wx.setNavigationBarColor({
+      frontColor: isDark ? '#ffffff' : '#000000',
+      backgroundColor: isDark ? '#141B26' : '#FFFFFF',
+      fail: function () {},
+    })
+  } catch (e) { /* 忽略低版本或非页面环境异常 */ }
+}
+
+function applyTabBarTheme(themeObj, isDark) {
   if (typeof wx === 'undefined' || typeof wx.setTabBarStyle !== 'function') return
   var t = themeObj || getActiveTheme()
+  var dark = (isDark === undefined) ? resolveIsDark(getAppearance()) : !!isDark
   try {
     wx.setTabBarStyle({
-      color: '#5B6678',
+      color: dark ? '#8B96A8' : '#5B6678',
       selectedColor: t.primary || '#1A64B8',
-      backgroundColor: '#FFFFFF',
-      borderStyle: 'black',
+      backgroundColor: dark ? '#141B26' : '#FFFFFF',
+      borderStyle: dark ? 'white' : 'black',
       fail: function () {},
     })
   } catch (e) { /* 忽略非 tabBar 页或低版本异常 */ }
@@ -687,15 +856,17 @@ function applyTabBarTheme(themeObj) {
 
 function applyPageTheme(page, pageName) {
   var ap = getAppearance()
-  var theme = getThemeById(ap.themeId, ap)
+  var baseTheme = getThemeById(ap.themeId, ap)
   var data = buildThemeData(pageName)
+  var effectiveTheme = data.isDark ? buildDarkTheme(baseTheme) : baseTheme
   if (page && typeof page.setData === 'function') {
     page.setData(data)
   }
+  applyNavBarTheme(data.isDark)
   if (pageName === 'today' || pageName === 'index' || pageName === 'settings') {
-    applyTabBarTheme(theme)
+    applyTabBarTheme(effectiveTheme, data.isDark)
   }
-  return theme
+  return effectiveTheme
 }
 
 module.exports = {
@@ -718,6 +889,10 @@ module.exports = {
   buildThemeData: buildThemeData,
   applyPageTheme: applyPageTheme,
   applyTabBarTheme: applyTabBarTheme,
+  applyNavBarTheme: applyNavBarTheme,
+  getSystemTheme: getSystemTheme,
+  resolveIsDark: resolveIsDark,
+  buildDarkTheme: buildDarkTheme,
   normalizeHex: normalizeHex,
   hexToRgb: hexToRgb,
   rgbToHex: rgbToHex,

@@ -142,21 +142,35 @@ function run() {
   const te1Node = tlToday.nodes.find(function (n) { return n.id === 'te1' })
   const te2Node = tlToday.nodes.find(function (n) { return n.id === 'te2' })
   const te3Node = tlToday.nodes.find(function (n) { return n.id === 'te3' })
-  const nowNode = tlToday.nodes.find(function (n) { return n.kind === 'now' })
+  const examNode = tlToday.nodes.find(function (n) { return n.kind === 'exam' && n.title === '线性代数' })
   let monoSorted = true
   for (let i = 1; i < tlToday.nodes.length; i++) {
     if (tlToday.nodes[i].startMin < tlToday.nodes[i - 1].startMin) monoSorted = false
   }
 
-  kit.ok('T4 buildDayTimeline 聚合课程/考试/临时日程、待定考试与实时此刻线',
+  const tlGap = su.buildDayTimeline({
+    dateStr: '2026-09-07',
+    todayStr: '2026-09-07',
+    nowMinutes: 9 * 60 + 55,
+    mySchedule: mySchedule,
+    exams: exams,
+    tempEvents: tempEvents,
+    compareMode: false,
+    partnerSchedule: null,
+  })
+  const gapNowNode = tlGap.nodes.find(function (n) { return n.kind === 'now' })
+
+  kit.ok('T4 buildDayTimeline 聚合课程/考试/临时日程、进行中节点与间隙此刻线',
     tlToday.myRawWeek === 2
       && tlToday.weekday === 1
-      && tlToday.nodes.length === 6
+      && tlToday.nodes.length === 5
       && monoSorted
-      && !!te1Node && te1Node.hasOverlap === true && te1Node.overlapText === '时段重叠'
+      && !!te1Node && te1Node.hasOverlap === true && te1Node.overlapText === '时段重叠' && te1Node.isPast === true
       && !!te2Node && te2Node.hasOverlap === true
-      && !!te3Node && te3Node.hasOverlap === false
-      && !!nowNode && nowNode.label === '此刻 11:00' && tlToday.nowLineIndex === 4
+      && !!te3Node && te3Node.hasOverlap === false && te3Node.timeStatus === 'upcoming'
+      && tlToday.hasOngoing === true && tlToday.nowLineIndex === -1
+      && !!examNode && examNode.isOngoing === true && examNode.progressPct === 50 && examNode.nowText === '11:00'
+      && tlGap.hasOngoing === false && !!gapNowNode && gapNowNode.label === '此刻 09:55' && tlGap.nowLineIndex === 2
       && tlToday.unplacedExams.length === 1 && tlToday.unplacedExams[0].courseName === '大学英语口试'
       && !tlToday.nodes.some(function (n) { return n.title === '非本周课程' || n.title === '越界节次测试' }),
     'nodes=' + JSON.stringify(kinds))

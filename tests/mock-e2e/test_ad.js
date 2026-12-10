@@ -246,15 +246,17 @@ async function run() {
   const clPath = path.join(MINI_DIR, 'utils', 'changelog.js')
   delete require.cache[require.resolve(clPath)]
   const clMod = require(clPath)
+  const v110 = clMod.CHANGELOG.find(function (x) { return x && x.version === 'v1.1.0' })
   const v109 = clMod.CHANGELOG.find(function (x) { return x && x.version === 'v1.0.9' })
   const v108 = clMod.CHANGELOG.find(function (x) { return x && x.version === 'v1.0.8' })
-  kit.ok('A16 changelog.js 已升级至 v1.1.0 且位于 CHANGELOG 首位',
-    clMod.APP_VERSION === '1.1.0'
-      && clMod.VERSION_TAG === 'v1.1.0'
+  kit.ok('A16 changelog.js 版本号与 CHANGELOG 首位一致且保留历史版本记录',
+    typeof clMod.APP_VERSION === 'string'
+      && clMod.VERSION_TAG === ('v' + clMod.APP_VERSION)
       && Array.isArray(clMod.CHANGELOG)
       && clMod.CHANGELOG.length > 0
-      && clMod.CHANGELOG[0].version === 'v1.1.0'
+      && clMod.CHANGELOG[0].version === clMod.VERSION_TAG
       && clMod.CHANGELOG[0].tag === '当前版本'
+      && !!v110
       && !!v109 && v109.tag === ''
       && !!v108 && v108.tag === '',
     'APP_VERSION=' + clMod.APP_VERSION + ' top=' + (clMod.CHANGELOG && clMod.CHANGELOG[0] && clMod.CHANGELOG[0].version))

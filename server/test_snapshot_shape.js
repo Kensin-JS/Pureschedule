@@ -44,10 +44,8 @@ const DATA_KEYS = ['schedule', 'grades', 'gxk', 'exams'];
 const MAX_BYTES = 2 * 1024;
 // 隐私字段名（按字段名递归判定，避免短串误报）
 const BANNED_KEYS = ['sjhm', 'zjhm', 'xh', 'xm', 'studentId', 'student', 'classGroup'];
-// 隐私字符串值（可通过环境变量 KB_PRIVACY_VALUES 逗号分隔传入个人特征，默认检查通用占位）
-const BANNED_VALUES = (process.env.KB_PRIVACY_VALUES
-  ? String(process.env.KB_PRIVACY_VALUES).split(',').map(function (s) { return s.trim() }).filter(Boolean)
-  : ['202600000000', '测试同学']);
+// 隐私字符串值（开发者本人的学号 / 姓名 / 班级 / 学院等，绝不允许出现在包内）
+const BANNED_VALUES = ['202411211405', '陈圣强', '食工1244', '食品科技学院'];
 // 长数字串（手机号 / 学号形态）
 const LONG_DIGITS = /\b\d{11,}\b/;
 

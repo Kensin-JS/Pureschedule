@@ -30,7 +30,7 @@
   overflow: hidden;
   border: 6rpx solid #1F2937;
   box-shadow: 0 18rpx 44rpx rgba(15, 23, 42, 0.18);
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
 }
 
 .wp-phone-frame.is-dark {
@@ -51,7 +51,7 @@
 }
 
 .wp-canvas-bg-scrim {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
 }
 
 .wp-content-layer {
@@ -127,7 +127,7 @@
 .wp-sheet-week {
   font-size: 20rpx;
   font-weight: 700;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .wp-sheet-sem {
@@ -416,12 +416,12 @@
 .wp-tab {
   padding: 8rpx 20rpx;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   border-radius: 16rpx;
 }
 
 .wp-tab.is-active {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   color: var(--theme-primary, #1A64B8);
   font-weight: 600;
   box-shadow: 0 2rpx 6rpx rgba(15, 23, 42, 0.06);
@@ -441,7 +441,7 @@
 
 .wp-ctrl-label {
   font-size: 26rpx;
-  color: #1A1F29;
+  color: var(--theme-text, #1A1F29);
 }
 
 .wp-info-row {
@@ -454,7 +454,7 @@
 
 .wp-info-val {
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .wp-pill-row {
@@ -468,7 +468,7 @@
   text-align: center;
   padding: 12rpx 0;
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   background: var(--theme-tint, #EFF3F9);
   border-radius: 16rpx;
   margin-right: 12rpx;
@@ -503,12 +503,12 @@
 .wp-mini-pill {
   padding: 6rpx 18rpx;
   font-size: 22rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
   border-radius: 12rpx;
 }
 
 .wp-mini-pill.is-active {
-  background: #FFFFFF;
+  background: var(--theme-surface, #FFFFFF);
   color: var(--theme-primary, #1A64B8);
   font-weight: 600;
   box-shadow: 0 2rpx 6rpx rgba(15, 23, 42, 0.06);
@@ -520,7 +520,7 @@
 
 .wp-slider-label {
   font-size: 24rpx;
-  color: #5B6678;
+  color: var(--theme-text-sub, #5B6678);
 }
 
 .wp-slider {

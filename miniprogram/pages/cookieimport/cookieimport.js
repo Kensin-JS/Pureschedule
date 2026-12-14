@@ -52,7 +52,7 @@ Page({
     try {
       call = wx.cloud.callFunction({
         name: 'getSchedule',
-        data: { action: 'syncCookie', cookie: cookie, scope: scope },
+        data: { action: 'syncCookie', cookie: cookie, scope: scope, skipGradeDetails: scope === 'current' },
       })
     } catch (e) {
       // Cookie 用完即清：调用失败也清空输入框，不留内存残留
@@ -74,10 +74,12 @@ Page({
         wx.showToast({ title: '同步失败', icon: 'none', duration: 3000 })
         return
       }
-      var saved = sync.saveCloudResult(r, scope)
+      return sync.saveManualResult(r, scope)
+    }).then(function (saved) {
+      if (saved === undefined) return
       if (!saved || !saved.ok) {
         that.setData({ statusText: (saved && saved.msg) || '同步失败，请重试' })
-        wx.showToast({ title: '数据不完整', icon: 'none' })
+        wx.showToast({ title: (saved && saved.msg) || '数据不完整', icon: 'none' })
         return
       }
       var payload = saved.data
@@ -103,7 +105,7 @@ Page({
               })
             },
           })
-        }, 3000)
+        }, 1200)
         return
       }
 
@@ -118,7 +120,7 @@ Page({
             })
           },
         })
-      }, 800)
+      }, 250)
     }).catch(function () {
       that.setData({ loading: false, cookie: '', statusText: '同步失败，请重试' })
       wx.showToast({ title: '同步失败，请重试', icon: 'none' })

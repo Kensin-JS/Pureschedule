@@ -575,12 +575,12 @@ function saveAppearance(patch) {
   }
   var next = normalizeAppearance(merged)
   try {
-    if (typeof wx !== 'undefined' && typeof wx.setStorageSync === 'function') {
-      wx.setStorageSync(APPEARANCE_KEY, next)
-    }
+    wx.setStorageSync(APPEARANCE_KEY, next)
   } catch (e) {
-    /* 容错 */
+    if (typeof wx !== 'undefined' && wx.showToast) wx.showToast({ title: '外观未保存，请检查存储空间', icon: 'none' })
+    return null
   }
+  if (current.bgImage && current.bgImage !== next.bgImage) removeCustomBgFile(current.bgImage)
   return next
 }
 
@@ -616,19 +616,7 @@ function removeCustomBgFile(filePath) {
 }
 
 function resetAppearance() {
-  var prev = getAppearance()
-  if (prev && prev.bgImage) {
-    removeCustomBgFile(prev.bgImage)
-  }
-  var next = cloneObj(DEFAULT_APPEARANCE)
-  try {
-    if (typeof wx !== 'undefined' && typeof wx.setStorageSync === 'function') {
-      wx.setStorageSync(APPEARANCE_KEY, next)
-    }
-  } catch (e) {
-    /* 容错 */
-  }
-  return next
+  return saveAppearance(cloneObj(DEFAULT_APPEARANCE))
 }
 
 function extractExt(filePath) {
@@ -677,14 +665,15 @@ function saveCustomBgTempFile(tempPath, callback) {
 
     function onSaved(finalPath) {
       var outPath = finalPath || destPath
-      if (prevImage && prevImage !== outPath) {
-        removeCustomBgFile(prevImage)
-      }
-      saveAppearance({
+      var saved = saveAppearance({
         bgType: 'image',
         bgImage: outPath,
         bgPresetId: '',
       })
+      if (!saved) {
+        if (outPath !== prevImage) removeCustomBgFile(outPath)
+        return done(new Error('外观保存失败'))
+      }
       done(null, outPath)
     }
 

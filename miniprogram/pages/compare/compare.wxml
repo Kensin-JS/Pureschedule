@@ -36,7 +36,7 @@
 
         <view class="info-row">
           <view class="info-label">课表概况</view>
-          <view class="info-val">{{selectedCourseCount}} 条课程 · 开学 {{selectedTermStartDate}}</view>
+          <view class="info-val">{{selectedCourseCount}} 条课程 · 开学 {{selectedTermStartDate}}（含加课和调整，不含便签）</view>
         </view>
 
         <view class="empty-sync-box empty-term-box" wx:if="{{!hasSchedule}}">

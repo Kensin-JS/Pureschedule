@@ -134,8 +134,11 @@ function loadAllTempEvents() {
   return out
 }
 
+var editVersion = 0
+function writeFailed() { return { ok: false, msg: '未能保存，请检查本地存储空间' } }
+
 function persistAllTempEvents(map) {
-  if (!hasWxStorage()) return
+  if (!hasWxStorage()) return false
   try {
     var keys = Object.keys(map || {})
     if (keys.length === 0) {
@@ -143,7 +146,9 @@ function persistAllTempEvents(map) {
     } else {
       wx.setStorageSync(TEMP_EVENTS_KEY, map)
     }
-  } catch (e) { /* 忽略写入异常 */ }
+    editVersion += 1
+    return true
+  } catch (e) { return false }
 }
 
 function getTempEventsForDate(dateStr) {
@@ -219,7 +224,7 @@ function saveTempEvent(dateStr, eventInput) {
   if (!all[saved.date]) all[saved.date] = []
   all[saved.date].push(saved)
   sortEventsAsc(all[saved.date])
-  persistAllTempEvents(all)
+  if (!persistAllTempEvents(all)) return writeFailed()
 
   return { ok: true, event: cloneEvent(saved) }
 }
@@ -236,7 +241,7 @@ function toggleTempEventDone(dateStr, id) {
     if (list[i].id === targetId) {
       list[i].done = !list[i].done
       list[i].updatedAt = Date.now()
-      persistAllTempEvents(all)
+      if (!persistAllTempEvents(all)) return null
       return cloneEvent(list[i])
     }
   }
@@ -262,18 +267,13 @@ function deleteTempEvent(dateStr, id) {
   if (list.length === 0) {
     delete all[d]
   }
-  persistAllTempEvents(all)
+  if (!persistAllTempEvents(all)) return false
   return true
 }
 
 function clearAllTempEvents() {
-  if (!hasWxStorage()) return
-  try {
-    wx.removeStorageSync(TEMP_EVENTS_KEY)
-  } catch (e) { /* 忽略 */ }
-  try {
-    wx.removeStorageSync(RECURRING_EVENTS_KEY)
-  } catch (e2) { /* 忽略 */ }
+  var first = persistAllTempEvents({})
+  return persistRecurringEvents([]) && first
 }
 
 function countTempEvents() {
@@ -389,14 +389,16 @@ function loadRecurringEvents() {
 }
 
 function persistRecurringEvents(list) {
-  if (!hasWxStorage()) return
+  if (!hasWxStorage()) return false
   try {
     if (!list || list.length === 0) {
       wx.removeStorageSync(RECURRING_EVENTS_KEY)
     } else {
       wx.setStorageSync(RECURRING_EVENTS_KEY, list)
     }
-  } catch (e) { /* 忽略写入异常 */ }
+    editVersion += 1
+    return true
+  } catch (e) { return false }
 }
 
 function saveRecurringEvent(input) {
@@ -435,7 +437,7 @@ function saveRecurringEvent(input) {
   }
   list.push(saved)
   sortEventsAsc(list)
-  persistRecurringEvents(list)
+  if (!persistRecurringEvents(list)) return writeFailed()
   return { ok: true, event: cloneRecurringEvent(saved) }
 }
 
@@ -452,7 +454,7 @@ function deleteRecurringEvent(id) {
     }
   }
   if (!removed) return false
-  persistRecurringEvents(list)
+  if (!persistRecurringEvents(list)) return false
   return true
 }
 
@@ -473,7 +475,7 @@ function toggleRecurringDoneForDate(id, dateStr) {
         list[i].doneDates[d] = true
       }
       list[i].updatedAt = Date.now()
-      persistRecurringEvents(list)
+      if (!persistRecurringEvents(list)) return null
       return cloneRecurringEvent(list[i])
     }
   }
@@ -554,11 +556,13 @@ function loadCountdowns() {
 }
 
 function persistCountdowns(list) {
-  if (!hasWxStorage()) return
+  if (!hasWxStorage()) return false
   try {
     if (!list || list.length === 0) wx.removeStorageSync(COUNTDOWNS_KEY)
     else wx.setStorageSync(COUNTDOWNS_KEY, list)
-  } catch (e) { /* 忽略 */ }
+    editVersion += 1
+    return true
+  } catch (e) { return false }
 }
 
 function saveCountdown(input) {
@@ -598,7 +602,7 @@ function saveCountdown(input) {
     updatedAt: now,
   }
   list.push(saved)
-  persistCountdowns(list)
+  if (!persistCountdowns(list)) return writeFailed()
   return { ok: true, countdown: saved }
 }
 
@@ -615,7 +619,7 @@ function deleteCountdown(id) {
     }
   }
   if (!removed) return false
-  persistCountdowns(list)
+  if (!persistCountdowns(list)) return false
   return true
 }
 
@@ -672,8 +676,9 @@ function saveCourseNote(courseName, noteText) {
     try {
       if (Object.keys(all).length === 0) wx.removeStorageSync(COURSE_NOTES_KEY)
       else wx.setStorageSync(COURSE_NOTES_KEY, all)
-    } catch (e) { /* 忽略 */ }
-  }
+    } catch (e) { return writeFailed() }
+  } else return writeFailed()
+  editVersion += 1
   return { ok: true, note: txt }
 }
 
@@ -701,9 +706,9 @@ function validateCustomCourse(input) {
   }
   var weeksText = trimStr(input.weeksText)
   if (!weeksText) return { ok: false, msg: '请填写上课周次（如 1-16周）' }
-  var parsedWeeks = build.parseWeeks(weeksText)
+  var parsedWeeks = build.parseWeeks(weeksText, input.totalWeeks || build.SEMESTER.totalWeeks, null, true)
   if (!Array.isArray(parsedWeeks) || parsedWeeks.length === 0) {
-    return { ok: false, msg: '周次格式无法解析（示例：1-16周 或 1,3,5周）' }
+    return { ok: false, msg: '周次格式有误或超出本学期范围' }
   }
   var location = trimStr(input.location)
   if (location.length > 40) return { ok: false, msg: '地点不能超过40字' }
@@ -768,11 +773,13 @@ function loadCustomCourses(termKey) {
 }
 
 function persistCustomCourses(list) {
-  if (!hasWxStorage()) return
+  if (!hasWxStorage()) return false
   try {
     if (!list || list.length === 0) wx.removeStorageSync(CUSTOM_COURSES_KEY)
     else wx.setStorageSync(CUSTOM_COURSES_KEY, list)
-  } catch (e) { /* 忽略 */ }
+    editVersion += 1
+    return true
+  } catch (e) { return false }
 }
 
 function saveCustomCourse(input) {
@@ -812,7 +819,7 @@ function saveCustomCourse(input) {
     updatedAt: now,
   }
   list.push(saved)
-  persistCustomCourses(list)
+  if (!persistCustomCourses(list)) return writeFailed()
   return { ok: true, course: saved }
 }
 
@@ -829,7 +836,7 @@ function deleteCustomCourse(id) {
     }
   }
   if (!removed) return false
-  persistCustomCourses(list)
+  if (!persistCustomCourses(list)) return false
   return true
 }
 
@@ -840,15 +847,18 @@ function clearAllCustomCourses() {
 
 // ── 教务调课 / 隐藏覆写 ──
 
-function courseSlotKey(c) {
-  if (!c || typeof c !== 'object') return ''
-  return [
-    trimStr(c.name),
-    parseInt(c.day, 10) || 0,
-    parseInt(c.sectionStart, 10) || 0,
-    parseInt(c.sectionEnd, 10) || 0,
-    trimStr(c.weeksText),
-  ].join('|')
+function courseSlotKey(c, termKey) {
+  return scheduleUtil.buildCourseSlotKey(c, termKey)
+}
+
+function effectiveCourses(base, termKey, totalWeeks, edits) {
+  var key = termKey || (build.SEMESTER.yearText + '-' + build.SEMESTER.term)
+  return scheduleUtil.mergeCoursesWithUserEdits(base, edits ? edits.custom : loadCustomCourses(key),
+    edits ? edits.overrides : loadCourseOverrides(), key, totalWeeks)
+}
+
+function courseEdits() {
+  return { custom: loadCustomCourses(''), overrides: loadCourseOverrides() }
 }
 
 function loadCourseOverrides() {
@@ -863,6 +873,8 @@ function loadCourseOverrides() {
       var k = keys[i]
       var v = raw[k]
       if (!k || !v || typeof v !== 'object') continue
+      // 1.2.0 没有学期标记，只允许在该版本所属学期使用旧记录。
+      if (k.indexOf('term:') !== 0) k = 'term:2026-2027-1|legacy|' + k
       out[k] = {
         hidden: !!v.hidden,
         location: v.location !== undefined ? trimStr(v.location) : undefined,
@@ -879,11 +891,13 @@ function loadCourseOverrides() {
 }
 
 function persistCourseOverrides(map) {
-  if (!hasWxStorage()) return
+  if (!hasWxStorage()) return false
   try {
     if (!map || Object.keys(map).length === 0) wx.removeStorageSync(COURSE_OVERRIDES_KEY)
     else wx.setStorageSync(COURSE_OVERRIDES_KEY, map)
-  } catch (e) { /* 忽略 */ }
+    editVersion += 1
+    return true
+  } catch (e) { return false }
 }
 
 function saveCourseOverride(slotKey, patch) {
@@ -912,9 +926,9 @@ function saveCourseOverride(slotKey, patch) {
     if (patch.weeksText !== undefined) {
       var wt = trimStr(patch.weeksText)
       if (!wt) return { ok: false, msg: '请填写周次' }
-      var parsed = build.parseWeeks(wt)
+      var parsed = build.parseWeeks(wt, patch.totalWeeks || build.SEMESTER.totalWeeks, null, true)
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        return { ok: false, msg: '周次格式无法解析' }
+        return { ok: false, msg: '周次格式有误或超出本学期范围' }
       }
       ov.weeksText = wt
       ov.weeks = parsed
@@ -922,7 +936,7 @@ function saveCourseOverride(slotKey, patch) {
   }
   var all = loadCourseOverrides()
   all[k] = ov
-  persistCourseOverrides(all)
+  if (!persistCourseOverrides(all)) return writeFailed()
   return { ok: true, override: ov }
 }
 
@@ -932,7 +946,7 @@ function removeCourseOverride(slotKey) {
   var all = loadCourseOverrides()
   if (!Object.prototype.hasOwnProperty.call(all, k)) return false
   delete all[k]
-  persistCourseOverrides(all)
+  if (!persistCourseOverrides(all)) return false
   return true
 }
 
@@ -997,8 +1011,8 @@ function saveGxkTargets(patch) {
     next.modules = mods
   }
   if (hasWxStorage()) {
-    try { wx.setStorageSync(GXK_TARGETS_KEY, next) } catch (e) { /* 忽略 */ }
-  }
+    try { wx.setStorageSync(GXK_TARGETS_KEY, next) } catch (e) { return null }
+  } else return null
   return next
 }
 
@@ -1054,10 +1068,10 @@ function savePartnerSchedule(partnerData) {
 }
 
 function clearPartnerSchedule() {
-  if (!hasWxStorage()) return
   try {
     wx.removeStorageSync(PARTNER_KEY)
-  } catch (e) { /* 忽略 */ }
+    return true
+  } catch (e) { return false }
 }
 
 function requestCompareAutoEnable() {
@@ -1096,6 +1110,10 @@ function markV110GuideShown() {
 }
 
 module.exports = {
+  editVersion: function () { return editVersion },
+  effectiveCourses: effectiveCourses,
+  courseEdits: courseEdits,
+  persistCourseOverrides: persistCourseOverrides,
   TEMP_EVENTS_KEY: TEMP_EVENTS_KEY,
   RECURRING_EVENTS_KEY: RECURRING_EVENTS_KEY,
   COUNTDOWNS_KEY: COUNTDOWNS_KEY,

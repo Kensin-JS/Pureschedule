@@ -124,23 +124,15 @@ function extractTermPredicate(src) {
   return { expr: expr, body: body };
 }
 
-// ── 通用：抽取学期常量（yearText / term）──
-function extractTerm(src) {
-  const y = /yearText:\s*'([^']*)'/.exec(src);
-  const t = /\bterm:\s*(\d+)/.exec(src);
-  if (!y || !t) return null;
-  return { xnmc: y[1], xqmc: String(parseInt(t[1], 10)) };
-}
-
 // ── 通用：编译「学期匹配器」
 // 两种形态都支持：
 //   1) 过滤谓词内联写比较表达式（旧形态）
 //   2) 过滤谓词委托给辅助函数（如 isCurrentTerm(it)，新形态）
 // CURRENT_TERM 会被替换成字面量，辅助函数因此可以脱离模块作用域独立求值。
-function compileTermMatcher(src) {
+function compileTermMatcher(src, term) {
   const pred = extractTermPredicate(src);
   if (!pred) return null;
-  const term = extractTerm(src);
+
   if (!term) return null;
   const termLit = JSON.stringify(term);
   const call = /^\s*([A-Za-z_$][\w$]*)\s*\(/.exec(pred.expr);
@@ -230,14 +222,14 @@ function checkParseWeeksParity(sources, impls) {
 // ══════════════════════════════════════════════════════════════════
 // 检查 3：学期过滤语义（三份必须一致）
 // ══════════════════════════════════════════════════════════════════
-function checkTermFilter(sources) {
+function checkTermFilter(sources, modules) {
   const copies = ['app', 'cloud', 'nodeSchedule'];
   const matchers = {};
   let bad = false;
   copies.forEach(function (key) {
     const src = sources[key];
     if (!src) { fail('检查3 学期过滤 · ' + key, '源文件缺失'); bad = true; return; }
-    const m = compileTermMatcher(src);
+    const m = compileTermMatcher(src, (modules[key] || modules.app).CURRENT_TERM);
     if (!m || !m.fn) { fail('检查3 学期过滤 · ' + key, '无法编译学期匹配器'); bad = true; return; }
     matchers[key] = m;
     if (!/CURRENT_TERM\.xnmc/.test(m.src) || !/CURRENT_TERM\.xqmc/.test(m.src)) {
@@ -252,7 +244,7 @@ function checkTermFilter(sources) {
   const probes = [
     { name: '当前学期精确匹配(应接受)', item: { xnmc: term.xnmc, xqmc: term.xqmc }, expect: true },
     { name: '旧学年(应排除)', item: { xnmc: '2025-2026', xqmc: term.xqmc }, expect: false },
-    { name: '同学年不同学期(应排除)', item: { xnmc: term.xnmc, xqmc: '2' }, expect: false },
+    { name: '同学年不同学期(应排除)', item: { xnmc: term.xnmc, xqmc: term.xqmc === '1' ? '2' : '1' }, expect: false },
     { name: '无学期字段(应排除)', item: { xnmc: undefined, xqmc: undefined, xnm: undefined }, expect: false },
     { name: '缺 xqmc(应排除)', item: { xnmc: term.xnmc }, expect: false },
     { name: 'xqmc 数字型(应与字符串型同判)', item: { xnmc: term.xnmc, xqmc: 1 }, expect: null },
@@ -401,7 +393,7 @@ function main() {
 
   checkTextParity(sources);
   checkParseWeeksParity(sources, impls);
-  checkTermFilter(sources);
+  checkTermFilter(sources, { app: require(FILES.app), cloud: require(FILES.cloud) });
 
   const gxkImpls = {
     app: impls.appBuildGxk ? { buildGxk: impls.appBuildGxk } : null,

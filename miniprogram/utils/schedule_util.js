@@ -642,6 +642,40 @@ function buildDayTimeline(params) {
     return (kindRank[a.kind] || 9) - (kindRank[b.kind] || 9)
   })
 
+  var clock = markTime(nodes, dateStr, todayStr, nowMinutes)
+
+  // 7. 双人比对共同空闲摘要
+  var sharedFreeSummary = null
+  if (compareMode && partnerSchedule) {
+    sharedFreeSummary = computeDaySharedFreeSlots({
+      dateStr: dateStr,
+      weekday: weekday,
+      mySchedule: mySchedule,
+      partnerSchedule: partnerSchedule,
+    })
+  }
+
+  var unscheduledWeek = mySchedule
+    ? filterUnscheduledForWeek(mySchedule.unscheduled, myRawWeek, myTotalWeeks)
+    : { items: [], count: 0 }
+
+  return {
+    dateStr: dateStr,
+    weekday: weekday,
+    weekdayLabel: getWeekdayLabel(weekday),
+    myRawWeek: myRawWeek,
+    partnerRawWeek: pRawWeek,
+    nodes: nodes,
+    unplacedExams: unplacedExams,
+    unscheduledWeek: unscheduledWeek,
+    sharedFreeSummary: sharedFreeSummary,
+    nowLineIndex: clock.nowLineIndex,
+    hasOngoing: clock.hasOngoing,
+  }
+}
+
+function markTime(nodes, dateStr, todayStr, nowMinutes) {
+  var i
   // 6. 今日实时时间线标记与进行中节点状态（仅当天且存在节点时计算）
   var nowLineIndex = -1
   var hasOngoing = false
@@ -690,34 +724,7 @@ function buildDayTimeline(params) {
     }
   }
 
-  // 7. 双人比对共同空闲摘要
-  var sharedFreeSummary = null
-  if (compareMode && partnerSchedule) {
-    sharedFreeSummary = computeDaySharedFreeSlots({
-      dateStr: dateStr,
-      weekday: weekday,
-      mySchedule: mySchedule,
-      partnerSchedule: partnerSchedule,
-    })
-  }
-
-  var unscheduledWeek = mySchedule
-    ? filterUnscheduledForWeek(mySchedule.unscheduled, myRawWeek, myTotalWeeks)
-    : { items: [], count: 0 }
-
-  return {
-    dateStr: dateStr,
-    weekday: weekday,
-    weekdayLabel: getWeekdayLabel(weekday),
-    myRawWeek: myRawWeek,
-    partnerRawWeek: pRawWeek,
-    nodes: nodes,
-    unplacedExams: unplacedExams,
-    unscheduledWeek: unscheduledWeek,
-    sharedFreeSummary: sharedFreeSummary,
-    nowLineIndex: nowLineIndex,
-    hasOngoing: hasOngoing,
-  }
+  return { nowLineIndex: nowLineIndex, hasOngoing: hasOngoing }
 }
 
 function computeCountdownItems(countdowns, todayStr) {
@@ -757,81 +764,93 @@ function computeCountdownItems(countdowns, todayStr) {
   return items
 }
 
-function buildCourseSlotKey(c) {
-  if (!c || typeof c !== 'object') return ''
-  var trim = function (v) { return String(v == null ? '' : v).replace(/^\s+|\s+$/g, '') }
-  return [
-    trim(c.name),
-    parseInt(c.day, 10) || 0,
-    parseInt(c.sectionStart, 10) || 0,
-    parseInt(c.sectionEnd, 10) || 0,
-    trim(c.weeksText),
-  ].join('|')
+function termPrefix(key) {
+  return 'term:' + (key || build.SEMESTER.yearText + '-' + build.SEMESTER.term) + '|'
 }
 
-function mergeCoursesWithUserEdits(baseCourses, customCourses, overrides, termKey) {
+function buildCourseSlotKey(c, termKey, legacy) {
+  if (!c) return ''
+  var prefix = termPrefix(termKey)
+  if (c.isCustom) return prefix + 'custom|' + (c.customId || c.id)
+  var parts = [c.name, c.day, c.sectionStart, c.sectionEnd, c.weeksText]
+  if (!legacy) parts.unshift(c.courseCode, c.classNo)
+  return prefix + (legacy ? 'legacy|' : 'course|') + parts.map(function (v) {
+    var value = String(v || '').trim()
+    return legacy ? value : encodeURIComponent(value)
+  }).join('|')
+}
+
+// 仅对当前学期的基础课程应用整段调整，再按原周次拆出单次移动或停课。
+function mergeCoursesWithUserEdits(baseCourses, customCourses, overrides, termKey, totalWeeks) {
+  var ov = overrides || {}
+  var result = [], changes = [], hidden = [], unresolved = []
   var base = Array.isArray(baseCourses) ? baseCourses : []
   var custom = Array.isArray(customCourses) ? customCourses : []
-  var ovMap = (overrides && typeof overrides === 'object') ? overrides : {}
-  var result = []
-  var hiddenCount = 0
-  var i
-  for (i = 0; i < base.length; i++) {
-    var c = base[i]
-    if (!c || typeof c !== 'object') continue
-    var slotKey = buildCourseSlotKey(c)
-    var ov = slotKey ? ovMap[slotKey] : null
-    if (ov && ov.hidden) {
-      hiddenCount += 1
-      continue
+  var limit = totalWeeks || 0
+  var legacyCounts = {}
+  base.forEach(function (c) {
+    var key = buildCourseSlotKey(c, termKey, true)
+    legacyCounts[key] = (legacyCounts[key] || 0) + 1
+  })
+  base.concat(custom).forEach(function (c, index) {
+    if (!c || (c.termKey && termKey && c.termKey !== termKey)) return
+    var item = Object.assign({}, c)
+    if (index >= base.length) {
+      item.isCustom = true
+      item.customId = c.id
     }
-    var copy = {}
-    var ks = Object.keys(c)
-    var ki
-    for (ki = 0; ki < ks.length; ki++) {
-      copy[ks[ki]] = Array.isArray(c[ks[ki]]) ? c[ks[ki]].slice() : c[ks[ki]]
+    var key = buildCourseSlotKey(item, termKey)
+    var oldKey = buildCourseSlotKey(item, termKey, true)
+    if (!ov[key] && ov[oldKey] && legacyCounts[oldKey] === 1) key = oldKey
+    var rule = ov[key]
+    if (rule && rule.hidden) {
+      hidden.push(key)
+      return
     }
-    copy.origSlotKey = slotKey
-    if (ov) {
-      copy.isOverridden = true
-      if (ov.location !== undefined) copy.location = ov.location
-      if (ov.day !== undefined) copy.day = ov.day
-      if (ov.sectionStart !== undefined) copy.sectionStart = ov.sectionStart
-      if (ov.sectionEnd !== undefined) copy.sectionEnd = ov.sectionEnd
-      if (ov.weeksText !== undefined) copy.weeksText = ov.weeksText
-      if (Array.isArray(ov.weeks)) copy.weeks = ov.weeks.slice()
+    if (rule) {
+      item.isOverridden = true
+      ;['day','sectionStart','sectionEnd','location','weeksText','weeks'].forEach(function (k) {
+        if (rule[k] !== undefined) item[k] = rule[k]
+      })
     }
-    result.push(copy)
-  }
-  for (i = 0; i < custom.length; i++) {
-    var cc = custom[i]
-    if (!cc || typeof cc !== 'object') continue
-    if (termKey && cc.termKey && cc.termKey !== termKey) continue
-    result.push({
-      name: cc.name || '',
-      day: cc.day || 1,
-      sectionStart: cc.sectionStart || 1,
-      sectionEnd: cc.sectionEnd || 1,
-      weeks: Array.isArray(cc.weeks) ? cc.weeks.slice() : [],
-      weeksText: cc.weeksText || '',
-      location: cc.location || '',
-      teacher: cc.teacher || '',
-      teacherTitle: '',
-      credit: '',
-      category: cc.category || '手动添加',
-      type: cc.type || '自定义',
-      note: cc.note || '',
-      isCustom: true,
-      customId: cc.id || '',
+    item.origSlotKey = key
+    var weeks = Array.isArray(item.weeks) ? item.weeks : []
+    if (item.weeksText && (!weeks.length || weeks.some(function (w) { return typeof w !== 'number' }))) {
+      weeks = build.parseWeeks(item.weeksText, limit)
+    }
+    item.weeks = []
+    item.skippedWeeks = []
+    weeks.forEach(function (week) {
+      if (week < 1 || (limit && week > limit)) return
+      var onceKey = key + '|once|' + week
+      var change = ov[onceKey]
+      if (!change) {
+        item.weeks.push(week)
+        return
+      }
+      var dest = change.weeks && change.weeks[0]
+      var label = '第' + week + '周 · ' + item.name
+      if (!change.hidden && dest && (!limit || dest <= limit)) {
+        var move = Object.assign({}, item, {
+          day: change.day, sectionStart: change.sectionStart, sectionEnd: change.sectionEnd,
+          location: change.location, weeks: [dest], weeksText: dest + '周',
+          onceKey: onceKey, sourceWeek: week, isOverridden: true,
+        })
+        result.push(move)
+        label += ' → 第' + dest + '周 周' + '一二三四五六日'[move.day - 1] + ' ' + move.sectionStart + '–' + move.sectionEnd + '节'
+      } else if (change.hidden) label += ' · 停课'
+      else { item.weeks.push(week); return }
+      item.skippedWeeks.push(week)
+      changes.push({ key: onceKey, label: label })
     })
-  }
-  return {
-    courses: result,
-    hiddenCount: hiddenCount,
-  }
+    if (item.weeks.length) result.push(item)
+    else if (!item.skippedWeeks.length) unresolved.push(item)
+  })
+  return { courses: result, hiddenCount: hidden.length, hiddenKeys: hidden, changes: changes, unresolved: unresolved }
 }
 
 module.exports = {
+  markTime: markTime,
   DEFAULT_PALETTE: DEFAULT_PALETTE,
   PARTNER_ACCENT: PARTNER_ACCENT,
   normalizeDigits: normalizeDigits,

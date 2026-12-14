@@ -109,7 +109,7 @@
     <view class="menu-row" hover-class="hover-dim" bindtap="onClearCache">
       <view class="row-main">
         <view class="row-label danger-text">清除本地缓存</view>
-        <view class="row-sub">清除课表与好友比对缓存，保留个人临时日程</view>
+        <view class="row-sub">清除教务与好友缓存，保留手动课程、修改记录和个人日程</view>
       </view>
       <view class="row-right">
         <text class="row-arrow">›</text>
@@ -119,7 +119,7 @@
     <view class="menu-row" hover-class="hover-dim" bindtap="onClearTempEvents">
       <view class="row-main">
         <view class="row-label danger-text">清空临时日程</view>
-        <view class="row-sub">删除全部自定义临时日程，不影响课表缓存</view>
+        <view class="row-sub">删除单次、重复日程和打卡记录，保留倒计时</view>
       </view>
       <view class="row-right">
         <text class="row-status">{{tempEventCount}} 条</text>

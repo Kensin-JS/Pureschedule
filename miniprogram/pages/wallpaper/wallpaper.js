@@ -1,4 +1,5 @@
 // pages/wallpaper/wallpaper.js —— 整周课表壁纸预览与 Canvas 2D 高清导出（严格 ES5）
+var localStore = require('../../utils/local_store.js')
 var sync = require('../../utils/sync.js')
 var build = require('../../utils/build.js')
 var theme = require('../../utils/theme.js')
@@ -350,7 +351,7 @@ Page({
     var that = this
     var local = sync.loadLocalData()
     if (local && local.schedule) {
-      this.applySchedule(local.schedule)
+      this.applySchedule(sync.displaySchedule(local.schedule))
       return
     }
     sync.loadDataFor(this, 'schedule', function (page, data) {
@@ -393,6 +394,8 @@ Page({
       weekOptions.push('第' + w + '周')
     }
 
+    var key = (matched && matched.key) || (sem.yearText && sem.term ? sem.yearText + '-' + sem.term : '')
+    courses = localStore.effectiveCourses(courses, key, totalWeeks).courses
     this._courses = courses
     this._startDate = startDate
     this._totalWeeks = totalWeeks
@@ -428,6 +431,9 @@ Page({
     var week = this.data.activeWeek || 1
     var start = this._startDate || ''
     var courses = this._courses || []
+    if (!this._weekendTouched && this.data.showWeekend !== this.hasWeekendCourses(week, courses)) {
+      this.setData({ showWeekend: !this.data.showWeekend })
+    }
     var dayCount = this.data.showWeekend ? 7 : 5
     var showNonCur = this.data.showNonCurrentWeek
     var t = this._activeTheme || theme.getThemeById('ocean-blue')
@@ -463,7 +469,7 @@ Page({
       if (dayIdx < 0 || dayIdx >= dayCount) continue
       var hasWeeks = Array.isArray(c.weeks) && c.weeks.length > 0
       var active = hasWeeks ? c.weeks.indexOf(week) >= 0 : false
-      if (!active && !showNonCur) continue
+      if (!active && (!showNonCur || c.onceKey || (c.skippedWeeks && c.skippedWeeks.indexOf(week) >= 0))) continue
 
       var s = c.sectionStart || 1
       var e = c.sectionEnd || s
@@ -924,6 +930,7 @@ Page({
             success: function (res) {
               if (res && res.confirm) wx.openSetting()
             },
+            fail: function () { wx.showToast({ title: '请在设置中开启相册权限', icon: 'none' }) },
           })
           return
         }

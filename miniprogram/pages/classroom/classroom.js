@@ -105,7 +105,7 @@ function resolveTermParams(local) {
     if (sem.year && tNum) label = sem.year + ' 第' + tNum + '学期'
   }
   if (!xnm) {
-    var curYear = String((build.CURRENT_TERM && build.CURRENT_TERM.xnmc) || '2025-2026').split('-')[0]
+    var curYear = String((build.CURRENT_TERM && build.CURRENT_TERM.xnmc) || build.SEMESTER.yearText).split('-')[0]
     xnm = curYear.slice(0, 4)
   }
   if (!xqm) {
@@ -277,8 +277,8 @@ Page({
 
   _initDefaults: function () {
     var local = sync.loadLocalData()
-    var termCfg = sync.loadTermConfig()
-    var term = resolveTermParams(local)
+    var termCfg = sync.loadTermConfig(local)
+    var term = resolveTermParams({ schedule: sync.displaySchedule(local && local.schedule) })
     var totalWeeks = parseInt(termCfg.semesterTotalWeeks, 10) || 20
     var currentWeek = calcCurrentWeek(termCfg.semesterStartDate, totalWeeks)
     var todayDay = new Date().getDay() || 7
@@ -539,8 +539,11 @@ Page({
     var summaryText = summaryParts.join(' · ')
 
     var self = this
-    this.setData({ loading: true, errorMsg: '' })
+    var request = this._queryId = (this._queryId || 0) + 1
+    this._queryParams = null
+    this.setData({ loading: true, loadingMore: false, queried: false, hasMore: false, rooms: [], errorMsg: '' })
     sync.queryEmptyRoomsViaCloud(params).then(function (res) {
+      if (request !== self._queryId) return
       self.setData({ loading: false })
       if (!res || !res.ok) {
         if (res && res.needReauth) {
@@ -557,6 +560,7 @@ Page({
       }
       var d = res.data || {}
       if (d.meta) self._applyMeta(d.meta, false)
+      self._queryParams = params
       var rawRooms = Array.isArray(d.rooms) ? d.rooms : []
       var rooms = self._filterRoomsByClient(rawRooms, params)
       var curPage = d.currentPage || 1
@@ -579,11 +583,13 @@ Page({
   onLoadMoreTap: function () {
     if (this.data.loading || this.data.loadingMore || !this.data.hasMore) return
     var nextPage = this.data.currentPage + 1
-    var params = this._buildQueryParams(nextPage)
-    params.needMeta = false
+    if (!this._queryParams) return
+    var request = this._queryId
+    var params = Object.assign({}, this._queryParams, { page: nextPage, needMeta: false })
     var self = this
     this.setData({ loadingMore: true })
     sync.queryEmptyRoomsViaCloud(params).then(function (res) {
+      if (request !== self._queryId) return
       self.setData({ loadingMore: false })
       if (!res || !res.ok) {
         if (res && res.needReauth) {

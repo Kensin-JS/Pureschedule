@@ -114,7 +114,7 @@ Page({
     }
     this.setData({
       hasCache: true,
-      syncStatusText: '已同步',
+      syncStatusText: local.degraded && (local.degraded.grades || local.degraded.exams) ? '部分未更新' : '已同步',
       syncDetailText: detail,
       historySynced: historySynced,
       historyStatusText: historyStatusText,
@@ -132,6 +132,7 @@ Page({
     var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
     if (!mode) return
     var next = theme.saveAppearance({ weekAnim: mode })
+    if (!next) return
     this.setData({
       weekAnim: next.weekAnim,
       weekAnimDesc: weekAnimDescOf(next.weekAnim),
@@ -212,20 +213,21 @@ Page({
     var that = this
     wx.showModal({
       title: '清除缓存',
-      content: '将清除课表与好友比对缓存，个人临时日程会保留',
+      content: '清除课表、成绩、公选、考试、登录状态、空教室、方案进度和好友课表。保留个人临时日程、重复日程、倒计时、便签、加课、调课、隐藏记录、学分目标和外观。',
       confirmText: '清除',
       cancelText: '取消',
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
-        sync.clearLocalData()
+        var cleared = sync.clearLocalData()
         if (cas && typeof cas.logout === 'function') {
           try { cas.logout() } catch (e) { /* 忽略 */ }
         }
         if (localStore && typeof localStore.clearPartnerSchedule === 'function') {
-          try { localStore.clearPartnerSchedule() } catch (e2) { /* 忽略 */ }
+          if (!localStore.clearPartnerSchedule()) cleared = false
         }
         that.refreshStatus()
+        if (!cleared) return wx.showToast({ title: '部分缓存未能清除', icon: 'none' })
         wx.showToast({ title: '已清除缓存', icon: 'success' })
       },
       fail: function () {
@@ -238,14 +240,14 @@ Page({
     var that = this
     wx.showModal({
       title: '清空临时日程',
-      content: '确认删除全部自定义临时日程？删除后不可恢复',
+      content: '清空单次和每周重复日程及打卡记录，保留倒计时。删除后不可恢复。',
       confirmText: '清空',
       cancelText: '取消',
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
         if (localStore && typeof localStore.clearAllTempEvents === 'function') {
-          try { localStore.clearAllTempEvents() } catch (e) { /* 忽略 */ }
+          if (!localStore.clearAllTempEvents()) return wx.showToast({ title: '日程清理未完成', icon: 'none' })
         }
         that.refreshStatus()
         wx.showToast({ title: '已清空临时日程', icon: 'success' })

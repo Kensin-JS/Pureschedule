@@ -10,6 +10,10 @@ App({
     cloudReady: false,
   },
 
+  onShow() {
+    require('./utils/build.js').refreshSemester()
+  },
+
   onLaunch() {
     if (wx.cloud) {
       try {

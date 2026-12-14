@@ -10,7 +10,7 @@
  *   - Python 返回 list[int]（已排序去重）  → JS 为升序整数数组
  *   - Python re.fullmatch                  → JS 隐式全串匹配（^…$）
  *   - Python 的 ambiguous 标记             → 当前实现无该概念，等价判据 =「必须解析不出任何周次（返回空数组）」
- *   - Python 的 excluded / out_of_range    → 当前实现无对应概念 → 记 KNOWN-DEV
+ *   - Python 的 excluded / out_of_range    → 通过 info.excluded / info.outOfRange 检查
  *
  * 白名单机制：
  *   用例结果与规格一致                → PASS
@@ -97,30 +97,7 @@ const CASES = [
 ];
 
 // ── 已知不达标清单（xfail 白名单）：写明每条缺什么能力 ──
-const KNOWN_DEV_WHITELIST = {
-  prefix_di: '不支持「第」前缀（第1-16周）',
-  zhi: '不支持「至」连接词（1至16周）',
-  dunhao_separator: '不支持顿号「、」作分隔符',
-  fullwidth: '不支持全角数字/全角括号（NFKC 归一化缺失）',
-  di_single_week_1: '不支持「第」前缀（第14周）',
-  di_single_week_2: '不支持「第」前缀（第6周）',
-  odd_even_whole_1: '不支持独立「单周」（需学期总周数才能展开）',
-  odd_even_whole_2: '不支持独立「双周」（需学期总周数才能展开）',
-  odd_even_whole_ambiguous: '无「歧义不乱猜」概念，且不支持独立单/双周',
-  odd_even_suffix_1: '不支持无括号后缀式单双周（1-16周单周）',
-  odd_even_suffix_2: '不支持「(单周)」写法（只认 (单)/(双)）',
-  odd_even_suffix_3: '不支持全角括号 + 「(双周)」写法',
-  line_broken_parity: '不支持右括号被换行切断（7-13周(单）',
-  stop_week_fullwidth: '不支持停课周（1-16周（第8周停课））',
-  stop_week_halfwidth: '不支持停课周（1-16周(第8周停课)）',
-  stop_week_excluded: '无 excluded（停课周）概念',
-  clip_weeks: '不支持越界裁剪（parseWeeks 无 totalWeeks 参数）',
-  clip_out_of_range: '无 out_of_range 概念',
-  ambiguous_unknown: '不识别歧义：未识别片段被原样塞进 weeks 数组（KNOWN DEFECT）',
-  ambiguous_dash: '不识别歧义：未识别片段被原样塞进 weeks 数组（KNOWN DEFECT）',
-  ambiguous_zero: '不拦截非法周次 0（0周 被当成合法周次）',
-  ambiguous_di: '不识别歧义：未识别片段被原样塞进 weeks 数组（KNOWN DEFECT）',
-};
+const KNOWN_DEV_WHITELIST = {};
 
 function sameArray(a, b) {
   try {
@@ -143,8 +120,7 @@ function evaluate(c, current) {
   if (c.kind === 'notAmbiguous') {
     return (Array.isArray(current) && current.length > 0) ? 'PASS' : 'FAIL';
   }
-  // excluded / out_of_range：当前实现根本没有对应概念
-  return 'NOCAP';
+  return sameArray(current, c.expect) ? 'PASS' : 'FAIL';
 }
 
 function main() {
@@ -166,8 +142,13 @@ function main() {
       outcomes.push({ c: c, state: 'UNVERIFIED' });
       return;
     }
-    const a = A.parseWeeks(c.expr);
-    const b = B.parseWeeks(c.expr);
+    function read(mod) {
+      const info = {};
+      const weeks = mod.parseWeeks(c.expr, c.total, info);
+      return info[c.kind] || weeks;
+    }
+    const a = read(A);
+    const b = read(B);
     if (!sameArray(a, b)) {
       parityFail++;
       outcomes.push({ c: c, state: 'FAIL', actual: a, actualB: b, why: 'A/B 两份副本输出不同：' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b) });

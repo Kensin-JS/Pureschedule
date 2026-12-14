@@ -359,11 +359,11 @@ Page({
       var n = parseFloat(m.value)
       if (m.label && !isNaN(n) && n > 0) modules[m.label] = n
     })
-    localStore.saveGxkTargets({
+    if (!localStore.saveGxkTargets({
       totalTarget: this.data.formGxkTarget,
       gradTotalTarget: this.data.formGradTarget,
       modules: modules,
-    })
+    })) return wx.showToast({ title: '目标保存失败，请检查存储空间', icon: 'none' })
     this.setData({ showTargetModal: false })
     this.refreshProgressOnly()
     wx.showToast({ title: '目标已保存', icon: 'success' })

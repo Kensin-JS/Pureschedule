@@ -8,6 +8,7 @@ var build = require('../../utils/build.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 var localStore = require('../../utils/local_store.js')
+var metrics = require('../../utils/course_metrics.js')
 var scheduleUtil = require('../../utils/schedule_util.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
@@ -145,6 +146,11 @@ Page({
     showV110Guide: false,
     weekAnim: 'light',
     gridAnimClass: '',
+    overlapping: [],
+    statsOpen: false,
+    stats: null,
+    onceMode: false,
+    targetWeek: 1,
     hiddenCourseCount: 0,
     detailNoteEditing: false,
     detailNoteDraft: '',
@@ -177,6 +183,7 @@ Page({
     this._renderedThemeId = (t && t.id === 'custom' && t.primary)
       ? ('custom:' + t.primary)
       : ((t && t.id) ? t.id : 'ocean-blue')
+    this._renderedThemeId += this.data.isDark ? ':dark' : ':light'
     var partner = localStore.getPartnerSchedule()
     var autoEnable = localStore.consumeCompareAutoEnable()
     var showGuide = !localStore.hasSeenV110Guide()
@@ -205,11 +212,16 @@ Page({
    * 2. 再检查 dataVersion 决定是否重读 localData 或仅重绘网格。
    */
   onShow: function () {
+    build.refreshSemester()
+    var semesterKey = build.SEMESTER.yearText + '-' + build.SEMESTER.term
+    var termChanged = this._calendarKey && this._calendarKey !== semesterKey
+    this._calendarKey = semesterKey
     var t = theme.applyPageTheme(this, 'index')
     var nextPal = (t && t.palette) ? t.palette : PALETTE
     var nextId = (t && t.id === 'custom' && t.primary)
       ? ('custom:' + t.primary)
       : ((t && t.id) ? t.id : 'ocean-blue')
+    nextId += this.data.isDark ? ':dark' : ':light'
     var themeChanged = !!(this._renderedThemeId && this._renderedThemeId !== nextId)
     this._themePalette = nextPal
     this._renderedThemeId = nextId
@@ -229,7 +241,16 @@ Page({
     this._lastPartnerSig = nextSig
 
     var guideVisible = !this._v110GuideDismissed && !localStore.hasSeenV110Guide()
+    this.scheduleDateCheck()
     var statePatch = {}
+    var date = fmtDate(new Date())
+    var changedDate = date !== this.data.today
+    if (changedDate) {
+      statePatch.today = date
+      var actual = this._activeStartDate ? this.weekOfDate(date, this._activeStartDate, this.data.totalWeeks) : 0
+      if (actual && this.data.activeWeek === this.data.actualWeek) statePatch.activeWeek = actual
+      statePatch.actualWeek = actual
+    }
     if (this.data.hasPartner !== hasPartner) statePatch.hasPartner = hasPartner
     if (this.data.partnerNickname !== partnerNickname) statePatch.partnerNickname = partnerNickname
     if (this.data.compareMode !== nextCompareMode) statePatch.compareMode = nextCompareMode
@@ -243,16 +264,27 @@ Page({
 
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
-      if (themeChanged || compareChanged) this.buildGrid()
+      if (themeChanged || compareChanged || (changedDate && this._terms)) this.buildGrid()
       return
     }
-    if (this._dataVersion !== sync.getDataVersion()) {
+    if (termChanged || this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadSchedule()
-    } else if (themeChanged || compareChanged || this.data.hasData || localStore.loadCustomCourses('').length > 0) {
+    } else if (themeChanged || compareChanged || changedDate || this._editVersion !== localStore.editVersion()) {
       this.buildGrid()
     }
   },
+
+  scheduleDateCheck: function () {
+    clearTimeout(this._dateTimer)
+    var next = new Date()
+    next.setHours(24, 0, 1, 0)
+    var that = this
+    this._dateTimer = setTimeout(function () { that.onShow() }, Math.max(1000, next.getTime() - Date.now()))
+    if (this._dateTimer && this._dateTimer.unref) this._dateTimer.unref()
+  },
+  onHide: function () { clearTimeout(this._dateTimer) },
+  onUnload: function () { clearTimeout(this._dateTimer) },
 
   loadSchedule() {
     // 缓存优先：localData → 代理 /api/schedule（开发调试）→ 内置快照兜底
@@ -344,7 +376,7 @@ Page({
     }
     this._terms = terms
     this.setData({
-      hasData: true,
+      hasData: !d.pendingTerm || d.courses.length > 0,
       loading: false,
       error: '',
       today: today,
@@ -372,7 +404,9 @@ Page({
     this._activeStartDate = startDate
     this._activeCourses = Array.isArray(term.courses) ? term.courses : []
     var payload = {
+      statsOpen: false,
       activeTermIndex: idx,
+      hasData: this._activeCourses.length > 0,
       semester: term.name || '',
       termLabel: '第' + (term.term || 1) + '学期',
       totalWeeks: totalWeeks,
@@ -420,14 +454,21 @@ Page({
       ? coursesArg
       : (Array.isArray(this._activeCourses) ? this._activeCourses : (Array.isArray(data.courses) ? data.courses : []))
     var curTermKey = this._getCurrentTermKey()
-    var customCourses = localStore.loadCustomCourses(curTermKey)
-    var overrides = localStore.loadCourseOverrides()
-    var notesMap = localStore.loadAllCourseNotes()
-    var mergedUser = scheduleUtil.mergeCoursesWithUserEdits(courseList, customCourses, overrides, curTermKey)
-    courseList = mergedUser.courses
-    var hiddenCourseCount = mergedUser.hiddenCount || 0
+    var revision = localStore.editVersion()
+    if (this._base !== courseList || this._termKey !== curTermKey || this._editVersion !== revision) {
+      this._base = courseList
+      this._termKey = curTermKey
+      this._editVersion = revision
+      this._merged = localStore.effectiveCourses(courseList, curTermKey, this.data.totalWeeks)
+      this._notes = localStore.loadAllCourseNotes()
+      this._metrics = metrics.summarize(this._merged.courses, this.data.totalWeeks)
+    }
+    var notesMap = this._notes
+    courseList = this._merged.courses
+    var hiddenCourseCount = this._merged.hiddenCount
 
-    var partner = (this._partnerSchedule !== undefined) ? this._partnerSchedule : localStore.getPartnerSchedule()
+    if (this._partnerSchedule === undefined) this._partnerSchedule = localStore.getPartnerSchedule()
+    var partner = this._partnerSchedule
     var isCompare = !!(this.data.compareMode && partner)
     var partnerSem = (partner && partner.semester) ? partner.semester : {}
     var partnerStart = partnerSem.startDate || ''
@@ -472,16 +513,16 @@ Page({
       if (dayIdx < 0 || dayIdx > 6) continue
       var hasWeeks = Array.isArray(c.weeks) && c.weeks.length > 0
       var active = hasWeeks ? c.weeks.indexOf(week) >= 0 : false
-      if (isCompare && !active) continue
+      if (!active && (isCompare || c.onceKey || (c.skippedWeeks && c.skippedWeeks.indexOf(week) >= 0))) continue
       var s = c.sectionStart || 1
       var e = c.sectionEnd || s
       if (s > MAX_SECTION) continue
       var visEnd = e > MAX_SECTION ? MAX_SECTION : e
-      var key = c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + c.weeksText + '|' + c.location
+      var key = (c.onceKey || c.origSlotKey) + '|' + c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + c.weeksText + '|' + c.location
       if (seen[key]) continue
       seen[key] = true
       var noteObj = notesMap[String(c.name || '').replace(/^\s+|\s+$/g, '')]
-      var noteText = (noteObj && noteObj.note) ? noteObj.note : (c.note || '')
+      var noteText = (noteObj && noteObj.note) ? noteObj.note : ''
       meCols[dayIdx].push({
         key: 'me|' + key + '|' + (c.customId || ''),
         owner: 'me',
@@ -510,6 +551,8 @@ Page({
         customId: c.customId || '',
         isOverridden: !!c.isOverridden,
         origSlotKey: c.origSlotKey || '',
+        onceKey: c.onceKey || '',
+        sourceWeek: c.sourceWeek || week,
       })
     }
 
@@ -595,7 +638,7 @@ Page({
       if (this.data.highlightFree) {
         var terms = this._terms || []
         var activeTerm = terms[this.data.activeTermIndex || 0] || {}
-        var myScheduleTerm = this.data.hasData ? {
+        var myScheduleTerm = courseList.length ? {
           startDate: start,
           totalWeeks: activeTerm.totalWeeks || this.data.totalWeeks || 19,
           sectionTimes: (data && data.sectionTimes) || build.SECTION_TIMES,
@@ -627,6 +670,9 @@ Page({
       weekLabel: '第' + week + '周',
       currentMonth: currentMonth,
       hiddenCourseCount: hiddenCourseCount,
+      conflictCount: this._metrics.conflicts.length,
+      changeCount: this._merged.changes.length,
+      unresolvedCount: this._merged.unresolved.length,
       gridAnimClass: animDir ? this._nextAnimClass(animDir) : '',
     }
     if (weekOverride !== undefined) {
@@ -721,6 +767,23 @@ Page({
   onCourseTap(e) {
     const card = e.currentTarget.dataset.card
     if (!card) return
+    var list = (this.data.dayColumns[card.dayIdx] || []).filter(function (item) {
+      return item.owner === card.owner && item.active && item.sectionStart <= card.visEnd && card.sectionStart <= item.visEnd
+    })
+    if (card.active && list.length > 1) {
+      this.setData({ overlapping: list })
+      return
+    }
+    this.openCourse(card)
+  },
+
+  onCloseOverlap: function () { this.setData({ overlapping: [] }) },
+  onPickOverlap: function (e) {
+    var card = this.data.overlapping[e.currentTarget.dataset.index]
+    this.onCloseOverlap()
+    if (card) this.openCourse(card)
+  },
+  openCourse: function (card) {
     this.setData({
       detail: card,
       detailShow: true,
@@ -772,7 +835,7 @@ Page({
       customFormDayIdx: 0,
       customFormSecStartIdx: 0,
       customFormSecEndIdx: 1,
-      customFormWeeksText: '1-16周',
+      customFormWeeksText: '1-' + Math.min(16, this.data.totalWeeks || 19) + '周',
       customFormLocation: '',
       customFormTeacher: '',
       customFormNote: '',
@@ -816,7 +879,8 @@ Page({
   onCustomNoteInput: function (e) { this.setData({ customFormNote: (e && e.detail && e.detail.value) || '' }) },
 
   onSaveCustomCourse: function () {
-    var res = localStore.saveCustomCourse({
+    var input = {
+      totalWeeks: this.data.totalWeeks,
       id: this.data.customFormId,
       termKey: this._getCurrentTermKey(),
       name: this.data.customFormName,
@@ -827,17 +891,28 @@ Page({
       location: this.data.customFormLocation,
       teacher: this.data.customFormTeacher,
       note: this.data.customFormNote,
-    })
+    }
+    var check = localStore.validateCustomCourse(input)
+    if (!check.ok) return wx.showToast({ title: check.msg, icon: 'none' })
+    var that = this
+    this.confirmCourse(check.course, function (c) {
+      return input.id && c.customId === input.id
+    }, function () { that.saveCustom(input) })
+  },
+
+  saveCustom: function (input) {
+    var res = localStore.saveCustomCourse(input)
     if (!res || !res.ok) {
       wx.showToast({ title: (res && res.msg) || '请检查输入', icon: 'none' })
       return
     }
-    if (this.data.customFormNote) {
-      localStore.saveCourseNote(res.course.name, this.data.customFormNote)
-    }
+    var previous = this.data.detail
+    var clearing = input.id && previous && previous.name === res.course.name && previous.noteText
+    var noteFailed = (input.note || clearing) && !localStore.saveCourseNote(res.course.name, input.note).ok
     var isEdit = !!this.data.customFormId
     this.setData({ customModalShow: false })
     this.buildGrid()
+    if (noteFailed) return wx.showToast({ title: '课程已保存，便签未能同步', icon: 'none' })
     wx.showToast({ title: isEdit ? '课程已更新' : '课程已添加', icon: 'success' })
   },
 
@@ -853,7 +928,7 @@ Page({
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
-        localStore.deleteCustomCourse(d.customId)
+        if (!localStore.deleteCustomCourse(d.customId)) return that.writeError()
         that.setData({ detailShow: false })
         that.buildGrid()
         wx.showToast({ title: '已删除', icon: 'success' })
@@ -865,13 +940,65 @@ Page({
   },
 
   // ── 教务调课 / 隐藏覆写 ──
-  onOpenOverrideModal: function () {
+  writeError: function () {
+    wx.showToast({ title: '操作失败，请检查存储空间', icon: 'none' })
+  },
+
+  onShowStats: function () {
+    this.setData({
+      statsOpen: true, stats: this._metrics, changes: this._merged.changes,
+      unresolved: this._merged.unresolved.map(function (c) { return c.name + ' · ' + (c.weeksText || '未填周次') }),
+    })
+  },
+
+  onRepairWeeks: function (e) {
+    var item = this._merged.unresolved[e.currentTarget.dataset.index]
+    if (!item) return
+    this.setData({
+      statsOpen: false,
+      detail: Object.assign({}, item, { owner: 'me', dayIdx: item.day - 1, noteText: localStore.getCourseNote(item.name) }),
+    })
+    if (item.isCustom) this.onOpenEditCustomCourse()
+    else this.openOverride(false)
+  },
+
+  onCloseStats: function () { this.setData({ statsOpen: false }) },
+
+  onUndoOnce: function (e) {
+    var key = e.currentTarget.dataset.key
+    if (!localStore.removeCourseOverride(key)) return this.writeError()
+    this.setData({ detailShow: false })
+    this.buildGrid()
+    if (this.data.statsOpen) this.onShowStats()
+    wx.showToast({ title: '已恢复本次课' })
+  },
+
+  confirmCourse: function (candidate, exclude, save) {
+    var hits = metrics.conflicts(candidate, this._merged.courses.filter(function (c) { return !exclude(c) }))
+    if (!hits.length) return save()
+    wx.showModal({
+      title: '课程时间冲突',
+      content: hits.slice(0, 3).map(function (h) {
+        return h.name + ' · 第' + h.weeks.join('、') + '周 ' + h.start + '–' + h.end + '节'
+      }).join('\n') + (hits.length > 3 ? '\n共 ' + hits.length + ' 处重叠' : '') + '\n仍要保留重叠课程吗？',
+      confirmText: '仍然保存', cancelText: '返回修改',
+      success: function (r) { if (r.confirm) save() },
+      fail: function () { wx.showToast({ title: '请重试', icon: 'none' }) },
+    })
+  },
+
+  onMoveOnce: function () { this.openOverride(true) },
+  onOpenOverrideModal: function () { this.openOverride(false) },
+  onTargetWeek: function (e) { this.setData({ targetWeek: Number(e.detail.value) + 1 }) },
+  openOverride: function (once) {
     var d = this.data.detail
-    if (!d || d.owner !== 'me' || d.isCustom || !d.origSlotKey) return
+    if (!d || d.owner !== 'me' || (!once && d.isCustom) || !d.origSlotKey) return
     this.setData({
       detailShow: false,
       overrideModalShow: true,
-      overrideSlotKey: d.origSlotKey,
+      onceMode: once,
+      targetWeek: this.data.activeWeek,
+      overrideSlotKey: once ? d.origSlotKey + '|once|' + this.data.activeWeek : d.origSlotKey,
       overrideCourseName: d.name || '',
       overrideDayIdx: Math.max(0, Math.min(6, d.dayIdx || 0)),
       overrideSecStartIdx: Math.max(0, Math.min(9, (d.sectionStart || 1) - 1)),
@@ -893,14 +1020,28 @@ Page({
   onOverrideLocationInput: function (e) { this.setData({ overrideLocation: (e && e.detail && e.detail.value) || '' }) },
 
   onSaveOverride: function () {
-    var res = localStore.saveCourseOverride(this.data.overrideSlotKey, {
+    var key = this.data.overrideSlotKey
+    var once = this.data.onceMode
+    var source = this.data.detail.origSlotKey
+    var input = {
+      totalWeeks: this.data.totalWeeks,
       hidden: false,
       day: (this.data.overrideDayIdx || 0) + 1,
       sectionStart: (this.data.overrideSecStartIdx || 0) + 1,
       sectionEnd: (this.data.overrideSecEndIdx || 0) + 1,
-      weeksText: this.data.overrideWeeksText,
+      weeksText: once ? this.data.targetWeek + '周' : this.data.overrideWeeksText,
       location: this.data.overrideLocation,
-    })
+    }
+    var checked = localStore.validateCustomCourse(Object.assign({ name: '调课' }, input))
+    if (!checked.ok) return wx.showToast({ title: checked.msg, icon: 'none' })
+    var that = this
+    this.confirmCourse(checked.course, function (c) {
+      return c.origSlotKey === source && !c.onceKey && (!once || that.data.targetWeek === that.data.activeWeek)
+    }, function () { that.saveOverride(key, input) })
+  },
+
+  saveOverride: function (key, input) {
+    var res = localStore.saveCourseOverride(key, input)
     if (!res || !res.ok) {
       wx.showToast({ title: (res && res.msg) || '请检查输入', icon: 'none' })
       return
@@ -911,21 +1052,22 @@ Page({
   },
 
   onHideCourseFromOverride: function () {
+    var once = this.data.onceMode
     var key = this.data.overrideSlotKey
     var name = this.data.overrideCourseName
     if (!key) return
     var that = this
     wx.showModal({
-      title: '隐藏此课程',
-      content: '隐藏「' + name + '」后将不在课表显示，可随时在页面底部恢复。',
-      confirmText: '隐藏',
+      title: once ? '本次停课' : '隐藏此课程',
+      content: once ? '仅取消第' + this.data.activeWeek + '周的「' + name + '」，可在学期统计中撤销。' : '隐藏「' + name + '」后将不在课表显示，可随时在页面底部恢复。',
+      confirmText: once ? '停课' : '隐藏',
       cancelText: '取消',
       success: function (res) {
         if (!res || !res.confirm) return
-        localStore.saveCourseOverride(key, { hidden: true })
+        if (!localStore.saveCourseOverride(key, { hidden: true }).ok) return that.writeError()
         that.setData({ overrideModalShow: false })
         that.buildGrid()
-        wx.showToast({ title: '已隐藏课程', icon: 'success' })
+        wx.showToast({ title: once ? '本次已停课' : '已隐藏课程', icon: 'success' })
       },
       fail: function () {
         wx.showToast({ title: '操作失败，请重试', icon: 'none' })
@@ -937,7 +1079,7 @@ Page({
     var d = this.data.detail
     var key = (d && d.origSlotKey) || this.data.overrideSlotKey
     if (!key) return
-    localStore.removeCourseOverride(key)
+    if (!localStore.removeCourseOverride(key)) return this.writeError()
     this.setData({ detailShow: false, overrideModalShow: false })
     this.buildGrid()
     wx.showToast({ title: '已恢复原课', icon: 'success' })
@@ -947,19 +1089,14 @@ Page({
     var that = this
     wx.showModal({
       title: '恢复隐藏课程',
-      content: '确认恢复全部已隐藏的教务课程吗？',
+      content: '确认恢复本学期全部已隐藏课程吗？单次停课将保留。',
       confirmText: '恢复',
       cancelText: '取消',
       success: function (res) {
         if (!res || !res.confirm) return
         var ovs = localStore.loadCourseOverrides()
-        var ks = Object.keys(ovs)
-        var i
-        for (i = 0; i < ks.length; i++) {
-          if (ovs[ks[i]] && ovs[ks[i]].hidden) {
-            localStore.removeCourseOverride(ks[i])
-          }
-        }
+        that._merged.hiddenKeys.forEach(function (key) { delete ovs[key] })
+        if (!localStore.persistCourseOverrides(ovs)) return that.writeError()
         that.buildGrid()
         wx.showToast({ title: '已恢复全部', icon: 'success' })
       },

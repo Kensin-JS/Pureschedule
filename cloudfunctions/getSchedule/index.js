@@ -31,8 +31,50 @@
 'use strict'
 
 const crypto = require('crypto')
+const http = require('http')
+const https = require('https')
 const axios = require('axios')
 const build = require('./build.js')
+
+// ────────────────────────────── Keep-Alive 连接复用 ──────────────────────────────
+// Node 16 默认 https.globalAgent 的 keepAlive=false，每次请求都重新做 TCP+TLS 握手。
+// 仅在单次 exports.main 调用生命周期内复用连接，调用结束释放空闲 socket，
+// 既消除同次调用内十几跳的握手开销，也避免云函数冻结解冻后的陈旧 socket 触发 ECONNRESET。
+let _activeMainCount = 0
+let _httpAgent = null
+let _httpsAgent = null
+
+function getKeepAliveAgents() {
+  if (_activeMainCount <= 0) return null
+  if (!_httpAgent) {
+    _httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 8, maxFreeSockets: 4 })
+  }
+  if (!_httpsAgent) {
+    _httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 8, maxFreeSockets: 4 })
+  }
+  return { httpAgent: _httpAgent, httpsAgent: _httpsAgent }
+}
+
+function withKeepAlive(cfg) {
+  const agents = getKeepAliveAgents()
+  if (agents) {
+    cfg.httpAgent = agents.httpAgent
+    cfg.httpsAgent = agents.httpsAgent
+  }
+  return cfg
+}
+
+function releaseKeepAliveAgents() {
+  if (_activeMainCount > 0) return
+  if (_httpAgent) {
+    try { _httpAgent.destroy() } catch (e) { /* ignore */ }
+    _httpAgent = null
+  }
+  if (_httpsAgent) {
+    try { _httpsAgent.destroy() } catch (e) { /* ignore */ }
+    _httpsAgent = null
+  }
+}
 
 /**
  * cheerio 是可选的「增强解析器」：只在 parseLoginFields / extractLoginError 里用于取隐藏域与错误文案。
@@ -107,11 +149,13 @@ const XQM_CODE = { 1: '3', 2: '12', 3: '16' }
 
 /** N2154 请求体：从 build.CURRENT_TERM 推导 xnm=四位起始年&xqm=3|12|16
  *  （xnmc '2026-2027' → xnm 2026；xqmc '1'→3 / '2'→12 / '3'→16） */
-const TERM_BODY = 'xnm=' + encodeURIComponent(String(build.CURRENT_TERM.xnmc || '').split('-')[0].slice(0, 4))
-  + '&xqm=' + (XQM_CODE[parseInt(build.CURRENT_TERM.xqmc, 10)] || '3')
-// 当前学期按需抓取请求体（scope === 'current' 时用于选课记录与考试，大幅减少教务侧返回体积）
-const CUR_QUERY_BODY = TERM_BODY + '&queryModel.showCount=1000&queryModel.currentPage=1'
-const CUR_ELECTIVES_BODY = TERM_BODY + '&kzlx=ck&queryModel.showCount=1000&queryModel.currentPage=1'
+// 复用云实例时也要按当次学期生成查询条件。
+function currentTermBody() {
+  return 'xnm=' + build.SEMESTER.year + '&xqm=' + XQM_CODE[build.SEMESTER.term]
+}
+function currentQueryBody(electives) {
+  return currentTermBody() + (electives ? '&kzlx=ck' : '') + '&queryModel.showCount=1000&queryModel.currentPage=1'
+}
 
 const TIMEOUT = 10000 // 单请求 10s（登录链路之外的落地 GET、数据端点等常规一跳）
 const MFA_TIMEOUT = 20000 // 发码 / 提交 / 可信设备登记：实测发码接口偶发超过 10s，给到 20s
@@ -134,9 +178,10 @@ const MAX_REDIRECTS = 15
 // 发码要等 POST 后的 reAuth 页），只能靠预算校验兜底。
 const TOTAL_TIMEOUT = 50000
 
-/** 总时长护栏：从调用开始计时，超过 TOTAL_TIMEOUT 即抛可读错误（消息里绝不带密码） */
+/** 总时长护栏：从调用开始计时，超过 TOTAL_TIMEOUT 即抛可读错误（消息里绝不带密码）；附脱敏分段耗时打点 */
 function createBudget(totalMs) {
   const startedAt = Date.now()
+  const timings = []
   return {
     startedAt: startedAt,
     elapsed: function () { return Date.now() - startedAt },
@@ -146,7 +191,32 @@ function createBudget(totalMs) {
         throw new Error('同步超时，请稍后重试')
       }
     },
+    record: function (step, ms) {
+      if (!step) return
+      timings.push(String(step) + '=' + Math.max(0, Math.round(ms)) + 'ms')
+    },
+    timingText: function () {
+      return timings.join(' ')
+    },
   }
+}
+
+/** 记录单步耗时（仅记录步骤名与毫秒数，绝不带敏感信息） */
+async function timedStep(budget, name, fn) {
+  const t0 = Date.now()
+  try {
+    return await fn()
+  } finally {
+    if (budget && typeof budget.record === 'function') {
+      budget.record(name, Date.now() - t0)
+    }
+  }
+}
+
+function logTiming(action, budget) {
+  if (!budget || typeof budget.timingText !== 'function') return
+  const parts = budget.timingText()
+  console.log('[getSchedule][timing] action=' + action + ' total=' + budget.elapsed() + 'ms' + (parts ? ' ' + parts : ''))
 }
 
 // 与 miniprogram/utils/aes.js 的 AES_CHARS 完全一致（去掉了 0/o/1/i/l 等易混字符）
@@ -451,7 +521,7 @@ async function followRedirects(startUrl, options) {
     if (cookie) reqHeaders.Cookie = cookie
     let res
     try {
-      res = await axios.request({
+      res = await axios.request(withKeepAlive({
         url: url,
         method: method,
         data: data,
@@ -461,7 +531,7 @@ async function followRedirects(startUrl, options) {
         validateStatus: function () { return true }, // 3xx/4xx 自己判，不让 axios 抛
         responseType: 'text',
         transformResponse: [function (d) { return d }], // 保留原始文本，登录/失效页要按 HTML 判定
-      })
+      }))
     } catch (e) {
       const isTimeout = !!(e && (e.code === 'ECONNABORTED' || /timeout/i.test(String((e && e.message) || ''))))
       throw new Error('请求 ' + hostOf(url) + ' 失败：'
@@ -585,7 +655,7 @@ async function enterJwHome(jar, budget) {
 async function postJwJson(url, body, jar, budget) {
   let res
   try {
-    res = await axios.request({
+    res = await axios.request(withKeepAlive({
       url: url,
       method: 'POST',
       data: body,
@@ -605,7 +675,7 @@ async function postJwJson(url, body, jar, budget) {
         'Referer': WFW_REFERER,
         'Cookie': jar.header(url),
       },
-    })
+    }))
   } catch (e) {
     throw new Error('教务接口请求失败：' + ((e && e.message) || '网络异常'))
   }
@@ -714,7 +784,7 @@ async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
         'kcmc=' + encodeURIComponent(String(it.kcmc || '')),
       ].join('&')
       try {
-        const res = await axios.request({
+        const res = await axios.request(withKeepAlive({
           url: url,
           method: 'POST',
           data: body,
@@ -732,7 +802,7 @@ async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
             'Referer': WFW_REFERER,
             'Cookie': jar.header(url),
           },
-        })
+        }))
         if (res && res.status === 200) {
           const items = parseGradeDetailHtml(res.data)
           if (items.length > 0) it.cjfx = items
@@ -790,7 +860,7 @@ function normalizeStartDate(value) {
  */
 async function fetchTermInfo(jar, budget) {
   try {
-    const payload = await postJwJson(ENDPOINTS.termInfo, TERM_BODY, jar, budget)
+    const payload = await postJwJson(ENDPOINTS.termInfo, currentTermBody(), jar, budget)
     const weeks = itemsOf(payload)
     if (!weeks.length) return null
     let first = null
@@ -853,7 +923,7 @@ const REAUTH_TYPE_NAMES = {
 
 // MFA 票据有效期（10 分钟）
 const MFA_TICKET_TTL = 10 * 60 * 1000
-const SESSION_TICKET_TTL = 6 * 60 * 60 * 1000 // 教务会话票据有效期 6 小时（用于空教室实时查询）
+const SESSION_TICKET_TTL = 7 * 24 * 60 * 60 * 1000 // 教务会话票据有效期 7 天（对齐 WFWSESSID；短会话过期时优先静默续期）
 
 // ────────────────────────────── 二次认证（MFA）辅助 ──────────────────────────────
 
@@ -985,7 +1055,7 @@ async function postForm(url, form, jar, budget, referer, timeoutMs, opts) {
     }
     let res
     try {
-      res = await axios.request({
+      res = await axios.request(withKeepAlive({
         url: url,
         method: 'POST',
         data: form,
@@ -1003,7 +1073,7 @@ async function postForm(url, form, jar, budget, referer, timeoutMs, opts) {
           'Referer': referer || CAS_LOGIN_PAGE,
           'Cookie': jar ? jar.header(url) : '',
         },
-      })
+      }))
     } catch (e) {
       lastErr = e
       lastRes = null
@@ -1179,15 +1249,19 @@ async function submitMfaCode(jar, page, code, trustDevice, budget, opts) {
   // 落地 GET 失败不直接判失败，交给探针与后续判定。
   let casLanding = null
   try {
-    casLanding = await getPage(CAS_LOGIN_POST, jar, undefined, budget, LOGIN_TIMEOUT)
+    casLanding = await timedStep(budget, 'casLanding', function () {
+      return getPage(CAS_LOGIN_POST, jar, undefined, budget, LOGIN_TIMEOUT)
+    })
   } catch (e) {
     console.warn('[getSchedule] 二次认证后 CAS 落地 GET 失败：' + ((e && e.message) || ''))
   }
-  const verified = await verifyJwSession(jar, budget, opts, true, {
-    casLandingStatus: casLanding ? casLanding.status : 0,
-    casLandingUrl: sanitizeDiagUrl(casLanding ? casLanding.url : ''),
-    casLandingTrail: casLanding ? casLanding.cookieTrail : [],
-    casLandingHops: casLanding ? casLanding.hopTrail : [],
+  const verified = await timedStep(budget, 'verifyJw', function () {
+    return verifyJwSession(jar, budget, opts, true, {
+      casLandingStatus: casLanding ? casLanding.status : 0,
+      casLandingUrl: sanitizeDiagUrl(casLanding ? casLanding.url : ''),
+      casLandingTrail: casLanding ? casLanding.cookieTrail : [],
+      casLandingHops: casLanding ? casLanding.hopTrail : [],
+    })
   })
   if (verified.ok) {
     return { ok: true, jar: jar, schedulePayload: verified.schedulePayload }
@@ -1484,9 +1558,9 @@ async function probeSession(jar, budget, landingBody, landingUrl, opts) {
   let probeError = ''
   const sentCookieNames = jar ? jar.namesFor(ENDPOINTS.electives) : []
   const sentCookieMeta = (jar && typeof jar.metaFor === 'function') ? jar.metaFor(ENDPOINTS.electives) : []
-  const probeBody = (opts && opts.scope === 'current') ? CUR_ELECTIVES_BODY : ELECTIVES_BODY
+  const probeBody = (opts && opts.scope === 'current') ? currentQueryBody(true) : ELECTIVES_BODY
   try {
-    const res = await axios.request({
+    const res = await axios.request(withKeepAlive({
       url: ENDPOINTS.electives,
       method: 'POST',
       data: probeBody,
@@ -1504,7 +1578,7 @@ async function probeSession(jar, budget, landingBody, landingUrl, opts) {
         'Referer': WFW_REFERER,
         'Cookie': jar ? jar.header(ENDPOINTS.electives) : '',
       },
-    })
+    }))
     status = res.status
     probeLocation = sanitizeDiagUrl((res.headers && res.headers.location) || '')
     probeContentType = String((res.headers && res.headers['content-type']) || '').slice(0, 80)
@@ -1819,53 +1893,191 @@ function safeMessage(err, password) {
 }
 
 /**
+ * 教务短会话（JSESSIONID / urlss_jw）失效但网关 WFWSESSID / CAS 会话仍存活时，
+ * 零密码、零 MFA 静默补齐教务路由会话：
+ *   1) enterJwHome + dl_loginForward.html；
+ *   2) 若未直接命中登录页且业务请求仍判过期，再走 CAS ?service=JW_HOME + dl_loginForward.html。
+ */
+async function silentRenewJwSession(jar, budget) {
+  if (budget && budget.remaining() < 12000) return { ok: false, reason: 'budget' }
+  try {
+    const jwStep = await enterJwHome(jar, budget)
+    const landing = jwStep && jwStep.landing
+    if (landing) {
+      const body = typeof landing.data === 'string' ? landing.data : ''
+      if (looksLikeLoginForm(body) || parseReAuthPage(body) || /authserver\/login/i.test(String(landing.url || ''))) {
+        return { ok: false, reason: 'login_page' }
+      }
+    }
+  } catch (e) { /* 忽略，尝试下一步 */ }
+  if (budget && budget.remaining() > 10000) {
+    try {
+      const dl = await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
+      const dlBody = (dl && typeof dl.data === 'string') ? dl.data : ''
+      if (looksLikeLoginForm(dlBody) || parseReAuthPage(dlBody) || /authserver\/login/i.test(String((dl && dl.url) || ''))) {
+        return { ok: false, reason: 'login_page' }
+      }
+    } catch (e) { /* 忽略，由调用方重探判结果 */ }
+  }
+  return { ok: true }
+}
+
+async function renewJwViaCas(jar, budget) {
+  if (budget && budget.remaining() < 14000) return { ok: false, reason: 'budget' }
+  try {
+    const casRes = await getPage(CAS_SERVICE_JW, jar, { Referer: CAS_LOGIN_PAGE }, budget, LOGIN_TIMEOUT)
+    const casBody = (casRes && typeof casRes.data === 'string') ? casRes.data : ''
+    if (!casRes || casRes.status >= 500 || looksLikeLoginForm(casBody) || parseReAuthPage(casBody) || /authserver\/login/i.test(String(casRes.url || ''))) {
+      return { ok: false, reason: 'login_page' }
+    }
+    if (budget && budget.remaining() > 10000) {
+      await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
+    }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, reason: 'error' }
+  }
+}
+
+/**
+ * 统一包装「票据请求 + 会话过期时静默续期重试」：
+ *   - 抛非会话过期异常时原样透传；
+ *   - 返回结果满足 isExpiredFn 或抛会话过期异常时，依次尝试 silentRenewJwSession 与 renewJwViaCas（若确认已落回登录页则立即止损）。
+ */
+async function withSilentRenewal(jar, budget, fn, isExpiredFn) {
+  async function attempt() {
+    try {
+      const value = await fn()
+      const expired = typeof isExpiredFn === 'function' ? !!isExpiredFn(value) : false
+      return { value: value, err: null, expired: expired }
+    } catch (err) {
+      if (isSessionExpiredError(err)) {
+        return { value: undefined, err: err, expired: true }
+      }
+      throw err
+    }
+  }
+
+  let r = await attempt()
+  if (!r.expired) return r.value
+
+  const s1 = await timedStep(budget, 'renewJw', function () {
+    return silentRenewJwSession(jar, budget)
+  })
+  if (s1.ok) {
+    r = await attempt()
+    if (!r.expired) return r.value
+  }
+  if (s1.reason !== 'login_page' && s1.reason !== 'budget') {
+    const s2 = await timedStep(budget, 'renewCas', function () {
+      return renewJwViaCas(jar, budget)
+    })
+    if (s2.ok) {
+      r = await attempt()
+      if (!r.expired) return r.value
+    }
+  }
+  if (r.err) throw r.err
+  return r.value
+}
+
+/**
  * 抓取四端点（成绩/考试/选课记录 + N2154 学期信息）并构建四类数据
  * （exports.main 与 mfaLogin 共用，不复制两份）。
+ * opts.skipGradeDetails=true 时跳过同步抓成绩分项明细，由前端按需补拉；
+ * opts.parallelAll=true 时将选课记录与成绩/考试/N2154 四路同时并发。
  * 课表源失败算整体失败；成绩/考试失败降级为 null 并标记 degraded；
  * N2154 失败回落内置 SEMESTER 常量，不影响整体成功。
  * 返回成功体，或课表为空的 { code:-1, msg }。
  */
 async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
   const isCurrent = !!(opts && opts.scope === 'current')
-  const electivesBody = isCurrent ? CUR_ELECTIVES_BODY : ELECTIVES_BODY
-  const examsBody = isCurrent ? CUR_QUERY_BODY : QUERY_BODY
-  // 选课记录（课表源）：失败 = 整体失败
-  // schedulePayload 是登录探针已取到的选课记录，复用可避免重复打一次端点
-  const scheduleRes = schedulePayload
-    ? { items: itemsOf(schedulePayload), err: null }
-    : await postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
-      .then(function (p) { return { items: itemsOf(p), err: null } })
-      .catch(function (e) { return { items: null, err: e } })
-  budget.check()
-  if (scheduleRes.err) {
-    throw new Error('选课记录（课表源）抓取失败：' + scheduleRes.err.message)
+  const skipGradeDetails = !!(opts && opts.skipGradeDetails)
+  const parallelAll = !!(opts && opts.parallelAll && !schedulePayload)
+  const electivesBody = isCurrent ? currentQueryBody(true) : ELECTIVES_BODY
+  const examsBody = isCurrent ? currentQueryBody(false) : QUERY_BODY
+
+  let rawSchedule = []
+  let rawGrades = null
+  let rawExams = null
+  let termInfo = null
+  let gradesErr = null
+  let examsErr = null
+
+  if (parallelAll) {
+    const all = await timedStep(budget, 'fetchAll', function () {
+      return Promise.all([
+        postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } }),
+        postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } }),
+        postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } }),
+        fetchTermInfo(jar, budget)
+          .then(function (t) { return { termInfo: t, err: null } })
+          .catch(function () { return { termInfo: null, err: null } }),
+      ])
+    })
+    budget.check()
+    if (all[0].err) {
+      throw all[0].err
+    }
+    rawSchedule = all[0].items || []
+    rawGrades = all[1].items
+    gradesErr = all[1].err
+    rawExams = all[2].items
+    examsErr = all[2].err
+    termInfo = all[3].termInfo
+  } else {
+    // 选课记录（课表源）：失败 = 整体失败
+    // schedulePayload 是登录探针已取到的选课记录，复用可避免重复打一次端点
+    const scheduleRes = schedulePayload
+      ? { items: itemsOf(schedulePayload), err: null }
+      : await timedStep(budget, 'fetchElectives', function () {
+        return postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } })
+      })
+    budget.check()
+    if (scheduleRes.err) {
+      throw new Error('选课记录（课表源）抓取失败：' + scheduleRes.err.message)
+    }
+    rawSchedule = scheduleRes.items || []
+
+    const pair = await timedStep(budget, 'fetchParallel', function () {
+      return Promise.all([
+        postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } }),
+        postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
+          .then(function (p) { return { items: itemsOf(p), err: null } })
+          .catch(function (e) { return { items: null, err: e } }),
+        // N2154 学期信息：与成绩/考试并行发起（不增加总时长）；失败返回 null，由 build.js 回落内置常量
+        fetchTermInfo(jar, budget)
+          .then(function (t) { return { termInfo: t, err: null } })
+          .catch(function () { return { termInfo: null, err: null } }),
+      ])
+    })
+    budget.check()
+    rawGrades = pair[0].items
+    gradesErr = pair[0].err
+    rawExams = pair[1].items
+    examsErr = pair[1].err
+    termInfo = pair[2].termInfo
   }
-  const rawSchedule = scheduleRes.items || []
+  if (gradesErr) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', gradesErr.message)
+  if (examsErr) console.warn('[getSchedule] 考试抓取失败（降级为空）:', examsErr.message)
 
-  const pair = await Promise.all([
-    postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
-      .then(function (p) { return { items: itemsOf(p), err: null } })
-      .catch(function (e) { return { items: null, err: e } }),
-    postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
-      .then(function (p) { return { items: itemsOf(p), err: null } })
-      .catch(function (e) { return { items: null, err: e } }),
-    // N2154 学期信息：与成绩/考试并行发起（不增加总时长）；失败返回 null，由 build.js 回落内置常量
-    fetchTermInfo(jar, budget)
-      .then(function (t) { return { termInfo: t, err: null } })
-      .catch(function (e) { return { termInfo: null, err: e } }),
-  ])
-  budget.check()
-  const rawGrades = pair[0].items
-  const rawExams = pair[1].items
-  const termInfo = pair[2].termInfo
-  if (pair[0].err) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', pair[0].err.message)
-  if (pair[1].err) console.warn('[getSchedule] 考试抓取失败（降级为空）:', pair[1].err.message)
+  const degraded = { grades: !!gradesErr, exams: !!examsErr }
 
-  const degraded = { grades: !!pair[0].err, exams: !!pair[1].err }
-
-  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；current 模式仅拉本学期）
-  if (Array.isArray(rawGrades) && rawGrades.length > 0) {
-    await fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
+  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；skipGradeDetails=true 时移出主路径提速）
+  if (!skipGradeDetails && Array.isArray(rawGrades) && rawGrades.length > 0) {
+    await timedStep(budget, 'gradeDetails', function () {
+      return fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
+    })
   }
 
   // 真实学期起始日/总周数（N2154）覆盖内置 SEMESTER 常量；termInfo=null 时 build 内部回落内置
@@ -1888,7 +2100,7 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
       code: -1,
       msg: '未取到本学期课表数据（选课记录 ' + rawSchedule.length + ' 条，命中本学期 ' + hit + ' 条）；'
         + '教务返回的学年字段取值：' + (xnmcSeen.length ? xnmcSeen.join(' / ') : '（无）')
-        + '；若教务改了学年写法或本学期已变更，请更新 build.js 里的 SEMESTER / CURRENT_TERM 常量',
+        + '；请确认本学期是否已排课，稍后重试',
     }
   }
 
@@ -1921,25 +2133,30 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
  * 绝不包含密码。
  */
 async function handleMfaAction(action, ev, username, password) {
+  const budget = createBudget(TOTAL_TIMEOUT)
   try {
-    const budget = createBudget(TOTAL_TIMEOUT)
     const scope = ev.scope === 'current' ? 'current' : 'full'
+    const skipGradeDetails = !!ev.skipGradeDetails
 
     if (action === 'prelogin') {
       if (!username || !password) {
         return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
       }
-      const login = await casLogin(username, password, budget, null, 0, { scope: scope })
+      const login = await timedStep(budget, 'casLogin', function () {
+        return casLogin(username, password, budget, null, 0, { scope: scope })
+      })
       budget.check()
       if (login.ok) {
-        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope })
+        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
       }
       if (login.diag) {
         return { code: -1, msg: login.message, data: { diag: login.diag } }
       }
       if (login.needMfa && login.mfaPage) {
         budget.check() // 发码前再兜一次：预算不足时在「还没发码」时就抛可读错误，而不是发一半被平台硬杀
-        const sent = await sendMfaCode(login.jar, login.mfaPage, budget)
+        const sent = await timedStep(budget, 'sendMfa', function () {
+          return sendMfaCode(login.jar, login.mfaPage, budget)
+        })
         // 限流时同样下发票据：前端浮层保持打开，让用户等倒计时后点「重发」，而不是整条失败
         const ticket = encryptMfaTicket({
           reAuthType: login.mfaPage.reAuthType,
@@ -1982,18 +2199,20 @@ async function handleMfaAction(action, ev, username, password) {
       }
       const jar = restoreJar(ticket.cookies, ticket.cookieEntries)
       budget.check() // 提交前再兜一次：预算不足时在「还没提交」时就抛可读错误，而不是发一半被平台硬杀
-      const sub = await submitMfaCode(jar, {
-        reAuthType: ticket.reAuthType,
-        isMultifactor: ticket.isMultifactor,
-        isSleepAccount: ticket.isSleepAccount,
-        service: ticket.service,
-        reAuthUserId: ticket.reAuthUserId,
-      }, String(ev.mfaCode || ''), ev.trustDevice === true, budget, { scope: scope })
+      const sub = await timedStep(budget, 'submitMfa', function () {
+        return submitMfaCode(jar, {
+          reAuthType: ticket.reAuthType,
+          isMultifactor: ticket.isMultifactor,
+          isSleepAccount: ticket.isSleepAccount,
+          service: ticket.service,
+          reAuthUserId: ticket.reAuthUserId,
+        }, String(ev.mfaCode || ''), ev.trustDevice === true, budget, { scope: scope })
+      })
       if (!sub.ok) {
         // 二次认证已通过但会话未建立：透传 msg 与诊断（含落地 URL/罐内 cookie 名，不含个人信息）
         return { code: -1, msg: sub.msg, data: { diag: sub.diag } }
       }
-      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload, { scope: scope })
+      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
     }
 
     if (action === 'resendMfa') {
@@ -2031,6 +2250,8 @@ async function handleMfaAction(action, ev, username, password) {
     const msg = safeMessage(err, password)
     console.error('[getSchedule] 二次认证流程失败:', msg)
     return { code: -1, msg: msg }
+  } finally {
+    logTiming(action, budget)
   }
 }
 
@@ -2039,7 +2260,7 @@ async function fetchCaptchaImage(jar, budget, referer) {
   const url = CAS_BASE + '/getCaptcha.htl?' + Date.now()
   let res
   try {
-    res = await axios.request({
+    res = await axios.request(withKeepAlive({
       url: url,
       method: 'GET',
       timeout: LOGIN_TIMEOUT,
@@ -2053,7 +2274,7 @@ async function fetchCaptchaImage(jar, budget, referer) {
         'Referer': referer || CAS_LOGIN_PAGE,
         'Cookie': jar ? jar.header(url) : '',
       },
-    })
+    }))
   } catch (e) {
     throw new Error('获取图形验证码失败：' + ((e && e.message) || '网络异常'))
   }
@@ -2295,7 +2516,7 @@ async function handleSmsAction(action, ev) {
         postHops: landed ? landed.hopTrail : [],
       })
       if (verified.ok) {
-        return await fetchAndBuild(jar, budget, '', verified.schedulePayload || null, { scope: scope })
+        return await fetchAndBuild(jar, budget, '', verified.schedulePayload || null, { scope: scope, skipGradeDetails: !!ev.skipGradeDetails })
       }
       return {
         code: -1,
@@ -2521,7 +2742,12 @@ async function handleRoomAction(action, ev) {
 
   try {
     if (action === 'roomMeta') {
-      const mRes = await fetchRoomMetaPage(jar, budget)
+      const mRes = await withSilentRenewal(
+        jar,
+        budget,
+        function () { return fetchRoomMetaPage(jar, budget) },
+        function (r) { return !!(r && r.expired) }
+      )
       if (mRes.expired) {
         return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
       }
@@ -2539,7 +2765,12 @@ async function handleRoomAction(action, ev) {
       let meta = null
       if (ev.needMeta) {
         try {
-          const mRes = await fetchRoomMetaPage(jar, budget)
+          const mRes = await withSilentRenewal(
+            jar,
+            budget,
+            function () { return fetchRoomMetaPage(jar, budget) },
+            function (r) { return !!(r && r.expired) }
+          )
           if (mRes.expired) {
             return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
           }
@@ -2601,7 +2832,9 @@ async function handleRoomAction(action, ev) {
 
       let payload
       try {
-        payload = await postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
+        payload = await withSilentRenewal(jar, budget, function () {
+          return postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
+        })
       } catch (e) {
         if (isSessionExpiredError(e)) {
           return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
@@ -2625,6 +2858,8 @@ async function handleRoomAction(action, ev) {
     const msg = safeMessage(err, '')
     console.error('[getSchedule] 空教室查询失败:', msg)
     return { code: -1, msg: msg }
+  } finally {
+    logTiming(action, budget)
   }
 }
 
@@ -2747,7 +2982,7 @@ async function getJwPageWith901(url, jar, budget) {
   return resp
 }
 
-/** 复用 6 小时会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail）或 N255076/N105515（creditProgress） */
+/** 复用 7 天会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail）或 N255076/N105515（creditProgress） */
 async function handleSyncWithTicket(ev) {
   const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
@@ -2760,7 +2995,18 @@ async function handleSyncWithTicket(ev) {
     if (ev.scope === 'creditProgress') {
       let resp
       try {
-        resp = await getJwPageWith901(ENDPOINTS.creditProgress, jar, budget)
+        resp = await withSilentRenewal(
+          jar,
+          budget,
+          function () { return getPage(ENDPOINTS.creditProgress, jar, { Referer: WFW_REFERER }, budget) },
+          function (r) {
+            if (!r) return false
+            if (r.status === 403 || r.status === 901 || (r.status >= 300 && r.status < 400)) return true
+            const h = String(r.data || '')
+            const t = extractHtmlTitle(h)
+            return looksLikeLoginForm(h) || /统一身份认证|用户登录/.test(t)
+          }
+        )
       } catch (e) {
         if (isSessionExpiredError(e)) {
           return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
@@ -2897,7 +3143,9 @@ async function handleSyncWithTicket(ev) {
         + '&queryModel.showCount=1000&queryModel.currentPage=1'
       let payload
       try {
-        payload = await postJwJson(ENDPOINTS.grades, queryBody, jar, budget)
+        payload = await withSilentRenewal(jar, budget, function () {
+          return postJwJson(ENDPOINTS.grades, queryBody, jar, budget)
+        })
       } catch (e) {
         if (isSessionExpiredError(e)) {
           return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
@@ -2920,12 +3168,14 @@ async function handleSyncWithTicket(ev) {
     }
 
     const scope = ev.scope === 'current' ? 'current' : 'full'
-    const probe = await probeSession(jar, budget, '', '', { scope: scope })
-    if (!probe.ok) {
-      return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
-    }
-    const schedulePayload = (!probe.fallback && probe.payload) ? probe.payload : null
-    return await fetchAndBuild(jar, budget, '', schedulePayload, { scope: scope })
+    const skipGradeDetails = !!ev.skipGradeDetails
+    return await withSilentRenewal(jar, budget, function () {
+      return fetchAndBuild(jar, budget, '', null, {
+        scope: scope,
+        skipGradeDetails: skipGradeDetails,
+        parallelAll: true,
+      })
+    })
   } catch (err) {
     if (isSessionExpiredError(err)) {
       return { code: 1002, msg: '教务会话已过期，请重新登录', data: null }
@@ -2933,76 +3183,92 @@ async function handleSyncWithTicket(ev) {
     const msg = safeMessage(err, '')
     console.error('[getSchedule] 票据同步失败:', msg)
     return { code: -1, msg: msg, data: null }
+  } finally {
+    logTiming('syncWithTicket:' + (ev.scope || 'full'), budget)
   }
 }
 
 exports.main = async function (event, context) {
-  const ev = event || {}
-  // 入参以 {action:'sync'} 为准；兼容只传 {kind:'schedule'} 的旧调用（仍返回全量四类，前端自取所需键）
-  const action = ev.action || 'sync'
-  const username = String(ev.username || '').trim()
-  const password = String(ev.password || '')
-
-  // Cookie 导入同步：跳过 CAS 登录，直接用用户粘贴的 Cookie 抓取（见 cookie_sync.js）
-  if (action === 'syncCookie') {
-    return require('./cookie_sync.js').handle(ev, {
-      postJwJson: postJwJson, itemsOf: itemsOf, ENDPOINTS: ENDPOINTS, QUERY_BODY: QUERY_BODY,
-      ELECTIVES_BODY: ELECTIVES_BODY, CUR_QUERY_BODY: CUR_QUERY_BODY, CUR_ELECTIVES_BODY: CUR_ELECTIVES_BODY,
-      build: build, createBudget: createBudget,
-      TOTAL_TIMEOUT: TOTAL_TIMEOUT, createJar: createJar, fetchTermInfo: fetchTermInfo,
-      fetchGradeDetails: fetchGradeDetails, buildSessionTicket: buildSessionTicket,
-    })
-  }
-
-  // 会话票据静默同步（current / full / gradeDetail）
-  if (action === 'syncWithTicket') {
-    return await handleSyncWithTicket(ev)
-  }
-
-  // 空闲教室实时查询（N2155）：roomMeta / queryRooms
-  if (action === 'roomMeta' || action === 'queryRooms') {
-    return await handleRoomAction(action, ev)
-  }
-
-  // 验证码登录三段式：smsInit / smsSend / smsLogin
-  if (action === 'smsInit' || action === 'smsSend' || action === 'smsLogin') {
-    return await handleSmsAction(action, ev)
-  }
-
-  // 二次认证三段式：prelogin / mfaLogin / resendMfa
-  if (action === 'prelogin' || action === 'mfaLogin' || action === 'resendMfa') {
-    return await handleMfaAction(action, ev, username, password)
-  }
-
-  if (action !== 'sync') {
-    return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/syncWithTicket/prelogin/mfaLogin/resendMfa/smsInit/smsSend/smsLogin/roomMeta/queryRooms）' }
-  }
-  if (!username || !password) {
-    // 兼容旧前端只传 {kind} 的调用：给出可操作提示，而不是含糊的「失败」
-    return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
-  }
-
+  build.refreshSemester()
+  _activeMainCount++
   try {
+    const ev = event || {}
+    // 入参以 {action:'sync'} 为准；兼容只传 {kind:'schedule'} 的旧调用（仍返回全量四类，前端自取所需键）
+    const action = ev.action || 'sync'
+    const username = String(ev.username || '').trim()
+    const password = String(ev.password || '')
+
+    // Cookie 导入同步：跳过 CAS 登录，直接用用户粘贴的 Cookie 抓取（见 cookie_sync.js）
+    if (action === 'syncCookie') {
+      return await require('./cookie_sync.js').handle(ev, {
+        postJwJson: postJwJson, itemsOf: itemsOf, ENDPOINTS: ENDPOINTS, QUERY_BODY: QUERY_BODY,
+        ELECTIVES_BODY: ELECTIVES_BODY, CUR_QUERY_BODY: currentQueryBody(false), CUR_ELECTIVES_BODY: currentQueryBody(true),
+        build: build, createBudget: createBudget, timedStep: timedStep, logTiming: logTiming,
+        TOTAL_TIMEOUT: TOTAL_TIMEOUT, createJar: createJar, fetchTermInfo: fetchTermInfo,
+        fetchGradeDetails: fetchGradeDetails, buildSessionTicket: buildSessionTicket,
+      })
+    }
+
+    // 会话票据静默同步（current / full / gradeDetail / creditProgress）
+    if (action === 'syncWithTicket') {
+      return await handleSyncWithTicket(ev)
+    }
+
+    // 空闲教室实时查询（N2155）：roomMeta / queryRooms
+    if (action === 'roomMeta' || action === 'queryRooms') {
+      return await handleRoomAction(action, ev)
+    }
+
+    // 验证码登录三段式：smsInit / smsSend / smsLogin
+    if (action === 'smsInit' || action === 'smsSend' || action === 'smsLogin') {
+      return await handleSmsAction(action, ev)
+    }
+
+    // 二次认证三段式：prelogin / mfaLogin / resendMfa
+    if (action === 'prelogin' || action === 'mfaLogin' || action === 'resendMfa') {
+      return await handleMfaAction(action, ev, username, password)
+    }
+
+    if (action !== 'sync') {
+      return { code: -1, msg: '不支持的操作：' + action + '（当前仅支持 sync/syncWithTicket/prelogin/mfaLogin/resendMfa/smsInit/smsSend/smsLogin/roomMeta/queryRooms）' }
+    }
+    if (!username || !password) {
+      // 兼容旧前端只传 {kind} 的调用：给出可操作提示，而不是含糊的「失败」
+      return { code: -1, msg: '缺少账号密码：请在「登录教务」页输入学号与密码后同步' }
+    }
+
     // 总时长护栏：平台 60s 硬杀之前，先自己抛可读错误（见 createBudget）
     const budget = createBudget(TOTAL_TIMEOUT)
     const scope = ev.scope === 'current' ? 'current' : 'full'
+    const skipGradeDetails = !!ev.skipGradeDetails
+    try {
+      // 1~4. 服务端 CAS 登录
+      const login = await timedStep(budget, 'casLogin', function () {
+        return casLogin(username, password, budget, null, 0, { scope: scope })
+      })
+      budget.check()
+      if (!login.ok) {
+        // diag 只含落地页结构特征，绝不带账号/密码/cookie 值
+        return login.diag
+          ? { code: -1, msg: login.message, data: { diag: login.diag } }
+          : { code: -1, msg: login.message }
+      }
 
-    // 1~4. 服务端 CAS 登录
-    const login = await casLogin(username, password, budget, null, 0, { scope: scope })
-    budget.check()
-    if (!login.ok) {
-      // diag 只含落地页结构特征，绝不带账号/密码/cookie 值
-      return login.diag
-        ? { code: -1, msg: login.message, data: { diag: login.diag } }
-        : { code: -1, msg: login.message }
+      // 5~6. 抓三端点 + 构建四类数据（与 mfaLogin 共用 fetchAndBuild，不复制两份）
+      return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, {
+        scope: scope,
+        skipGradeDetails: skipGradeDetails,
+      })
+    } catch (err) {
+      const msg = safeMessage(err, password) // 兜底脱敏：即使异常文本意外夹带密码也不会外泄
+      console.error('[getSchedule] 失败:', msg) // 只打错误信息，绝不打账号密码
+      return { code: -1, msg: msg }
+    } finally {
+      logTiming('sync', budget)
     }
-
-    // 5~6. 抓三端点 + 构建四类数据（与 mfaLogin 共用 fetchAndBuild，不复制两份）
-    return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope })
-  } catch (err) {
-    const msg = safeMessage(err, password) // 兜底脱敏：即使异常文本意外夹带密码也不会外泄
-    console.error('[getSchedule] 失败:', msg) // 只打错误信息，绝不打账号密码
-    return { code: -1, msg: msg }
+  } finally {
+    _activeMainCount = Math.max(0, _activeMainCount - 1)
+    releaseKeepAliveAgents()
   }
 }
 
@@ -3020,9 +3286,9 @@ exports._internal = {
   itemsOf: itemsOf,
   normalizeStartDate: normalizeStartDate,
   fetchTermInfo: fetchTermInfo,
-  TERM_BODY: TERM_BODY,
-  CUR_QUERY_BODY: CUR_QUERY_BODY,
-  CUR_ELECTIVES_BODY: CUR_ELECTIVES_BODY,
+  TERM_BODY: currentTermBody(),
+  CUR_QUERY_BODY: currentQueryBody(false),
+  CUR_ELECTIVES_BODY: currentQueryBody(true),
   handleSyncWithTicket: handleSyncWithTicket,
   createJar: createJar,
   resolveUrl: resolveUrl,
@@ -3059,4 +3325,7 @@ exports._internal = {
   handleRoomAction: handleRoomAction,
   parseCreditProgressHtml: parseCreditProgressHtml,
   parseAcademicPlanJson: parseAcademicPlanJson,
+  silentRenewJwSession: silentRenewJwSession,
+  renewJwViaCas: renewJwViaCas,
+  withSilentRenewal: withSilentRenewal,
 }

@@ -170,6 +170,19 @@
       <view class="detail-title">GPA 模拟器</view>
       <view class="detail-close" hover-class="hover-dim" bindtap="onCloseSimModal">✕</view>
     </view>
+    <view class="goal-tabs">
+      <view class="{{!goalMode ? 'selected' : ''}}" data-mode="estimate" bindtap="onGoalMode">预估成绩</view>
+      <view class="{{goalMode ? 'selected' : ''}}" data-mode="goal" bindtap="onGoalMode">目标反算</view>
+    </view>
+    <view wx:if="{{goalMode}}">
+      <view class="sim-form-row">
+        <input class="sim-input goal-input" type="digit" maxlength="6" value="{{goalGpa}}" placeholder="目标总 GPA（0–5）" data-field="gpa" bindinput="onGoalInput" />
+        <input class="sim-input goal-input" type="digit" maxlength="6" value="{{goalCredit}}" placeholder="剩余学分" data-field="credit" bindinput="onGoalInput" />
+      </view>
+      <view class="goal-result">{{goalResult}}</view>
+      <view class="sim-k">按全部学期有绩点的成绩计算，不含模拟课程。重修等特殊规则以教务为准。</view>
+    </view>
+    <block wx:else>
     <view class="sim-summary-card">
       <view class="sim-stat">
         <text class="sim-k">当前总 GPA</text>
@@ -202,6 +215,7 @@
     <view class="sim-foot" wx:if="{{simItems.length}}">
       <view class="sim-reset-btn" hover-class="hover-dim" bindtap="onResetSim">清空试算</view>
     </view>
+    </block>
   </view>
   </view>
 </view>

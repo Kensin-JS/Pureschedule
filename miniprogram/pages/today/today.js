@@ -1,4 +1,5 @@
 // pages/today/today.js —— 今日日程时间轴（课程 + 好友比对 + 考试 + 个人临时安排，严格 ES5）
+var build = require('../../utils/build.js')
 var sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
@@ -99,6 +100,7 @@ Page({
       nextCompareMode = true
     }
     var selectedDate = this.data.selectedDate || now.todayStr
+    if (selectedDate === this.data.todayStr) selectedDate = now.todayStr
     this.setData({
       todayStr: now.todayStr,
       selectedDate: selectedDate,
@@ -126,19 +128,14 @@ Page({
     this._minuteTimer = setInterval(function () {
       var curNow = getNowInfo()
       var viewingToday = that.data.selectedDate === curNow.todayStr || that.data.selectedDate === that.data.todayStr
-      if (!viewingToday) return
+      if (!viewingToday && that.data.todayStr === curNow.todayStr) return
       var prevToday = that.data.todayStr
       var nextSelected = that.data.selectedDate
       if (prevToday && prevToday !== curNow.todayStr && nextSelected === prevToday) {
         nextSelected = curNow.todayStr
       }
-      that.setData({
-        todayStr: curNow.todayStr,
-        selectedDate: nextSelected,
-        nowMinutes: curNow.nowMinutes,
-        nowText: curNow.nowText,
-      })
-      that.refreshTimeline()
+      if (nextSelected !== that.data.selectedDate) that.setData({ selectedDate: nextSelected })
+      that.refreshTimeline(true)
     }, 60000)
   },
 
@@ -149,45 +146,58 @@ Page({
     }
   },
 
-  refreshTimeline: function () {
+  refreshTimeline: function (tick) {
     var now = getNowInfo()
     var dateStr = this.data.selectedDate || now.todayStr
-    var localData = sync.loadLocalData()
-    var termCfg = sync.loadTermConfig()
-    var hasSchedule = !!(localData && localData.schedule && Array.isArray(localData.schedule.courses) && localData.schedule.courses.length > 0)
-    var mySchedule = hasSchedule ? scheduleUtil.resolveScheduleTerm(localData.schedule, termCfg) : null
-    var customCourses = localStore.loadCustomCourses(mySchedule ? mySchedule.key : '')
-    var overrides = localStore.loadCourseOverrides()
-    if (mySchedule) {
-      var mergedMy = scheduleUtil.mergeCoursesWithUserEdits(mySchedule.courses, customCourses, overrides, mySchedule.key)
-      mySchedule.courses = mergedMy.courses
-    } else if (customCourses.length > 0) {
-      mySchedule = {
-        semesterName: '自定义课表',
-        key: '',
-        startDate: termCfg.semesterStartDate || '',
-        totalWeeks: termCfg.semesterTotalWeeks || 19,
-        sectionTimes: null,
-        courses: customCourses,
-        unscheduled: [],
+    build.refreshSemester()
+    var version = sync.getDataVersion() + '/' + localStore.editVersion()
+    var cached = this._daySource
+    // 分钟刷新复用当天的课表、便签、倒计时和本地安排，跨日或编辑后重新读取。
+    if (tick !== true || !cached || cached.version !== version || cached.date !== dateStr || cached.today !== now.todayStr) {
+      var local = sync.loadLocalData()
+      var cfg = sync.loadTermConfig(local)
+      var term = scheduleUtil.resolveScheduleTerm(sync.displaySchedule(local && local.schedule), cfg)
+      var key = term ? term.key : build.SEMESTER.yearText + '-' + build.SEMESTER.term
+      var effective = localStore.effectiveCourses(term && term.courses, key, term ? term.totalWeeks : cfg.semesterTotalWeeks)
+      if (!term && effective.courses.length) {
+        term = { semesterName: '自定义课表', key: key, startDate: cfg.semesterStartDate,
+          totalWeeks: cfg.semesterTotalWeeks, sectionTimes: build.SECTION_TIMES, unscheduled: [] }
       }
-      hasSchedule = true
+      if (term) term.courses = effective.courses
+      var ref = (term && term.startDate) || cfg.semesterStartDate
+      var week = ref ? scheduleUtil.getRawWeekOfDate(dateStr, ref) : 0
+      cached = this._daySource = {
+        version: version, date: dateStr, today: now.todayStr, cfg: cfg, term: term,
+        exams: local && local.exams && local.exams.exams || [],
+        events: localStore.getEffectiveTempEventsForDate(dateStr, week),
+        notes: localStore.loadAllCourseNotes(),
+        countdowns: scheduleUtil.computeCountdownItems(localStore.loadCountdowns(), now.todayStr),
+        partner: localStore.getPartnerSchedule(),
+      }
     }
-    var exams = (localData && localData.exams && Array.isArray(localData.exams.exams))
-      ? localData.exams.exams
-      : []
-    var refStartForWeek = (mySchedule && mySchedule.startDate) || termCfg.semesterStartDate || ''
-    var curRawWeek = refStartForWeek ? scheduleUtil.getRawWeekOfDate(dateStr, refStartForWeek) : 0
-    var tempEvents = localStore.getEffectiveTempEventsForDate(dateStr, curRawWeek)
-    var notesMap = localStore.loadAllCourseNotes()
-    var countdowns = scheduleUtil.computeCountdownItems(localStore.loadCountdowns(), now.todayStr)
-    var partner = localStore.getPartnerSchedule()
+    if (tick === true && cached.baseNodes) {
+      var current = cached.baseNodes.map(function (n) { return Object.assign({}, n) })
+      scheduleUtil.markTime(current, dateStr, now.todayStr, now.nowMinutes)
+      var patch = { nowMinutes: now.nowMinutes, nowText: now.nowText }
+      var previous = this.data.nodes || []
+      if (current.length !== previous.length) patch.nodes = current
+      else current.forEach(function (node, i) {
+        var prev = previous[i]
+        if (node.kind !== prev.kind || node.startMin !== prev.startMin || node.timeStatus !== prev.timeStatus ||
+            node.kind === 'now' || node.isOngoing) patch['nodes[' + i + ']'] = node
+      })
+      this.setData(patch)
+      return
+    }
+    var termCfg = cached.cfg, mySchedule = cached.term, hasSchedule = !!(mySchedule && mySchedule.courses.length)
+    var exams = cached.exams, tempEvents = cached.events, notesMap = cached.notes
+    var countdowns = cached.countdowns, partner = cached.partner
     var compareMode = !!(this.data.compareMode && partner)
 
     var tl = scheduleUtil.buildDayTimeline({
       dateStr: dateStr,
       todayStr: now.todayStr,
-      nowMinutes: now.nowMinutes,
+      nowMinutes: -1,
       mySchedule: mySchedule,
       exams: exams,
       tempEvents: tempEvents,
@@ -228,6 +238,8 @@ Page({
     var unsched = tl.unscheduledWeek || { items: [], count: 0 }
     var isEmptyDay = nodes.length === 0 && unplacedExams.length === 0
 
+    cached.baseNodes = nodes.map(function (n) { return Object.assign({}, n) })
+    scheduleUtil.markTime(nodes, dateStr, now.todayStr, now.nowMinutes)
     this.setData({
       todayStr: now.todayStr,
       nowMinutes: now.nowMinutes,
@@ -478,7 +490,7 @@ Page({
         note: this.data.tempFormNote,
       })
       if (res && res.ok && isEdit && !wasRecurring) {
-        localStore.deleteTempEvent(dateStr, this.data.tempFormId)
+        if (!localStore.deleteTempEvent(dateStr, this.data.tempFormId)) res = { ok: false, msg: '已添加重复日程，原日程未能删除' }
       }
     } else {
       res = localStore.saveTempEvent(dateStr, {
@@ -492,7 +504,7 @@ Page({
         done: this.data.tempFormDone,
       })
       if (res && res.ok && isEdit && wasRecurring) {
-        localStore.deleteRecurringEvent(this.data.tempFormId)
+        if (!localStore.deleteRecurringEvent(this.data.tempFormId)) res = { ok: false, msg: '已添加日程，重复安排未能删除' }
       }
     }
     if (!res || !res.ok) {
@@ -510,9 +522,8 @@ Page({
     var updated = id.indexOf('re_') === 0
       ? localStore.toggleRecurringDoneForDate(id, this.data.selectedDate)
       : localStore.toggleTempEventDone(this.data.selectedDate, id)
-    if (updated) {
-      this.refreshTimeline()
-    }
+    if (updated) this.refreshTimeline()
+    else wx.showToast({ title: '未能保存打卡', icon: 'none' })
   },
 
   onDeleteTemp: function (e) {
@@ -528,8 +539,8 @@ Page({
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
-        if (isRecurring) localStore.deleteRecurringEvent(id)
-        else localStore.deleteTempEvent(that.data.selectedDate, id)
+        var removed = isRecurring ? localStore.deleteRecurringEvent(id) : localStore.deleteTempEvent(that.data.selectedDate, id)
+        if (!removed) return wx.showToast({ title: '删除失败', icon: 'none' })
         that.refreshTimeline()
         wx.showToast({ title: '已删除', icon: 'success' })
       },
@@ -620,7 +631,7 @@ Page({
       confirmColor: '#e04f4f',
       success: function (res) {
         if (!res || !res.confirm) return
-        localStore.deleteCountdown(id)
+        if (!localStore.deleteCountdown(id)) return wx.showToast({ title: '删除失败', icon: 'none' })
         that.setData({ countdownModalShow: false })
         that.refreshTimeline()
         wx.showToast({ title: '已删除', icon: 'success' })

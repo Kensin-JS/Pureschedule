@@ -42,6 +42,7 @@
       </picker>
       <view wx:else class="semester-pick" hover-class="hover-dim" bindtap="onSemesterTap">{{semester}}<text class="term-arrow"> ▾</text></view>
       <text class="semester-sub" wx:if="{{student}}"> · {{student.name}}</text>
+      <view class="stats-link" hover-class="hover-dim" bindtap="onShowStats">学期统计{{unresolvedCount ? ' · 待修正' : (conflictCount ? ' · 有冲突' : (changeCount ? ' · 有调整' : ''))}}</view>
       <view class="header-meta">
         <view class="header-badge" wx:if="{{sourceBadge}}">{{sourceBadge}}</view>
         <view class="header-hint" wx:elif="{{termLabels.length > 1}}">可切 {{termLabels.length}} 学期</view>
@@ -201,6 +202,48 @@
     </view>
   </block>
 
+  <view class="detail-mask" wx:if="{{statsOpen}}" bindtap="onCloseStats">
+    <view class="detail-card sheet-modal" catchtap="noop">
+      <view class="detail-name">学期统计</view>
+      <view class="stats-caption">{{semester}} · {{totalWeeks}} 周</view>
+      <view class="stats-counters">
+        <view><text>{{stats.count}}</text>门课</view>
+        <view><text>{{stats.sessions}}</text>次课</view>
+        <view><text>{{stats.hours}}</text>学时</view>
+        <view><text>{{stats.free}}</text>空闲节</view>
+      </view>
+      <view class="stats-caption">只统计已排课的个人课程，每节计 1 学时。空闲按每天 10 节计算，重叠时段只占一次。</view>
+      <view class="stats-heading" wx:if="{{unresolved.length}}">周次待修正 · 尚未排入课表</view>
+      <view class="stats-line" wx:for="{{unresolved}}" wx:key="index">
+        <text>{{item}}</text>
+        <view class="undo-once" bindtap="onRepairWeeks" data-index="{{index}}">修正</view>
+      </view>
+      <view class="stats-heading" wx:if="{{changes.length}}">单次调整</view>
+      <view class="stats-line" wx:for="{{changes}}" wx:key="key">
+        <text>{{item.label}}</text>
+        <view class="undo-once" hover-class="hover-dim" bindtap="onUndoOnce" data-key="{{item.key}}">撤销</view>
+      </view>
+      <view class="stats-heading" wx:if="{{stats.conflicts.length}}">时间冲突 · {{stats.conflicts.length}} 节</view>
+      <view class="stats-line" wx:for="{{stats.conflicts}}" wx:key="index">{{item}}</view>
+      <view class="stats-heading">每周课量</view>
+      <view class="stats-line" wx:for="{{stats.weeks}}" wx:key="week">
+        <text>第 {{item.week}} 周</text>
+        <view class="load-track"><view class="load-fill" style="width:{{(70 - item.free) * 100 / 70}}%"></view></view>
+        <text>{{item.hours}} 学时 · 空 {{item.free}} 节</text>
+      </view>
+      <view class="detail-actions"><view class="detail-btn close" bindtap="onCloseStats">关闭</view></view>
+    </view>
+  </view>
+
+  <view class="detail-mask" wx:if="{{overlapping.length}}" bindtap="onCloseOverlap">
+    <view class="detail-card sheet-modal" catchtap="noop">
+      <view class="detail-name">选择重叠课程</view>
+      <view class="once-open" wx:for="{{overlapping}}" wx:key="key" data-index="{{index}}" bindtap="onPickOverlap">
+        {{item.name}} · {{item.sectionStart}}–{{item.sectionEnd}} 节 {{item.location}}
+      </view>
+      <view class="detail-actions"><view class="detail-btn close" bindtap="onCloseOverlap">取消</view></view>
+    </view>
+  </view>
   <!-- 课程详情弹层 -->
   <view class="detail-mask" wx:if="{{detailShow}}" bindtap="onDetailClose">
     <view class="detail-card" wx:if="{{detail}}" catchtap="noop">
@@ -227,6 +270,12 @@
           <view class="detail-note-save" hover-class="hover-dim" bindtap="onSaveDetailNote">保存便签</view>
         </view>
       </view>
+      <view wx:if="{{detail.owner === 'me' && detail.onceKey}}" class="detail-actions">
+        <view class="detail-btn detail-btn-tonal" data-key="{{detail.onceKey}}" bindtap="onUndoOnce">撤销第{{detail.sourceWeek}}周调课</view>
+        <view class="detail-btn close" bindtap="onDetailClose">关闭</view>
+      </view>
+      <block wx:else>
+      <view wx:if="{{detail.owner === 'me' && detail.active}}" class="once-open" hover-class="hover-dim" bindtap="onMoveOnce">仅第 {{activeWeek}} 周 · 调课或停课 ›</view>
       <view class="detail-actions" wx:if="{{detail.owner === 'me' && detail.isCustom}}">
         <view class="detail-btn" hover-class="hover-dim" bindtap="onOpenEditCustomCourse">编辑课程</view>
         <view class="detail-btn detail-btn-danger" hover-class="hover-dim" bindtap="onDeleteCustomCourse">删除</view>
@@ -242,6 +291,7 @@
         <view class="detail-btn" hover-class="hover-dim" bindtap="onGoExams">查看考试安排</view>
         <view class="detail-btn close" hover-class="hover-dim" bindtap="onDetailClose">关闭</view>
       </view>
+      </block>
     </view>
   </view>
 
@@ -297,7 +347,7 @@
   <!-- 教务调课 / 隐藏覆写弹层 -->
   <view class="detail-mask" wx:if="{{overrideModalShow}}" bindtap="onCloseOverrideModal">
     <view class="detail-card sheet-modal" catchtap="noop">
-      <view class="detail-name">调课 / 隐藏：{{overrideCourseName}}</view>
+      <view class="detail-name">{{onceMode ? '单次调整' : '整段调整'}} · {{overrideCourseName}}</view>
       <view class="form-row">
         <view class="form-label">调整星期</view>
         <picker mode="selector" range="{{weekdayOptions}}" value="{{overrideDayIdx}}" bindchange="onOverrideDayPick">
@@ -316,7 +366,13 @@
           </picker>
         </view>
       </view>
-      <view class="form-field">
+      <view class="form-row" wx:if="{{onceMode}}">
+        <view class="form-label">第 {{activeWeek}} 周移至</view>
+        <picker range="{{weekOptions}}" value="{{targetWeek - 1}}" bindchange="onTargetWeek">
+          <view class="form-picker">第 {{targetWeek}} 周 ▾</view>
+        </picker>
+      </view>
+      <view class="form-field" wx:else>
         <view class="form-label">调整周次</view>
         <input class="form-input" value="{{overrideWeeksText}}" maxlength="40" placeholder="例如：1-16周" bindinput="onOverrideWeeksInput" />
       </view>
@@ -325,7 +381,7 @@
         <input class="form-input" value="{{overrideLocation}}" maxlength="40" placeholder="例如：兴教楼 305" bindinput="onOverrideLocationInput" />
       </view>
       <view class="detail-actions">
-        <view class="detail-btn detail-btn-danger" hover-class="hover-dim" bindtap="onHideCourseFromOverride">隐藏此课</view>
+        <view class="detail-btn detail-btn-danger" hover-class="hover-dim" bindtap="onHideCourseFromOverride">{{onceMode ? '本次停课' : '隐藏此课'}}</view>
         <view class="detail-btn close" hover-class="hover-dim" bindtap="onCloseOverrideModal">取消</view>
         <view class="detail-btn detail-btn-primary" hover-class="hover-dim" bindtap="onSaveOverride">保存</view>
       </view>
@@ -335,8 +391,8 @@
   <!-- v1.1.0 首次升级轻引导气泡 -->
   <view class="v110-guide-bubble" wx:if="{{showV110Guide}}" bindtap="onDismissV110Guide">
     <view class="v110-guide-content">
-      <view class="v110-guide-title">v1.1.0 新功能上线</view>
-      <view class="v110-guide-desc">底部左侧「今日」可记临时日程，右上角「比对」支持离线双人课表对比</view>
+      <view class="v110-guide-title">课表使用提示</view>
+      <view class="v110-guide-desc">点课程可单次调课或停课，在「学期统计」中查看课量和撤销调整。</view>
     </view>
     <view class="v110-guide-btn" hover-class="hover-dim" catchtap="onDismissV110Guide">知道了</view>
   </view>

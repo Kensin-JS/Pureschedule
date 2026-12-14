@@ -257,17 +257,18 @@ async function run() {
     { courseName: '程序基础(昨天上午)', yearText: '2026-2027', term: '1', time: '2026-12-03(09:00-11:00)' },
     { courseName: '待定科目(无日期)', yearText: '2026-2027', term: '1', time: '' },
   ]
-  const sortedRows = examsPage.buildExamRows(sampleExams, '2026-2027-1', '2026-12-04')
+  const sortedRows = examsPage.buildExamRows(sampleExams, '2026-2027-1', '2026-12-04', 8 * 60)
   const names = sortedRows.map(function (r) { return r.courseName })
   const upcomingRows = sortedRows.filter(function (r) { return r.upcoming })
   const pastRows = sortedRows.filter(function (r) { return r.past })
   const firstPastIdx = sortedRows.findIndex(function (r) { return r.past })
-  const allUpcomingBeforePast = firstPastIdx === upcomingRows.length
-    && sortedRows.slice(0, firstPastIdx).every(function (r) { return r.upcoming && !r.past })
+  const allUpcomingBeforePast = firstPastIdx === upcomingRows.length + 1
+    && sortedRows[firstPastIdx - 1].status === '日期待定'
+    && sortedRows.slice(0, firstPastIdx - 1).every(function (r) { return r.upcoming && !r.past })
     && sortedRows.slice(firstPastIdx).every(function (r) { return !r.upcoming && r.past })
 
   kit.ok('P5.1 buildExamRows 所有未考(upcoming)科目排在已考(past)科目之前',
-    sortedRows.length === 6 && upcomingRows.length === 3 && pastRows.length === 3 && allUpcomingBeforePast,
+    sortedRows.length === 7 && upcomingRows.length === 3 && pastRows.length === 3 && allUpcomingBeforePast,
     'names=' + JSON.stringify(names))
 
   const upcomingExpected = ['线性代数(今天上午)', '高等数学(今天下午)', '数据结构(未来较晚)']
@@ -280,10 +281,200 @@ async function run() {
     JSON.stringify(pastRows.map(function (r) { return r.courseName })) === JSON.stringify(pastExpected),
     'past=' + JSON.stringify(pastRows.map(function (r) { return r.courseName + '@' + r.date + ' ' + r.clock })))
 
-  const idxExpected = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5']
+  const timedRows = (minutes) => examsPage.buildExamRows(sampleExams, '2026-2027-1', '2026-12-04', minutes)
+  kit.ok('开考当分钟标为考试中', timedRows(510)[0].status === '考试中')
+  kit.ok('结束当分钟归入已结束，下午仍待考', timedRows(630).filter(r => r.past).length === 4 &&
+    timedRows(630)[0].courseName === '高等数学(今天下午)')
+  const idxExpected = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6']
   kit.ok('P5.4 buildExamRows 重建后的 r.idx 从 r0 连续递增',
     JSON.stringify(sortedRows.map(function (r) { return r.idx })) === JSON.stringify(idxExpected),
     'idx=' + JSON.stringify(sortedRows.map(function (r) { return r.idx })))
+
+  // ── 6. 提速与会话静默续期回归测试 ──
+  // 6.1 SESSION_TICKET_TTL = 7 天；2 天前的票据仍有效
+  kit.ok('P6.1 SESSION_TICKET_TTL 为 7 天 (604800000ms)',
+    internal.SESSION_TICKET_TTL === 7 * 24 * 60 * 60 * 1000,
+    'ttl=' + internal.SESSION_TICKET_TTL)
+
+  const twoDaysAgoTicket = internal.encryptMfaTicket({
+    kind: 'jwSession',
+    cookieEntries: [{ name: 'WFWSESSID', value: 'MOCKWFWSESSION456', path: '/' }],
+    issuedAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
+  })
+  const twoDayRes = await cf.main({
+    action: 'syncWithTicket',
+    sessionTicket: twoDaysAgoTicket,
+    scope: 'current',
+    skipGradeDetails: true,
+  })
+  kit.ok('P6.2 签发 2 天的票据仍可静默同步成功', twoDayRes.code === 0, 'code=' + twoDayRes.code + ' msg=' + twoDayRes.msg)
+
+  // 6.2 skipGradeDetails: true 跳过成绩分项明细请求（sync / syncCookie / syncWithTicket）
+  const skSyncIdx = axiosStub.__reqLog.length
+  const skSyncRes = await cf.main({ action: 'sync', username: FAKE_USER, password: FAKE_PWD, scope: 'current', skipGradeDetails: true })
+  const skSyncDetails = axiosStub.__reqLog.slice(skSyncIdx).filter(function (l) { return l.url.indexOf('/cjcx/cjcx_cxCjxqGjh.html') >= 0 })
+  kit.ok('P6.3 sync(skipGradeDetails=true) 跳过成绩分项明细请求',
+    skSyncRes.code === 0 && skSyncDetails.length === 0,
+    'details=' + skSyncDetails.length)
+
+  const skCookieIdx = axiosStub.__reqLog.length
+  const skCookieRes = await cf.main({ action: 'syncCookie', cookie: 'WFWSESSID=MOCKWFWSESSION456; route=mockroute', scope: 'current', skipGradeDetails: true })
+  const skCookieDetails = axiosStub.__reqLog.slice(skCookieIdx).filter(function (l) { return l.url.indexOf('/cjcx/cjcx_cxCjxqGjh.html') >= 0 })
+  kit.ok('P6.4 syncCookie(skipGradeDetails=true) 跳过成绩分项明细请求',
+    skCookieRes.code === 0 && skCookieDetails.length === 0,
+    'details=' + skCookieDetails.length)
+
+  const skTkIdx = axiosStub.__reqLog.length
+  const skTkRes = await cf.main({ action: 'syncWithTicket', sessionTicket: ticket, scope: 'current', skipGradeDetails: true })
+  const skTkDetails = axiosStub.__reqLog.slice(skTkIdx).filter(function (l) { return l.url.indexOf('/cjcx/cjcx_cxCjxqGjh.html') >= 0 })
+  kit.ok('P6.5 syncWithTicket(current, skipGradeDetails=true) 跳过明细请求且返回标准 6 键',
+    skTkRes.code === 0 && skTkDetails.length === 0
+      && Object.keys(skTkRes.data || {}).sort().join(',') === 'degraded,exams,grades,gxk,schedule,sessionTicket',
+    'details=' + skTkDetails.length)
+
+  // 6.3 静默续期：遇到 901 / 302 先走 enterJwHome + dl_loginForward，必要时升级 CAS ?service=JW_HOME；落回登录页则立即 1002
+  const origAxiosReq = axiosStub.request
+  try {
+    // 6.3a: roomMeta 首次 901，enterJwHome + dl_loginForward 后恢复 200
+    let metaCalls = 0
+    let jwHomeCalls = 0
+    let dlCalls = 0
+    axiosStub.request = function (cfg) {
+      const u = String((cfg && cfg.url) || '')
+      if (u.indexOf('/cdjy/cdjy_cxCdjyIndex.html') >= 0) {
+        metaCalls++
+        if (metaCalls === 1) {
+          return Promise.resolve({ status: 901, headers: {}, data: '' })
+        }
+        return origAxiosReq(cfg)
+      }
+      if (/\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(u)) {
+        jwHomeCalls++
+        return Promise.resolve({ status: 200, headers: { 'set-cookie': ['urlss_jw=RENEWED; Path=/'] }, data: '<html><title>教务平台</title></html>' })
+      }
+      if (u.indexOf('/xtgl/dl_loginForward.html') >= 0) {
+        dlCalls++
+        return Promise.resolve({ status: 200, headers: { 'set-cookie': ['JSESSIONID=RENEWED_JSESS; Path=/'] }, data: '<html></html>' })
+      }
+      return origAxiosReq(cfg)
+    }
+    const rmRenew = await cf.main({ action: 'roomMeta', sessionTicket: ticket })
+    kit.ok('P6.6 roomMeta 遇 901 经 JW_HOME + dl_loginForward 静默续期成功',
+      rmRenew.code === 0 && metaCalls === 2 && jwHomeCalls === 1 && dlCalls === 1 && !!rmRenew.data.sessionTicket,
+      'code=' + rmRenew.code + ' meta=' + metaCalls + ' jw=' + jwHomeCalls + ' dl=' + dlCalls)
+
+    // 6.3b: syncWithTicket(current) 前 2 次 electives 均返回 901，升级 CAS ?service=JW_HOME 后第 3 次成功
+    let elecCalls = 0
+    let casSvcCalls = 0
+    axiosStub.request = function (cfg) {
+      const u = String((cfg && cfg.url) || '')
+      if (u.indexOf('/xkcx/xkmdcx_cxXkmdcxIndex.html') >= 0) {
+        elecCalls++
+        if (elecCalls <= 2) {
+          return Promise.resolve({ status: 901, headers: {}, data: '' })
+        }
+        return origAxiosReq(cfg)
+      }
+      if (/\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(u)) {
+        return Promise.resolve({ status: 200, headers: {}, data: '<html><title>教务平台</title></html>' })
+      }
+      if (u.indexOf('/authserver/login?service=') >= 0) {
+        casSvcCalls++
+        return Promise.resolve({
+          status: 302,
+          headers: {
+            location: 'https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/?ticket=ST-MOCK-1',
+            'set-cookie': ['JSESSIONID=CAS_RENEWED; Path=/'],
+          },
+          data: '',
+        })
+      }
+      if (u.indexOf('ticket=ST-MOCK-1') >= 0) {
+        return Promise.resolve({ status: 200, headers: { 'set-cookie': ['urlss_jw=CAS_JW; Path=/'] }, data: '<html><title>教务平台</title></html>' })
+      }
+      if (u.indexOf('/xtgl/dl_loginForward.html') >= 0) {
+        return Promise.resolve({ status: 200, headers: {}, data: '<html></html>' })
+      }
+      return origAxiosReq(cfg)
+    }
+    const tkRenew = await cf.main({ action: 'syncWithTicket', sessionTicket: ticket, scope: 'current', skipGradeDetails: true })
+    kit.ok('P6.7 syncWithTicket 遇连续 901 升级 CAS ?service=JW_HOME 静默续期成功',
+      tkRenew.code === 0 && casSvcCalls === 1 && elecCalls === 3,
+      'code=' + tkRenew.code + ' cas=' + casSvcCalls + ' elec=' + elecCalls)
+
+    // 6.3c: gradeDetail 遇 302 且 JW_HOME 直接落回 CAS 登录表单 → 立即止损返回 1002，不白打 CAS ?service=JW_HOME
+    let casSvcCallsStop = 0
+    axiosStub.request = function (cfg) {
+      const u = String((cfg && cfg.url) || '')
+      if (u.indexOf('/cjcx/cjcx_cxXsgrcj.html') >= 0) {
+        return Promise.resolve({ status: 302, headers: { location: '/authserver/login' }, data: '' })
+      }
+      if (/\/https:\/\/jw\.gdou\.edu\.cn\/?$/.test(u)) {
+        return Promise.resolve({ status: 200, headers: {}, data: '<input id="pwdEncryptSalt" value="S"><input name="password">' })
+      }
+      if (u.indexOf('/authserver/login?service=') >= 0) {
+        casSvcCallsStop++
+        return Promise.resolve({ status: 200, headers: {}, data: '<input id="pwdEncryptSalt" value="S"><input name="password">' })
+      }
+      return origAxiosReq(cfg)
+    }
+    const gdStop = await cf.main({
+      action: 'syncWithTicket',
+      sessionTicket: ticket,
+      scope: 'gradeDetail',
+      yearText: '2025-2026',
+      term: '2',
+    })
+    kit.ok('P6.8 JW_HOME 落回登录页时立即止损返回 code=1002（不白打 CAS service）',
+      gdStop.code === 1002 && casSvcCallsStop === 0,
+      'code=' + gdStop.code + ' casCalls=' + casSvcCallsStop)
+
+    // 6.4 Keep-Alive agent 注入校验
+    let sawKeepAliveAgent = false
+    axiosStub.request = function (cfg) {
+      if (cfg && cfg.httpsAgent && cfg.httpsAgent.keepAlive === true) sawKeepAliveAgent = true
+      return origAxiosReq(cfg)
+    }
+    const kaRes = await cf.main({ action: 'syncWithTicket', sessionTicket: ticket, scope: 'current', skipGradeDetails: true })
+    kit.ok('P6.9 云函数请求启用 HTTPS Keep-Alive Agent',
+      kaRes.code === 0 && sawKeepAliveAgent === true,
+      'keepAlive=' + sawKeepAliveAgent)
+  } finally {
+    axiosStub.request = origAxiosReq
+  }
+
+  // 6.5 前端 sync.js：current 传 skipGradeDetails:true，mfaLogin 不传 username/password
+  const capturedPayloads = []
+  const wxCap = createWxStub({
+    callFunction: function (o) {
+      capturedPayloads.push(o && o.data)
+      if (o && o.data && o.data.action === 'prelogin') {
+        return Promise.resolve({ result: { code: 1001, msg: '请输入验证码', data: { mfa: true, mfaTicket: 'MOCK_MFA_TK' } } })
+      }
+      return Promise.resolve({ result: { code: -1, msg: 'stop' } })
+    },
+  })
+  const prevWx2 = global.wx
+  global.wx = wxCap
+  delete require.cache[require.resolve(paths.SYNC_FILE)]
+  const syncCap = require(paths.SYNC_FILE)
+  await syncCap.syncViaCloudMfa(FAKE_USER, FAKE_PWD, function () { return Promise.resolve('123456') }, null, 'current')
+  global.wx = prevWx2
+  const prePayload = capturedPayloads.find(function (p) { return p && p.action === 'prelogin' })
+  const mfaPayload = capturedPayloads.find(function (p) { return p && p.action === 'mfaLogin' })
+  kit.ok('P6.10 前端 current MFA 登录传 skipGradeDetails=true 且 mfaLogin 不再重传账号密码',
+    !!(prePayload && prePayload.skipGradeDetails === true
+      && mfaPayload && mfaPayload.skipGradeDetails === true
+      && !('username' in mfaPayload) && !('password' in mfaPayload)),
+    'pre=' + JSON.stringify(prePayload && Object.keys(prePayload)) + ' mfa=' + JSON.stringify(mfaPayload && Object.keys(mfaPayload)))
+
+  // 6.6 createBudget timingText 仅含步骤名与毫秒数
+  const tb = internal.createBudget(10000)
+  tb.record('casLogin', 123.7)
+  tb.record('fetchAll', 456.2)
+  kit.ok('P6.11 createBudget timingText 输出格式为 step=Nms',
+    tb.timingText() === 'casLogin=124ms fetchAll=456ms',
+    'timingText=' + tb.timingText())
 
   kit.finish('v1.0.6 性能优化与 UX 改造')
 }

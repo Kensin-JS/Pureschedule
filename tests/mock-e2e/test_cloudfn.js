@@ -259,7 +259,7 @@ async function run() {
   process.env.KB_MOCK_XNMC_OVERRIDE = '2025-2026'
   const res9 = await cf.main({ action: 'sync', username: FAKE_USER, password: FAKE_PWD })
   kit.ok('S8.1 全部记录学年=2025-2026 -> 课表全被过滤 -> code===-1', res9.code === -1, '实际 code=' + res9.code)
-  kit.ok('S8.2 报错文案指向 SEMESTER 常量', res9.msg.indexOf('SEMESTER') >= 0, '实际 msg=' + JSON.stringify(res9.msg))
+  kit.ok('S8.2 无课时提示核实排课，无需手工改代码', res9.msg.includes('本学期是否已排课') && !res9.msg.includes('SEMESTER'), '实际 msg=' + JSON.stringify(res9.msg))
   kit.ok('S8.3 报错文案带条数便于排查', /选课记录 \d+ 条/.test(res9.msg), '实际 msg=' + JSON.stringify(res9.msg))
   kit.ok('S8.4 整体失败 -> 不返回 data / 不返回 degraded', !res9.data && !res9.degraded,
     'data=' + JSON.stringify(res9.data) + ' degraded=' + JSON.stringify(res9.degraded))

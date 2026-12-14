@@ -59,9 +59,11 @@ function buildTermDisplayOptions(options) {
  * 按当前筛选组装展示行。
  * option: "全部学期" 或学期 key；today: YYYY-MM-DD（可注入便于测试）。
  * 排序：未考科目（upcoming）优先置顶并按日期时间升序，已考科目（past）在后并按日期时间倒序。
- * 无日期（日期待定）的科目直接不显示（用户要求 m02112）。
+ * 日期待定单列，不计入待考数量。
  */
-function buildExamRows(exams, option, today) {
+function buildExamRows(exams, option, today, minutes) {
+  const now = new Date()
+  const minute = minutes == null ? now.getHours() * 60 + now.getMinutes() : minutes
   const t = today || todayStr()
   const list = (exams || []).filter(function (x) {
     if (!option || option === '全部学期') return true
@@ -70,8 +72,14 @@ function buildExamRows(exams, option, today) {
   const dated = []
   list.forEach(function (x) {
     const pt = parseTime(x.time)
-    const date = x.date || pt.date
-    if (!date) return // 无日期 → 不展示
+    const parts = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/.exec(x.date || pt.date)
+    const date = parts ? parts[1] + '-' + ('0'+parts[2]).slice(-2) + '-' + ('0'+parts[3]).slice(-2) : ''
+    const clock = /(\d{1,2})[:：](\d\d)\s*[-~～至—–]\s*(\d{1,2})[:：](\d\d)/.exec(pt.clock)
+    const start = clock && Number(clock[1]) * 60 + Number(clock[2])
+    const end = clock && Number(clock[3]) * 60 + Number(clock[4])
+    const timed = clock && +clock[2] < 60 && +clock[4] < 60 && start < end && end <= 1440
+    const past = !!date && (date < t || (date === t && !!timed && minute >= end))
+    const ongoing = date === t && timed && !past && minute >= start
     dated.push({
       courseName: x.courseName || '未知课程',
       examName: x.examName || '',
@@ -80,19 +88,18 @@ function buildExamRows(exams, option, today) {
       location: x.location || '待定',
       teacher: x.teacher || '',
       campus: x.campus || '',
-      upcoming: date >= t, // 今天及以后 = 未考（高亮）
-      past: date < t,      // 已过去的考试（灰显）
+      upcoming: !!date && !past && !ongoing,
+      status: !date ? '日期待定' : past ? '已结束' : ongoing ? '考试中' : timed ? '未考' : '时间待定',
+      past: past,
+      order: !date ? 2 : ongoing ? 0 : past ? 3 : 1,
+      start: timed ? start : 1440,
     })
   })
-  // 排序：未考科目优先置顶（按日期+时间段升序），已考科目在后（按日期+时间段倒序）；无日期项已在上面跳过
+  // 排序：未考科目优先置顶（按日期+时间段升序），已考科目在后（按日期+时间段倒序）；日期待定位于已结束前
   dated.sort(function (a, b) {
-    if (a.upcoming !== b.upcoming) return a.upcoming ? -1 : 1
-    if (a.upcoming) {
-      if (a.date !== b.date) return a.date < b.date ? -1 : 1
-      return a.clock < b.clock ? -1 : (a.clock > b.clock ? 1 : 0)
-    }
-    if (a.date !== b.date) return a.date > b.date ? -1 : 1
-    return a.clock > b.clock ? -1 : (a.clock < b.clock ? 1 : 0)
+    if (a.order !== b.order) return a.order - b.order
+    if (a.date === b.date) return a.past ? b.start - a.start : a.start - b.start
+    return (a.date < b.date ? -1 : 1) * (a.past ? -1 : 1)
   })
   dated.forEach(function (r, i) { r.idx = 'r' + i })
   return dated
@@ -120,6 +127,12 @@ Page({
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
   onShow() {
     theme.applyPageTheme(this, 'exams')
+    this.onHide()
+    this._timer = setInterval(() => {
+      const today = todayStr()
+      if (this._lastDate !== today || this.data.rows.some(r => r.date === today && !r.past)) this.applyFilter()
+    }, 60000)
+    if (this._timer && this._timer.unref) this._timer.unref()
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       return
@@ -127,8 +140,11 @@ Page({
     if (this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadExams()
-    }
+    } else this.applyFilter()
   },
+
+  onHide() { clearInterval(this._timer) },
+  onUnload() { this.onHide() },
 
   loadExams() {
     // 缓存优先：localData.exams → 代理 /api/exams（开发调试）→ 内置快照兜底
@@ -179,7 +195,8 @@ Page({
   applyFilter() {
     if (!this.rawExams) return
     const option = this.data.termOptions[this.data.termIndex] || '全部学期'
-    const rows = buildExamRows(this.rawExams, option)
+    this._lastDate = todayStr()
+    const rows = buildExamRows(this.rawExams, option, this._lastDate)
     let upcomingCount = 0
     rows.forEach(function (r) { if (r.upcoming) upcomingCount++ })
     this.setData({

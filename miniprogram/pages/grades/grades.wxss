@@ -791,3 +791,9 @@
   font-size: 23rpx;
   font-weight: 600;
 }
+
+.goal-tabs { display: flex; margin: 12rpx 0 24rpx; padding: 6rpx; border-radius: 22rpx; background: var(--theme-input-bg, #F4F7FC); }
+.goal-tabs view { flex: 1; padding: 14rpx; text-align: center; font-size: 26rpx; color: var(--theme-text-sub, #5B6678); }
+.goal-tabs .selected { color: var(--theme-primary, #1A64B8); background: var(--theme-surface, #fff); border-radius: 18rpx; font-weight: 600; }
+.goal-input { min-width: 0; flex: 1; }
+.goal-result { padding: 22rpx 0; font-weight: 600; font-size: 29rpx; color: var(--theme-primary, #1A64B8); }

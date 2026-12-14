@@ -60,11 +60,10 @@
       <view class="exam-top">
         <view class="exam-name">{{item.courseName}}</view>
         <view class="exam-campus" wx:if="{{item.campus}}">{{item.campus}}</view>
-        <view class="exam-tag" wx:if="{{item.upcoming}}">未考</view>
+        <view class="exam-tag" >{{item.status}}</view>
       </view>
       <view class="exam-date-row">
-        <!-- 无日期考试已在 buildExamRows 中被过滤，此处 date 必为有效值，无需兜底文案/样式 -->
-        <view class="exam-date">{{item.date}}</view>
+        <view class="exam-date">{{item.date || '待教务公布'}}</view>
         <view class="exam-clock" wx:if="{{item.clock}}">{{item.clock}}</view>
       </view>
       <view class="exam-info">

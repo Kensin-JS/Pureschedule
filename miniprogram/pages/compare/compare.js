@@ -1,4 +1,5 @@
 // pages/compare/compare.js —— 双人课表离线导出、二维码生成、扫码与口令导入（严格 ES5）
+var build = require('../../utils/build.js')
 var sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
@@ -60,12 +61,12 @@ Page({
 
   refreshState: function () {
     var localData = sync.loadLocalData()
-    var termCfg = sync.loadTermConfig()
+    var termCfg = sync.loadTermConfig(localData)
     var terms = []
     var curKey = ''
 
     if (localData && localData.schedule) {
-      var sched = localData.schedule
+      var sched = sync.displaySchedule(localData.schedule)
       var curSem = (sched.semester && typeof sched.semester === 'object') ? sched.semester : {}
       if (curSem.yearText && curSem.term !== undefined && curSem.term !== null && curSem.term !== '') {
         curKey = String(curSem.yearText) + '-' + String(curSem.term)
@@ -100,6 +101,14 @@ Page({
       }
     }
 
+    var edits = localStore.courseEdits()
+    if (!terms.length && edits.custom.length) {
+      var sem = build.SEMESTER
+      terms.push(Object.assign({}, sem, { key: sem.yearText + '-' + sem.term, courses: [] }))
+    }
+    terms.forEach(function (term) {
+      term.courses = localStore.effectiveCourses(term.courses, term.key, term.totalWeeks, edits).courses
+    })
     this._terms = terms
     var selectedIdx = 0
     var targetKey = this._selectedTermKey || this._initTermKey || curKey

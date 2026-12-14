@@ -241,7 +241,7 @@ Page({
             })
           },
         })
-      }, 3000)
+      }, 1200)
       return
     }
     clearPatch.statusText = '同步完成（' + that.fmtCount(r.data) + '）'
@@ -256,7 +256,7 @@ Page({
           })
         },
       })
-    }, 800)
+    }, 250)
   },
 
   onSmsLoginTap: function () {

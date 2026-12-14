@@ -35,6 +35,7 @@ const FILES = [
   'test_v110_transfer_qr.js',
   'test_v110_compare_nav.js',
   'test_v120_features.js',
+  'test_course_workflows.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES
@@ -42,13 +43,16 @@ env.NODE_PATH = paths.NODE_MODULES
 let failed = 0
 const rows = []
 FILES.forEach(function (f) {
-  const r = cp.spawnSync(process.execPath, [path.join(paths.SUITE_DIR, f)], { env: env, encoding: 'utf8', cwd: paths.SUITE_DIR })
+  const r = cp.spawnSync(process.execPath, ['--require', path.join(__dirname, 'lib', 'fixture_time.js'), path.join(paths.SUITE_DIR, f)], { env: env, encoding: 'utf8', cwd: paths.SUITE_DIR })
   const out = (r.stdout || '') + (r.stderr || '')
   const m = /==== .*?: (\d+)\/(\d+) passed, (\d+) failed ====/.exec(out)
   const passed = m ? Number(m[1]) : 0
   const total = m ? Number(m[2]) : 0
   const fails = m ? Number(m[3]) : (r.status === 0 ? 0 : 1)
-  if (r.status !== 0 || fails > 0) failed++
+  if (r.status !== 0 || fails > 0) {
+    failed++
+    console.error(f, out.split('\n').filter(line => /^FAILED >>|Error:/.test(line)).join('\n'))
+  }
   rows.push({ file: f, exit: r.status, passed: passed, total: total, failed: fails })
 })
 

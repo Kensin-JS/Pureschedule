@@ -1,22 +1,5 @@
 #!/usr/bin/env node
-/**
- * test_week_parser_current.js —— 锁住「当前 parseWeeks 行为基线」的回归护栏
- *
- * 目的：现有 parseWeeks 对真实数据 113 种写法 100% 覆盖，且与参考实现
- *       ref/gdou-shiguang-tools/week_parser.py 在真实数据上输出差异 0，
- *       所以这轮**不升级** parseWeeks。本脚本把「当前行为」冻结成断言，
- *       防止后续改动悄悄破坏既有行为。
- *
- * 覆盖两份可 require 的同源副本：
- *   A) miniprogram/utils/build.js
- *   B) cloudfunctions/getSchedule/build.js
- * 两份副本必须给出**逐元素相同**的结果（这是本脚本的核心断言）。
- *
- * 运行：node server/test_week_parser_current.js
- * 退出码：全部 PASS → 0；任一 FAIL → 1
- *
- * 本脚本只 require 纯函数模块，不写任何文件。
- */
+// 周次解析回归：保留原本有效输入，拒绝有歧义的片段。
 
 'use strict';
 
@@ -59,10 +42,10 @@ const BASELINE = [
   { input: '1周,2周',              expect: [1, 2] },
 ];
 
-// KNOWN DEFECT（待修）：未识别片段被原样 push 进 weeks 数组，字符串混入整数数组。
-// 参考实现的做法是标记 ambiguous 并返回空数组。当前实现会把 '未知' 直接放进 weeks。
-const KNOWN_DEFECT_CASES = [
-  { input: '未知', expect: ['未知'] },
+const INVALID_CASES = [
+  { input: '未知', expect: [] },
+  { input: '1,未知', expect: [] },
+  { input: '3-1周', expect: [] },
 ];
 
 function deepEqual(a, b) {
@@ -108,7 +91,7 @@ function main() {
 
   // ── 核心断言：两份副本必须逐元素相同 ──
   const allInputs = BASELINE.map(function (c) { return c.input; })
-    .concat(KNOWN_DEFECT_CASES.map(function (c) { return c.input; }))
+    .concat(INVALID_CASES.map(function (c) { return c.input; }))
     .concat(['']);
 
   let parityOk = true;
@@ -142,26 +125,20 @@ function main() {
     pass('当前行为基线', BASELINE.length + ' 条真实数据形态输入，输出与 2026-12-01 实测基线一致');
   }
 
-  // ── 已知缺陷的显式断言（修好之后这里会红，届时应同步删掉本用例并改用严格断言）──
+  // ── 无效输入不能混入数字数组──
   let defectOk = true;
-  KNOWN_DEFECT_CASES.forEach(function (c) {
+  INVALID_CASES.forEach(function (c) {
     const a = A.parseWeeks(c.input);
     const b = B.parseWeeks(c.input);
     if (!deepEqual(a, c.expect)) {
       defectOk = false;
-      fail('KNOWN DEFECT ' + JSON.stringify(c.input), '期望 ' + JSON.stringify(c.expect) + '  实际 ' + JSON.stringify(a));
+      fail('非法输入 ' + JSON.stringify(c.input), '期望 ' + JSON.stringify(c.expect) + '  实际 ' + JSON.stringify(a));
     } else if (!deepEqual(b, c.expect)) {
       defectOk = false;
-      fail('KNOWN DEFECT ' + JSON.stringify(c.input) + ' (B)', '期望 ' + JSON.stringify(c.expect) + '  实际 ' + JSON.stringify(b));
-    } else if (!Array.isArray(a) || !a.some(function (x) { return typeof x !== 'number'; })) {
-      defectOk = false;
-      fail('KNOWN DEFECT ' + JSON.stringify(c.input), '实际不是「字符串混入整数数组」形态：' + JSON.stringify(a));
+      fail('非法输入 ' + JSON.stringify(c.input) + ' (B)', '期望 ' + JSON.stringify(c.expect) + '  实际 ' + JSON.stringify(b));
     }
   });
-  if (defectOk) {
-    pass('KNOWN DEFECT 断言', KNOWN_DEFECT_CASES.length +
-      ' 条：未识别片段被原样 push 进 weeks 数组（字符串混入整数数组）—— 行为已锁定，待修');
-  }
+  if (defectOk) pass('非法输入', '拒绝歧义周次和混合类型');
 
   // ── 单双周只作用于本片段（必须保住的行为）──
   const scopeCase = { input: '2周,7-13周(单)', expect: [2, 7, 9, 11, 13] };

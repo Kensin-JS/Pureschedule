@@ -187,21 +187,21 @@ Page({
   onSelectDarkMode: function (e) {
     var mode = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.mode
     if (!mode) return
-    theme.saveAppearance({ darkMode: mode })
+    if (!theme.saveAppearance({ darkMode: mode })) return this.syncState()
     this.syncState()
   },
 
   onSelectTheme: function (e) {
     var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
     if (!id) return
-    theme.saveAppearance({ themeId: id })
+    if (!theme.saveAppearance({ themeId: id })) return this.syncState()
     this.syncState()
   },
 
   onSelectQuickColor: function (e) {
     var hex = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.hex
     if (!hex) return
-    theme.saveAppearance({ themeId: 'custom', customPrimary: hex })
+    if (!theme.saveAppearance({ themeId: 'custom', customPrimary: hex })) return this.syncState()
     this.syncState()
   },
 
@@ -226,7 +226,7 @@ Page({
     var s = ch === 's' ? val : cur.s
     var l = ch === 'l' ? val : cur.l
     var hex = theme.hslToHex(h, s, l)
-    theme.saveAppearance({ themeId: 'custom', customPrimary: hex })
+    if (!theme.saveAppearance({ themeId: 'custom', customPrimary: hex })) return this.syncState()
     this.syncState()
   },
 
@@ -242,28 +242,20 @@ Page({
       return
     }
     var norm = theme.normalizeHex(raw, theme.DEFAULT_APPEARANCE.customPrimary)
-    theme.saveAppearance({ themeId: 'custom', customPrimary: norm })
+    if (!theme.saveAppearance({ themeId: 'custom', customPrimary: norm })) return this.syncState()
     this.syncState()
     wx.showToast({ title: '已应用配色', icon: 'success' })
   },
 
   onSelectBgNone: function () {
-    var prev = theme.getAppearance()
-    if (prev && prev.bgImage) {
-      theme.removeCustomBgFile(prev.bgImage)
-    }
-    theme.saveAppearance({ bgType: 'none', bgPresetId: '', bgImage: '' })
+    if (!theme.saveAppearance({ bgType: 'none', bgPresetId: '', bgImage: '' })) return this.syncState()
     this.syncState()
   },
 
   onSelectBgPreset: function (e) {
     var id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id
     if (!id) return
-    var prev = theme.getAppearance()
-    if (prev && prev.bgImage) {
-      theme.removeCustomBgFile(prev.bgImage)
-    }
-    theme.saveAppearance({ bgType: 'gradient', bgPresetId: id, bgImage: '' })
+    if (!theme.saveAppearance({ bgType: 'gradient', bgPresetId: id, bgImage: '' })) return this.syncState()
     this.syncState()
   },
 
@@ -326,11 +318,7 @@ Page({
   },
 
   onClearBg: function () {
-    var prev = theme.getAppearance()
-    if (prev && prev.bgImage) {
-      theme.removeCustomBgFile(prev.bgImage)
-    }
-    theme.saveAppearance({ bgType: 'none', bgPresetId: '', bgImage: '' })
+    if (!theme.saveAppearance({ bgType: 'none', bgPresetId: '', bgImage: '' })) return this.syncState()
     this.syncState()
     wx.showToast({ title: '已清除背景', icon: 'success' })
   },
@@ -360,7 +348,7 @@ Page({
   onOpacityChange: function (e) {
     var val = parseInt(e && e.detail && e.detail.value, 10)
     if (isNaN(val)) return
-    theme.saveAppearance({ bgOpacity: val })
+    if (!theme.saveAppearance({ bgOpacity: val })) return this.syncState()
     this.syncState()
   },
 
@@ -383,7 +371,7 @@ Page({
   onScrimChange: function (e) {
     var val = parseInt(e && e.detail && e.detail.value, 10)
     if (isNaN(val)) return
-    theme.saveAppearance({ bgScrim: val })
+    if (!theme.saveAppearance({ bgScrim: val })) return this.syncState()
     this.syncState()
   },
 
@@ -406,13 +394,13 @@ Page({
   onBlurChange: function (e) {
     var val = parseInt(e && e.detail && e.detail.value, 10)
     if (isNaN(val)) return
-    theme.saveAppearance({ bgBlur: val })
+    if (!theme.saveAppearance({ bgBlur: val })) return this.syncState()
     this.syncState()
   },
 
   onScopeChange: function (e) {
     var onlyIndex = !!(e && e.detail && e.detail.value)
-    theme.saveAppearance({ bgScope: onlyIndex ? 'index' : 'all' })
+    if (!theme.saveAppearance({ bgScope: onlyIndex ? 'index' : 'all' })) return this.syncState()
     this.syncState()
   },
 
@@ -425,7 +413,7 @@ Page({
       cancelText: '取消',
       success: function (res) {
         if (!res || !res.confirm) return
-        theme.resetAppearance()
+        if (!theme.resetAppearance()) return
         that.syncState()
         wx.showToast({ title: '已恢复默认', icon: 'success' })
       },

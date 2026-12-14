@@ -20,15 +20,7 @@ const path = require('path');
 const SRC = path.join(__dirname, 'data', 'xkmdcx-slim.json');
 const OUT = path.join(__dirname, 'public', 'schedule.json');
 
-// ── 学期元信息（来自 N2154 周次接口实测：2026-11-29）──
-const SEMESTER = {
-  name: '2026-2027学年第1学期',
-  year: '2026',
-  yearText: '2026-2027',
-  term: 1,
-  startDate: '2026-08-31', // 第1周周一
-  totalWeeks: 19,
-};
+const SEMESTER = require('../miniprogram/utils/build.js').SEMESTER;
 
 // 当前学期过滤（2026-11-30）：选课记录接口 xnm/xqm 空时返回全部学期，
 // 必须按 xnmc/xqmc 过滤，否则大一大二课程会混进当前课表。
@@ -54,35 +46,51 @@ const SECTION_TIMES = {
 const DAY_MAP = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7 };
 
 /** "2-4周(双),7周,10-12周(单)" → [2,4,6,7,10,12,...] */
-function parseWeeks(str) {
-  const out = [];
-  if (!str) return out;
-  for (const part of String(str).replace(/，/g, ',').split(',')) {
-    const p = part.trim();
-    if (!p) continue;
-    let odd = false, even = false, body = p;
-    const bm = body.match(/\(([单双])\)/);
-    if (bm) { odd = bm[1] === '单'; even = bm[1] === '双'; body = body.replace(/\([单双]\)/, ''); }
-    const range = body.match(/^(\d+)\s*[-–]\s*(\d+)周?$/);
-    const single = body.match(/^(\d+)周?$/);
-    if (range) {
-      for (let i = parseInt(range[1], 10); i <= parseInt(range[2], 10); i++) {
-        if (odd && i % 2 === 0) continue;
-        if (even && i % 2 === 1) continue;
-        out.push(i);
-      }
-    } else if (single) {
-      const n = parseInt(single[1], 10);
-      if (!(odd && n % 2 === 0) && !(even && n % 2 === 1)) out.push(n);
-    } else {
-      console.warn('[build_schedule] 未识别周次片段:', p, '(课程周次含 UNPARSED，请检查)');
-      out.push(p);
+// 参考 gdou-shiguang-tools/week_parser.py 的归一化、分段单双周和停课规则。
+// 教务导入允许裁剪；编辑器 strict 模式下任何越界都拒绝，避免静默丢课。
+function parseWeeks(str, totalWeeks, info, strict) {
+  var limit = Number(totalWeeks) || 0
+  var selected = {}, excluded = {}, beyond = []
+  var invalid = false
+  var text = String(str || '').replace(/[０-９]/g, function (ch) {
+    return String(ch.charCodeAt(0) - 65296)
+  }).replace(/\s/g, '').replace(/[至－﹣—–~～]/g, '-').replace(/[、，；;]/g, ',')
+    .replace(/週/g, '周').replace(/（/g, '(').replace(/）/g, ')')
+  if (limit < 0 || limit > 53 || text.length > 512) return []
+  text = text.replace(/\(?第?(\d+)(?:-(\d+))?周停课\)?/g, function (_, a, b) {
+    var last = Number(b || a)
+    if (+a < 1 || last < +a || last > 53 || (strict && limit && last > limit)) invalid = true
+    else for (var k = +a; k <= last; k++) excluded[k] = true
+    return ''
+  })
+  if (invalid) return []
+  var parts = text.split(',')
+  for (var i = 0; i < parts.length; i++) {
+    var token = parts[i]
+    if (!token) continue
+    if (/^[单双]周?$/.test(token) && limit) token = '1-' + limit + token
+    var m = token.match(/^第?(\d+)(?:周?-第?(\d+))?周?(?:\(?([单双])周?\)?)?$/)
+    if (!m) return []
+    var first = +m[1], end = +(m[2] || m[1])
+    if (!first || end < first || end > 53 || (strict && limit && end > limit)) return []
+    for (var j = first; j <= end; j++) {
+      if (m[3] && j % 2 !== (m[3] === '单' ? 1 : 0)) continue
+      selected[j] = true
     }
   }
-  return out;
+  var weeks = [], stops = []
+  for (var w = 1; w <= 53; w++) {
+    if (excluded[w]) stops.push(w)
+    else if (selected[w] && limit && w > limit) beyond.push(w)
+    else if (selected[w]) weeks.push(w)
+  }
+  if (info) {
+    info.excluded = stops
+    info.outOfRange = beyond
+  }
+  return weeks
 }
 
-/** "星期一第3-4节{1-16周};星期三第5-6节{8周}" → [{day,start,end,weeks,weekStr}] */
 function parseSksj(sksj) {
   const entries = [];
   const re = /星期([一二三四五六日天])\s*第\s*(\d+)\s*(?:-\s*(\d+))?\s*节\s*\{([^}]*)\}/g;

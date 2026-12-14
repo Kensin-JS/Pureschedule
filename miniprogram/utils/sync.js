@@ -68,10 +68,34 @@ function loadLocalData() {
   return null
 }
 
+// 旧缓存仍可在学期选择器查看。新学期未同步前构建独立视图，不覆盖原始本地数据。
+function displaySchedule(raw) {
+  if (!raw || !raw.semester) return raw
+  var previous = raw.semester
+  var current = build.SEMESTER
+  if (!previous.yearText || !previous.term || Number(previous.term) === 3) return raw
+  if (previous.yearText === current.yearText && +previous.term === current.term) return raw
+  var key = current.yearText + '-' + current.term
+  var previousKey = previous.yearText + '-' + previous.term
+  var terms = (raw.terms || []).slice()
+  if (!terms.some(function (t) { return t.key === previousKey })) {
+    terms.push(Object.assign({}, previous, { key: previousKey, courses: raw.courses, unscheduled: raw.unscheduled || [] }))
+  }
+  var match = terms.filter(function (t) { return t.key === key })[0] || {}
+  var term = Object.assign({}, current, {
+    key: key, startDate: match.startDate || current.startDate, totalWeeks: match.totalWeeks || current.totalWeeks,
+    courses: match.courses || [], unscheduled: match.unscheduled || [],
+  })
+  return Object.assign({}, raw, { pendingTerm: true, semester: term, courses: term.courses,
+    terms: [term].concat(terms.filter(function (t) { return t.key !== key })) })
+}
+
 /** 读学期配置：优先 localData.config（N2154 真实值），兜底 build.SEMESTER 内置值 */
-function loadTermConfig() {
-  var local = loadLocalData()
+function loadTermConfig(local) {
+  if (!arguments.length) local = loadLocalData()
   var cfg = (local && local.config) || {}
+  var view = displaySchedule(local && local.schedule)
+  if (view && view.pendingTerm) return { semesterStartDate: view.semester.startDate, semesterTotalWeeks: view.semester.totalWeeks }
   return {
     semesterStartDate: cfg.semesterStartDate || build.SEMESTER.startDate,
     semesterTotalWeeks: cfg.semesterTotalWeeks || build.SEMESTER.totalWeeks,
@@ -98,6 +122,8 @@ function saveLocalData(built, termInfo, degraded) {
       semesterTotalWeeks: (termInfo && termInfo.semesterTotalWeeks) || null,
       historySyncedAt: (termInfo && termInfo.historySyncedAt) || null,
       syncScope: (termInfo && termInfo.syncScope) || null,
+      gradesAt: (termInfo && termInfo.gradesAt) || null,
+      examsAt: (termInfo && termInfo.examsAt) || null,
     },
     degraded: {
       grades: !!(degraded && degraded.grades),
@@ -156,6 +182,42 @@ function buildExamTermsList(examsArr) {
   return out
 }
 
+// 以学期和课程号为主。仅当至少一端缺号、两侧名称都唯一时允许按名称补齐。
+function detailLookup(source, target) {
+  var codes = Object.create(null), names = Object.create(null), counts = Object.create(null)
+  function add(map, key, value) {
+    map[key] = map[key] === undefined ? value : null
+  }
+  ;(source || []).forEach(function (c) {
+    if (!c) return
+    if (c.courseCode) add(codes, gradeCourseKey(c), c)
+    if (c.courseName) add(names, gradeCourseNameKey(c), c)
+  })
+  ;(target || []).forEach(function (c) {
+    var k = gradeCourseNameKey(c)
+    counts[k] = (counts[k] || 0) + 1
+  })
+  return function (c) {
+    if (!c) return null
+    var exact = codes[gradeCourseKey(c)]
+    if (c.courseCode && exact) return exact
+    var k = gradeCourseNameKey(c)
+    var candidate = names[k]
+    return counts[k] === 1 && candidate && !(c.courseCode && candidate.courseCode) ? candidate : null
+  }
+}
+
+function forTerm(courses, yearText, term) {
+  return (courses || []).filter(function (c) {
+    return c && (!c.yearText || String(c.yearText) === String(yearText)) &&
+      (!c.term || String(c.term) === String(term))
+  }).map(function (c) { return Object.assign({}, c, { yearText: yearText, term: term }) })
+}
+
+function matchDetailCourse(c, source, target) {
+  return detailLookup(forTerm(source, c.yearText, c.term), target || [c])(c)
+}
+
 function gradeCourseKey(c) {
   if (!c) return ''
   return [
@@ -202,6 +264,7 @@ function mergeLocalData(existingLocal, newData, scope) {
   var nextGrades = newData.grades || null
   var nextGxk = newData.gxk || null
   var nextExams = newData.exams || null
+  var failed = newData.degraded || {}
 
   if (!isFull && existing) {
     // 1. 合并 schedule.terms
@@ -263,19 +326,13 @@ function mergeLocalData(existingLocal, newData, scope) {
 
   // 3. 保留已有成绩分项明细（新课程无 details 时从旧缓存补回）
   if (nextGrades && Array.isArray(nextGrades.courses) && existing && existing.grades && Array.isArray(existing.grades.courses)) {
-    var detailByFull = {}
-    var detailByName = {}
-    for (var gi = 0; gi < existing.grades.courses.length; gi++) {
-      var oc = existing.grades.courses[gi]
-      if (!oc || !Array.isArray(oc.details) || oc.details.length === 0) continue
-      detailByFull[gradeCourseKey(oc)] = oc.details
-      detailByName[gradeCourseNameKey(oc)] = oc.details
-    }
+    var lookup = detailLookup(existing.grades.courses, nextGrades.courses)
     var mergedCourses = []
     for (var ngi = 0; ngi < nextGrades.courses.length; ngi++) {
       var nc = nextGrades.courses[ngi]
       if (nc && (!Array.isArray(nc.details) || nc.details.length === 0)) {
-        var hit = detailByFull[gradeCourseKey(nc)] || detailByName[gradeCourseNameKey(nc)]
+        var previous = lookup(nc)
+        var hit = previous && previous.details
         if (hit && hit.length > 0) {
           nc = Object.assign({}, nc, { details: cloneDetails(hit) })
         }
@@ -287,10 +344,10 @@ function mergeLocalData(existingLocal, newData, scope) {
 
   return {
     schedule: nextSchedule,
-    grades: nextGrades,
-    gxk: nextGxk,
-    exams: nextExams,
-    historySyncedAt: isFull ? new Date().toISOString() : (existingCfg.historySyncedAt || null),
+    grades: failed.grades && existing ? existing.grades : nextGrades,
+    gxk: failed.grades && existing ? existing.gxk : nextGxk,
+    exams: failed.exams && existing ? existing.exams : nextExams,
+    historySyncedAt: isFull && !failed.grades && !failed.exams ? new Date().toISOString() : (existingCfg.historySyncedAt || null),
     syncScope: isFull ? 'full' : 'current',
   }
 }
@@ -300,23 +357,15 @@ function patchCourseDetails(yearText, term, fetchedCourses) {
   var local = loadLocalData()
   if (!local || !local.grades || !Array.isArray(local.grades.courses)) return null
   var list = Array.isArray(fetchedCourses) ? fetchedCourses : []
-  var byCode = {}
-  var byName = {}
-  for (var i = 0; i < list.length; i++) {
-    var fc = list[i]
-    if (!fc || !Array.isArray(fc.details) || fc.details.length === 0) continue
-    if (fc.courseCode) byCode[String(fc.courseCode).trim() + '|' + String(fc.courseName || '').trim()] = fc.details
-    if (fc.courseName) byName[String(fc.courseName).trim()] = fc.details
-  }
+  var lookup = detailLookup(forTerm(list, yearText, term), local.grades.courses)
   var targetYear = String(yearText || '').trim()
   var targetTerm = String(term || '').trim()
   var nextCourses = []
   for (var ci = 0; ci < local.grades.courses.length; ci++) {
     var cur = local.grades.courses[ci]
     if (cur && String(cur.yearText || '').trim() === targetYear && String(cur.term || '').trim() === targetTerm) {
-      var ck = String(cur.courseCode || '').trim() + '|' + String(cur.courseName || '').trim()
-      var nk = String(cur.courseName || '').trim()
-      var found = byCode[ck] || byName[nk]
+      var match = lookup(cur)
+      var found = match && match.details
       if (found && found.length > 0) {
         cur = Object.assign({}, cur, { details: cloneDetails(found) })
       }
@@ -334,11 +383,12 @@ function patchCourseDetails(yearText, term, fetchedCourses) {
 
 /** 清空本地缓存（登出或设置页清缓存时用；递增 dataVersion 让首页返回时自动刷新为空态） */
 function clearLocalData() {
-  try { wx.removeStorageSync(LOCAL_KEY) } catch (e) { /* 忽略 */ }
-  clearSessionTicket()
-  try { wx.removeStorageSync(ROOM_META_KEY) } catch (e) { /* 忽略 */ }
-  try { wx.removeStorageSync(CREDIT_PROGRESS_KEY) } catch (e2) { /* 忽略 */ }
+  var cleared = true
+  ;[LOCAL_KEY, SESSION_TICKET_KEY, ROOM_META_KEY, CREDIT_PROGRESS_KEY].forEach(function (key) {
+    try { wx.removeStorageSync(key) } catch (e) { cleared = false }
+  })
   dataVersion += 1
+  return cleared
 }
 
 function loadSessionTicket() {
@@ -477,7 +527,8 @@ function runSyncFlow(page, kindLabel, reloadFn, opt) {
     if (typeof wx !== 'undefined' && wx.hideLoading) wx.hideLoading()
     if (r && r.ok) {
       if (typeof wx !== 'undefined' && wx.showToast) {
-        wx.showToast({ title: '同步成功', icon: 'success' })
+        var partial = r.degraded && (r.degraded.grades || r.degraded.exams)
+        wx.showToast({ title: partial ? '部分数据未更新' : '同步成功', icon: partial ? 'none' : 'success' })
       }
       if (typeof reloadFn === 'function') reloadFn.call(page)
       return r
@@ -556,7 +607,7 @@ function hasContent(v) {
  *
  * 云函数契约：data = {action:'sync', username, password}
  *   → {code:0, msg:'success', data:{schedule, grades, gxk, exams, degraded:{grades, exams}}} 或 {code:-1, msg}
- *   degraded.grades/exams=true 表示该类端点抓取失败、已降级为空结构 → 本地落 null 并把标记透传出去。
+ *   degraded.grades/exams=true 表示该类端点抓取失败、已降级为空结构 → 保留同账号旧数据并透传标记。
  * 本函数负责：调云函数 → 课表形状校验（isValidSchedule）→ saveLocalData 落缓存（保留 syncedAt）。
  * 返回 Promise<{ok:true, data:payload} | {ok:false, msg:string}>，不 reject（页面只管分支）。
  * 隐私：username/password 只作为本次调用参数，不落 storage、不打 console。
@@ -567,7 +618,7 @@ function hasContent(v) {
  * 云函数无结果 / 非 0 / 课表不完整时返回 {ok:false, msg}。
  * 供 syncViaCloud 与 syncViaCloudMfa 共用，避免两份保存逻辑。
  */
-function saveCloudResult(r, scope) {
+function saveCloudResult(r, scope, replaceAccount) {
   if (!r || typeof r !== 'object') {
     return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
   }
@@ -582,14 +633,14 @@ function saveCloudResult(r, scope) {
     return { ok: false, msg: '云端返回的课表数据不完整，请稍后重试' }
   }
   var effectiveScope = scope === 'full' ? 'full' : 'current'
-  var existing = loadLocalData()
+  var existing = replaceAccount ? null : loadLocalData()
   // 学期起止/周数优先取云端 schedule.semester（build.js 里的实测量），缺失时留 null 走页面 fallback
   var sem = data.schedule.semester || {}
   // ── 降级处理（云函数契约 data.degraded = {grades, exams}）────────────────
-  // 降级时对应类别落 null（空结构是 truthy，会被 hasContent 误当「有数据」）。
+  // 降级时复用同一账号上次有效数据，没有旧数据才置空。
   var degraded = (data.degraded && typeof data.degraded === 'object') ? data.degraded : {}
-  var degradedGrades = !!degraded.grades
-  var degradedExams = !!degraded.exams
+  var degradedGrades = !!degraded.grades || !isValidGrades(data.grades)
+  var degradedExams = !!degraded.exams || !data.exams || !Array.isArray(data.exams.exams)
   var grades = degradedGrades ? null : (isValidGrades(data.grades) ? data.grades : null)
   var exams = degradedExams ? null : (data.exams || null)
   var gxk = (degradedGrades || !grades) ? null : (data.gxk || null)
@@ -598,24 +649,46 @@ function saveCloudResult(r, scope) {
     grades: grades,
     gxk: gxk,
     exams: exams,
+    degraded: { grades: degradedGrades, exams: degradedExams },
   }, effectiveScope)
+  var cfg = existing && existing.config || {}
+  var now = new Date().toISOString()
   var termInfo = {
     semesterStartDate: sem.startDate || null,
     semesterTotalWeeks: sem.totalWeeks || null,
+    gradesAt: degradedGrades ? cfg.gradesAt || (existing && existing.syncedAt) : now,
+    examsAt: degradedExams ? cfg.examsAt || (existing && existing.syncedAt) : now,
     historySyncedAt: merged.historySyncedAt,
     syncScope: merged.syncScope,
   }
-  var payload = saveLocalData({
-    schedule: merged.schedule,
-    grades: merged.grades,
-    gxk: merged.gxk,
-    exams: merged.exams,
-  }, termInfo, { grades: degradedGrades, exams: degradedExams })
+  var payload
+  try {
+    payload = saveLocalData(merged, termInfo, { grades: degradedGrades, exams: degradedExams })
+  } catch (e) {
+    return { ok: false, msg: '未能写入课表，请检查本地存储空间' }
+  }
+  if (replaceAccount) {
+    clearSessionTicket()
+    try { wx.removeStorageSync(CREDIT_PROGRESS_KEY) } catch (e2) {}
+    try { wx.removeStorageSync(ROOM_META_KEY) } catch (e3) {}
+  }
   if (data.sessionTicket) {
     saveSessionTicket(data.sessionTicket)
   }
   // degraded 透传给调用方（登录页据此弹提示）：ok=true 也可能带降级标记
   return { ok: true, data: payload, degraded: { grades: degradedGrades, exams: degradedExams } }
+}
+
+// 新登录没有可靠的学生标识。已有数据时显式区分同一账号和更换账号。
+function saveManualResult(result, scope) {
+  if (!result || result.code !== 0 || !loadLocalData()) return saveCloudResult(result, scope)
+  return new Promise(function (resolve) {
+    wx.showActionSheet({
+      itemList: ['同一账号，保留历史数据', '更换账号，替换教务缓存'],
+      success: function (choice) { resolve(saveCloudResult(result, scope, choice.tapIndex === 1)) },
+      fail: function () { resolve({ ok: false, msg: '未保存，原有缓存已保留' }) },
+    })
+  })
 }
 
 function syncViaCloud(username, password, scope) {
@@ -628,6 +701,7 @@ function syncViaCloud(username, password, scope) {
   var explicitScope = (scope === 'current' || scope === 'full') ? scope : ''
   var reqData = { action: 'sync', username: username, password: password }
   if (explicitScope) reqData.scope = explicitScope
+  if (explicitScope === 'current') reqData.skipGradeDetails = true
   var call
   try {
     // Promise 风格：不传 success/fail 回调
@@ -670,7 +744,7 @@ function syncViaCloudMfa(username, password, onNeedMfa, onResend, scope) {
   try {
     call = wx.cloud.callFunction({
       name: 'getSchedule',
-      data: { action: 'prelogin', username: username, password: password, scope: syncScope },
+      data: { action: 'prelogin', username: username, password: password, scope: syncScope, skipGradeDetails: syncScope === 'current' },
     })
   } catch (e) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
@@ -682,7 +756,7 @@ function syncViaCloudMfa(username, password, onNeedMfa, onResend, scope) {
     }
     if (r.code === 0) {
       // 教务未要求二次认证：直接落缓存
-      return saveCloudResult(r, syncScope)
+      return saveManualResult(r, syncScope)
     }
     if (r.code === 1001) {
       // 教务要求二次认证：弹输入框要验证码
@@ -726,19 +800,18 @@ function callMfaLogin(username, password, mfaTicket, mfaCode, scope) {
       name: 'getSchedule',
       data: {
         action: 'mfaLogin',
-        username: username,
-        password: password,
         mfaCode: mfaCode,
         mfaTicket: mfaTicket,
         trustDevice: false,
         scope: syncScope,
+        skipGradeDetails: syncScope === 'current',
       },
     })
   } catch (e) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
-    return saveCloudResult(res && res.result, syncScope)
+    return saveManualResult(res && res.result, syncScope)
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
     if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
@@ -762,7 +835,17 @@ function loadDataFor(page, kind, applyFn) {
   // 1) 本地缓存（结构校验已在 loadLocalData 内完成；这里再防空对象直接进 applyFn）
   var local = loadLocalData()
   if (local && hasContent(local[kind])) {
-    applyFn(page, local[kind], '本地缓存（' + fmtTime(local.syncedAt) + ' 同步）')
+    var section = kind === 'gxk' ? 'grades' : kind
+    if (kind === 'schedule') {
+      var schedule = displaySchedule(local.schedule)
+      if (schedule.pendingTerm) {
+        applyFn(page, schedule, '新学期待同步')
+        return Promise.resolve({ source: 'local', data: schedule })
+      }
+    }
+    var stamp = (local.config || {})[section + 'At'] || local.syncedAt
+    var stale = (local.degraded || {})[section]
+    applyFn(page, local[kind], (stale ? '未更新，沿用缓存' : '本地缓存') + '（' + fmtTime(stamp) + ' 同步）')
     return Promise.resolve({ source: 'local', data: local[kind] })
   }
   // 2) 内置快照兜底（云函数只在「登录并同步」时由 syncViaCloud 调用，这里不再调）
@@ -888,6 +971,7 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
         dynamicCode: dynamicCode,
         smsTicket: smsTicket,
         scope: syncScope,
+        skipGradeDetails: syncScope === 'current',
       },
     })
   } catch (e) {
@@ -899,7 +983,7 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
     }
     if (r.code === 0) {
-      return saveCloudResult(r, syncScope)
+      return saveManualResult(r, syncScope)
     }
     if (r.code === 1001) {
       var data = r.data || {}
@@ -1025,7 +1109,7 @@ function queryEmptyRoomsViaCloud(params) {
   })
 }
 
-/** 复用 6 小时会话票据静默同步（scope 默认 'current'） */
+/** 复用 7 天会话票据静默同步（scope 默认 'current'） */
 function syncViaTicket(scope) {
   var ticket = loadSessionTicket()
   if (!ticket) {
@@ -1039,7 +1123,12 @@ function syncViaTicket(scope) {
   try {
     call = wx.cloud.callFunction({
       name: 'getSchedule',
-      data: { action: 'syncWithTicket', sessionTicket: ticket, scope: syncScope },
+      data: {
+        action: 'syncWithTicket',
+        sessionTicket: ticket,
+        scope: syncScope,
+        skipGradeDetails: syncScope === 'current',
+      },
     })
   } catch (e) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
@@ -1134,8 +1223,10 @@ function saveCreditProgress(cpData) {
   try {
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
       wx.setStorageSync(CREDIT_PROGRESS_KEY, cpData)
+      return true
     }
-  } catch (e) { /* 忽略 */ }
+  } catch (e) { return false }
+  return false
 }
 
 /** 复用会话票据拉取 N255076/N105515 学业学分进度（独立隔离缓存，不影响 localData 契约） */
@@ -1190,7 +1281,7 @@ function fetchCreditProgressViaTicket() {
         diag: data.diag || null,
       }
     }
-    saveCreditProgress(cp)
+    if (!saveCreditProgress(cp)) return { ok: false, msg: '方案学分未保存，请检查存储空间' }
     return { ok: true, creditProgress: cp }
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
@@ -1200,6 +1291,7 @@ function fetchCreditProgressViaTicket() {
 
 module.exports = {
   loadLocalData: loadLocalData,
+  displaySchedule: displaySchedule,
   loadTermConfig: loadTermConfig,
   saveLocalData: saveLocalData,
   clearLocalData: clearLocalData,
@@ -1208,6 +1300,8 @@ module.exports = {
   mergeLocalData: mergeLocalData,
   patchCourseDetails: patchCourseDetails,
   saveCloudResult: saveCloudResult,
+  saveManualResult: saveManualResult,
+  matchDetailCourse: matchDetailCourse,
   loadSessionTicket: loadSessionTicket,
   saveSessionTicket: saveSessionTicket,
   clearSessionTicket: clearSessionTicket,

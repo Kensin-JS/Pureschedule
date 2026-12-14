@@ -1,0 +1,201 @@
+'use strict'
+const kit = require('./lib/kit')
+global.getApp = () => ({ globalData: {} })
+global.wx = require('./lib/wxstub').createWxStub()
+const store = require('../../miniprogram/utils/local_store')
+const sync = require('../../miniprogram/utils/sync')
+const build = require('../../miniprogram/utils/build')
+const metrics = require('../../miniprogram/utils/course_metrics')
+const transfer = require('../../miniprogram/utils/transfer')
+const util = require('../../miniprogram/utils/schedule_util')
+let current
+global.Page = def => { current = def }
+function page(name) {
+  current = null
+  const path = require.resolve('../../miniprogram/pages/' + name + '/' + name)
+  delete require.cache[path]
+  const helpers = require(path)
+  const instance = Object.assign({}, current, {
+    helpers, data: JSON.parse(JSON.stringify(current.data)),
+    setData(patch) {
+      this.patch = patch
+      for (const key in patch) {
+        const path = key.replace(/\[(\d+)\]/g, '.$1').split('.')
+        let obj = this.data
+        while (path.length > 1) obj = obj[path.shift()]
+        obj[path[0]] = patch[key]
+      }
+    },
+  })
+  return instance
+}
+const event = dataset => ({ currentTarget: { dataset } })
+const c = { name: '计算机', day: 1, sectionStart: 1, sectionEnd: 2, weeksText: '1-3周', weeks: [1,2,3], courseCode: 'CS' }
+const sem = { yearText: '2026-2027', term: 1, startDate: '2026-08-31', totalWeeks: 19, name: '秋季' }
+const termKey = sem.yearText + '-1'
+const schedule = { semester: sem, courses: [c], sectionTimes: build.SECTION_TIMES }
+const a = { yearText: sem.yearText, term: 1, courseName: '高数', courseCode: 'A', gp: 3, credit: 2, details: [{name: '平时', score: '80'}] }
+const b = Object.assign({}, a, {courseCode:'B', details:[]})
+const data = { schedule, grades: { courses: [a] }, gxk: { courses: [] }, exams: { exams: [{date:'2026-09-06'}] } }
+const ok = kit.ok
+async function run() {
+  const next = build.semesterAt(Date.parse('2027-02-10T00:00:00Z'))
+  const fall = build.semesterAt(Date.parse('2027-09-10T00:00:00Z'))
+  ok('春季与秋季自动切换', next.term === 2 && next.yearText === sem.yearText && fall.term === 1 && fall.year === '2027')
+  ok('周次归一化、单双周、停课和去重', build.parseWeeks('第１至８周（单周）、5周（第3周停课）').join() === '1,5,7')
+  ok('拒绝未知、混合错误和越界周次', ['1,未定','0周','19-20周','1-99999999周'].every(weeksText =>
+    !store.validateCustomCourse({...c,weeksText,totalWeeks:19}).ok))
+  build.refreshSemester(Date.parse('2027-03-08T00:00:00Z'))
+  const nextView = sync.displaySchedule(schedule)
+  ok('跨学期打开时保留历史数据并提示新学期待同步', nextView.pendingTerm && nextView.semester.term===2 &&
+    nextView.terms[1].courses.length===1 && schedule.semester.term===1)
+  build.refreshSemester(Date.parse('2026-12-14T00:00:00Z'))
+  const full = sync.saveCloudResult({code:0,data},'full').data
+  const partial = sync.saveCloudResult({code:0,data:{schedule,degraded:{grades:true,exams:true}}},'full').data
+  ok('同一账号降级保留上次成绩、考试和学分', !!partial.grades && !!partial.gxk && partial.exams.exams.length === 1)
+  ok('降级不刷新全量同步时间和分项时间', full.config.historySyncedAt === partial.config.historySyncedAt &&
+    full.config.gradesAt === partial.config.gradesAt && full.config.examsAt === partial.config.examsAt)
+  let badge = ''
+  await sync.loadDataFor({},'grades',(p,d,t) => { badge=t })
+  ok('标明旧数据', badge.includes('未更新'))
+  ok('同名不同编号不串成绩', !sync.matchDetailCourse(b,[a],[b]) &&
+    !sync.mergeLocalData(full,{schedule, grades:{ courses:[b] }},'current').grades.courses[0].details.length)
+  ok('无编号的同名多条拒绝猜测', !sync.matchDetailCourse({...a,courseCode:''},[a,b],[a]))
+  ok('无编号的唯一名称可回填', !!sync.matchDetailCourse({...a,courseCode:''},[a],[a]))
+  wx.showActionSheet = o => o.success({tapIndex:1})
+  const replaced = await sync.saveManualResult({code:0,data:{schedule,degraded:{grades:true,exams:true}}},'full')
+  ok('更换账号不合并旧成绩和考试', !replaced.data.grades && !replaced.data.exams && !replaced.data.config.historySyncedAt)
+  sync.saveCloudResult({code:0,data},'full')
+  const idx = page('index')
+  idx.applyScheduleData(schedule,'')
+  idx.switchWeek(1)
+  const original = idx.data.dayColumns[0][0]
+  idx.onCourseTap(event({card:original}))
+  idx.onMoveOnce()
+  idx.onTargetWeek({detail:{value:3}})
+  idx.onOverrideDayPick({detail:{value:5}})
+  idx.onSaveOverride()
+  ok('仅移动第一周，原始数据不被修改', !idx.data.dayColumns[0].length && c.weeks.length === 3)
+  idx.switchWeek(4)
+  ok('课程移动到另一周的周六', idx.data.dayColumns[5][0].active && idx.data.dayColumns[5][0].sourceWeek === 1)
+  idx.switchWeek(2)
+  ok('其他周保持原课', idx.data.dayColumns[0][0].active)
+  idx.onCourseTap(event({card:idx.data.dayColumns[0][0]}))
+  idx.onMoveOnce()
+  wx.showModal = o => o.success({confirm:true})
+  idx.onHideCourseFromOverride()
+  ok('单次停课不影响其他周', !idx.data.dayColumns[0].length && idx._merged.courses.some(r=>r.weeks.join()==='3'))
+  idx.onShowStats()
+  ok('学期统计按调整后的课程计数', idx.data.stats.hours===4 && idx.data.stats.count===1 && idx.data.stats.sessions===2 &&
+    idx.data.stats.free===19*70-4 && idx.data.changes.length===2)
+  idx.onUndoOnce(event({key:idx.data.changes[1].key}))
+  ok('停课可在统计弹窗内撤销', idx.data.dayColumns[0][0].active && idx.data.stats.hours===6)
+  idx.onCloseStats()
+  const other = store.effectiveCourses([c],'2026-2027-2',19)
+  ok('跨学期单次修改隔离', other.courses.length===1 && other.courses[0].weeks.join()==='1,2,3')
+  idx.onOpenAddCustomCourse()
+  idx.setData({customFormName:'英语',customFormWeeksText:'2周',customFormNote:'私人便签'})
+  let dialog
+  wx.showModal = o => { dialog=o; o.success({confirm:false}) }
+  idx.onSaveCustomCourse()
+  ok('冲突可取消并保留表单', dialog && dialog.content.includes(c.name) && idx.data.customModalShow && !store.loadCustomCourses('').length)
+  wx.showModal = o => o.success({confirm:true})
+  idx.onSaveCustomCourse()
+  ok('确认保留冲突，空闲不重复扣减', idx._metrics.hours===8 && idx._metrics.free===19*70-6 && idx._metrics.conflicts.length===2)
+  ok('同时间不同周没有冲突', !metrics.conflicts({...c,weeks:[4]},[c]).length)
+  idx.onCourseTap(event({card: idx.data.dayColumns[0][0]}))
+  ok('重叠卡片可分别选择',idx.data.overlapping.length===2)
+  idx.onPickOverlap(event({index:1}))
+  ok('重叠课程可单独操作',idx.data.detail.isCustom)
+  idx.onDetailClose()
+  const wall = page('wallpaper')
+  wall.applySchedule(schedule)
+  wall.setData({ activeWeek:4 })
+  wall.buildPreviewGrid()
+  ok('壁纸自动展示临时周末课程', wall.data.showWeekend && wall.data.dayColumns[5].some(r=>r.name===c.name && r.active))
+  const compare = page('compare')
+  compare.refreshState()
+  compare.setData({nickname:'同学'})
+  compare.drawQrCode=()=>{}
+  compare.onGenerateExport()
+  const imported = transfer.decodeTransferCode(compare.data.transferCode)
+  ok('转递包含调课与加课且不含便签', imported.ok && imported.data.courses.some(x=>x.day===6 && x.weeks.join()==='4') &&
+    imported.data.courses.some(x=>x.name==='英语') && !JSON.stringify(imported.data).includes('私人便签'))
+  const today = page('today')
+  today.setSelectedDate('2026-09-26')
+  ok('今日页显示已移动的课', today.data.nodes.some(n=>n.title===c.name))
+  const get=wx.getStorageSync
+  let reads=0
+  wx.getStorageSync = k => {reads++;return get(k)}
+  today.refreshTimeline(true)
+  ok('分钟刷新不再读取存储或传送整份日程', reads===0 && !today.patch.nodes)
+  idx.switchWeek(3)
+  ok('切周复用课程和便签', reads===0, 'reads='+reads)
+  wx.getStorageSync=get
+  today.stopMinuteTimer=()=>{}
+  today.startMinuteTimer=()=>{}
+  today.data.todayStr=today.data.selectedDate='2026-09-26'
+  today.onShow()
+  ok('后台跨日后默认跟随今天',today.data.selectedDate===util.formatLocalDate(new Date()))
+  today.data.selectedDate='2026-09-21'
+  today.onShow()
+  ok('主动浏览历史日时保留选中日期',today.data.selectedDate==='2026-09-21')
+  const grades=page('grades')
+  const goal=grades.helpers.requiredGpa
+  ok('目标反算按有效绩点学分加权且向上取整',goal([a,{credit:3,gp:''}], '3.5','3').includes('3.84'))
+  ok('反算给出不可达提示及输入校验',goal([a],5,1).includes('超出') && goal([a],3,0).includes('大于'))
+  let done
+  sync.fetchTermGradeDetailsViaTicket=()=>new Promise(resolve=>{done=resolve})
+  grades.data.rows=[a,b]
+  grades.onShowDetail(event({idx:0}))
+  grades.onFetchTermDetails()
+  grades.onHideDetail()
+  grades.onShowDetail(event({idx:1}))
+  done({ok:true,courses:[a]})
+  await Promise.resolve()
+  ok('旧请求不会写入新成绩弹窗',!grades.data.detail.detailItems.length)
+  const room=page('classroom')
+  let filter='A'
+  room._buildQueryParams=()=>({page:1,lh:filter,weeks:[1],days:[1],sections:[1]})
+  const pending=[]
+  sync.queryEmptyRoomsViaCloud=params=>new Promise(resolve=>pending.push({params,resolve}))
+  const result=(name,page)=>({ok:true,data:{rooms:[{name}],currentPage:page,totalPage:2}})
+  room.onQueryTap()
+  pending[0].resolve(result('A',1))
+  await Promise.resolve()
+  filter='B'
+  room.onLoadMoreTap()
+  ok('加载更多使用已提交条件',pending[1].params.lh==='A' && pending[1].params.page===2)
+  room.onQueryTap()
+  pending[2].resolve(result('B',1))
+  await Promise.resolve()
+  pending[1].resolve(result('A',2))
+  await Promise.resolve()
+  ok('过期分页回包不会混入新列表',room.data.rooms.length===1 && room.data.rooms[0].name==='B')
+  wx.setStorageSync('courseOverrides',{'计算机|1|1|2|1-3周':{hidden:true}})
+  ok('兼容 1.2.0 旧隐藏记录且不扩散到下一学期',store.effectiveCourses([c],termKey,19).hiddenCount===1 &&
+    store.effectiveCourses([c],'2026-2027-2',19).hiddenCount===0)
+  wx.removeStorageSync('courseOverrides')
+  const invalid = {...c,id:'legacy1',termKey, name:'周次异常',weeksText:'待定',weeks:['待定']}
+  wx.setStorageSync('customCourses',[invalid])
+  const repair=page('index')
+  repair.applyScheduleData(schedule,'')
+  repair.onShowStats()
+  ok('旧版未知周次记录保留修正入口',repair.data.unresolved.length===1 && repair.data.stats.count===1)
+  repair.onRepairWeeks(event({index:0}))
+  repair.setData({customFormWeeksText:'第４至６周（双周）'})
+  repair.onSaveCustomCourse()
+  ok('旧版错误记录可修正且不重复添加',store.loadCustomCourses(termKey).length===1 && repair._merged.courses[1].weeks.join()==='4,6')
+  const write=wx.setStorageSync
+  wx.setStorageSync=()=>{throw Error('storage full')}
+  ok('存储出错时不会误报成功', !store.saveCustomCourse(c).ok && !store.saveCourseNote(c.name,'x').ok &&
+    !store.saveCourseOverride(original.origSlotKey,{hidden:true}).ok && !sync.saveCloudResult({code:0,data},'full').ok)
+  ok('外观落盘失败时保持原有设置',require('../../miniprogram/utils/theme').saveAppearance({darkMode:'dark'})===null)
+  wx.setStorageSync=write
+  store.saveCourseOverride(original.origSlotKey,{hidden:true})
+  ok('隐藏记录只影响对应学期',store.effectiveCourses([c],termKey,19).hiddenCount===1 &&
+    store.effectiveCourses([c],'2026-2027-2',19).hiddenCount===0)
+  ok('时间轴在结束时移除进行中状态',util.markTime([{startMin:10,endMin:20}],'d','d',20).hasOngoing===false)
+  kit.finish('课程修改、成绩和刷新回归')
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

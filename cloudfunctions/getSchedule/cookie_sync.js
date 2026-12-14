@@ -90,44 +90,52 @@ exports.handle = async function (ev, h) {
 
     var budget = h.createBudget(h.TOTAL_TIMEOUT)
     var isCurrent = e.scope === 'current'
+    var skipGradeDetails = !!e.skipGradeDetails
     var electivesBody = (isCurrent && h.CUR_ELECTIVES_BODY) ? h.CUR_ELECTIVES_BODY : h.ELECTIVES_BODY
     var examsBody = (isCurrent && h.CUR_QUERY_BODY) ? h.CUR_QUERY_BODY : h.QUERY_BODY
 
-    // 选课记录（课表源）：失败 = 整体失败
-    var scheduleRes = await h.postJwJson(h.ENDPOINTS.electives, electivesBody, jar, budget)
-      .then(function (p) { return { items: h.itemsOf(p), err: null } })
-      .catch(function (err) { return { items: null, err: err } })
-    budget.check()
-    if (scheduleRes.err) {
-      throw new Error('选课记录（课表源）抓取失败：' + scheduleRes.err.message)
+    // 四端点直接并发：消除先等 electives 再发其余三请求的额外 RTT
+    var runAll = function () {
+      return Promise.all([
+        h.postJwJson(h.ENDPOINTS.electives, electivesBody, jar, budget)
+          .then(function (p) { return { items: h.itemsOf(p), err: null } })
+          .catch(function (err) { return { items: null, err: err } }),
+        h.postJwJson(h.ENDPOINTS.grades, h.QUERY_BODY, jar, budget)
+          .then(function (p) { return { items: h.itemsOf(p), err: null } })
+          .catch(function (err) { return { items: null, err: err } }),
+        h.postJwJson(h.ENDPOINTS.exams, examsBody, jar, budget)
+          .then(function (p) { return { items: h.itemsOf(p), err: null } })
+          .catch(function (err) { return { items: null, err: err } }),
+        h.fetchTermInfo(jar, budget)
+          .then(function (t) { return { termInfo: t, err: null } })
+          .catch(function () { return { termInfo: null, err: null } }),
+      ])
     }
-    var rawSchedule = scheduleRes.items || []
-
-    // 成绩 / 考试：失败 = degraded；N2154 学期信息失败返回 null，由 build 回落内置常量
-    var pair = await Promise.all([
-      h.postJwJson(h.ENDPOINTS.grades, h.QUERY_BODY, jar, budget)
-        .then(function (p) { return { items: h.itemsOf(p), err: null } })
-        .catch(function (err) { return { items: null, err: err } }),
-      h.postJwJson(h.ENDPOINTS.exams, examsBody, jar, budget)
-        .then(function (p) { return { items: h.itemsOf(p), err: null } })
-        .catch(function (err) { return { items: null, err: err } }),
-      h.fetchTermInfo(jar, budget)
-        .then(function (t) { return { termInfo: t, err: null } })
-        .catch(function (err) { return { termInfo: null, err: err } }),
-    ])
+    var all = (typeof h.timedStep === 'function')
+      ? await h.timedStep(budget, 'fetchAll', runAll)
+      : await runAll()
     budget.check()
-    var rawGrades = pair[0].items
-    var rawExams = pair[1].items
-    var termInfo = pair[2].termInfo
-    if (pair[0].err) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', pair[0].err.message)
-    if (pair[1].err) console.warn('[getSchedule] 考试抓取失败（降级为空）:', pair[1].err.message)
-
-    var degraded = { grades: !!pair[0].err, exams: !!pair[1].err }
-
-    // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；current 模式仅拉本学期）
-    if (Array.isArray(rawGrades) && rawGrades.length > 0 && typeof h.fetchGradeDetails === 'function') {
-      await h.fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
+    if (all[0].err) {
+      throw new Error('选课记录（课表源）抓取失败：' + all[0].err.message)
     }
+    var rawSchedule = all[0].items || []
+    var rawGrades = all[1].items
+    var rawExams = all[2].items
+    var termInfo = all[3].termInfo
+    if (all[1].err) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', all[1].err.message)
+    if (all[2].err) console.warn('[getSchedule] 考试抓取失败（降级为空）:', all[2].err.message)
+
+    var degraded = { grades: !!all[1].err, exams: !!all[2].err }
+
+    // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；skipGradeDetails=true 时移出主路径提速）
+    if (!skipGradeDetails && Array.isArray(rawGrades) && rawGrades.length > 0 && typeof h.fetchGradeDetails === 'function') {
+      var runDetails = function () {
+        return h.fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
+      }
+      if (typeof h.timedStep === 'function') await h.timedStep(budget, 'gradeDetails', runDetails)
+      else await runDetails()
+    }
+    if (typeof h.logTiming === 'function') h.logTiming('syncCookie', budget)
 
     // 构建四类数据（逻辑与 miniprogram/utils/build.js 完全同源）；
     // termInfo 为 N2154 真实学期信息，null 时与改动前行为完全一致（回落内置 SEMESTER）
@@ -150,7 +158,7 @@ exports.handle = async function (ev, h) {
         code: -1,
         msg: '未取到本学期课表数据（选课记录 ' + rawSchedule.length + ' 条，命中本学期 ' + hit + ' 条）；'
           + '教务返回的学年字段取值：' + (xnmcSeen.length ? xnmcSeen.join(' / ') : '（无）')
-          + '；若教务改了学年写法或本学期已变更，请更新 build.js 里的 SEMESTER / CURRENT_TERM 常量',
+          + '；请确认本学期是否已排课，稍后重试',
       }
     }
 

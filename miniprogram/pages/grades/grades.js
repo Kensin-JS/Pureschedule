@@ -105,6 +105,25 @@ function filterCoursesAdvanced(courses, opts) {
   return list
 }
 
+// 使用未舍入的加权分子，给出精确到百分位、向上取整的最低要求。
+function requiredGpa(courses, target, remaining) {
+  if (target === '' || remaining === '') return '输入目标总 GPA 和剩余计绩点学分'
+  var goal = toNum(target), left = toNum(remaining)
+  if (!(goal >= 0 && goal <= 5 && left > 0) || !isFinite(left)) return '目标范围 0–5，剩余学分必须大于 0'
+  var points = 0, credits = 0
+  ;(courses || []).forEach(function (course) {
+    var gp = toNum(course && course.gp), credit = toNum(course && course.credit)
+    if (credit > 0 && isFinite(gp)) {
+      points += gp * credit
+      credits += credit
+    }
+  })
+  var needed = (goal * (credits + left) - points) / left
+  if (needed > 5 + 1e-9) return '目标超出可达范围，剩余全获 5.0 时总 GPA 约为 ' + fmt2((points + left * 5) / (credits + left))
+  if (needed <= 1e-9) return '所需平均绩点为 0.00，仍需满足课程通过要求'
+  return '剩余课程加权平均绩点至少 ' + fmt2(Math.ceil(needed * 100 - 1e-8) / 100)
+}
+
 /** GPA 模拟试算：在已有课程上叠加模拟课程（credit, gp） */
 function computeSimulatedGpa(baseCourses, simItems) {
   var base = weightedGpa(baseCourses || [])
@@ -295,6 +314,10 @@ Page({
     showSimModal: false,
     simItems: [],
     simResult: { origGpa: '—', simGpa: '—', delta: 0, deltaText: '0.00', addedCredit: '0.00', totalCredit: '0.00' },
+    goalMode: false,
+    goalGpa: '',
+    goalCredit: '',
+    goalResult: '',
     simFormName: '',
     simFormCredit: '2',
     simFormScore: '85',
@@ -623,7 +646,23 @@ Page({
     this.setData({ simResult: res })
   },
 
+  onGoalMode: function (e) {
+    this.setData({ goalMode: e.currentTarget.dataset.mode === 'goal' })
+    this.refreshGoal()
+  },
+  onGoalInput: function (e) {
+    var key = e.currentTarget.dataset.field === 'credit' ? 'goalCredit' : 'goalGpa'
+    var patch = {}
+    patch[key] = e.detail.value
+    this.setData(patch)
+    this.refreshGoal()
+  },
+  refreshGoal: function () {
+    this.setData({ goalResult: requiredGpa(this.rawCourses, this.data.goalGpa, this.data.goalCredit) })
+  },
+
   onOpenSimModal: function () {
+    this.refreshGoal()
     this.refreshSimResult()
     this.setData({ showSimModal: true })
   },
@@ -728,6 +767,8 @@ Page({
     var c = (this.data.rows || [])[idx]
     if (!c) return
     this._detailCourse = c
+    this._detailVersion = (this._detailVersion || 0) + 1
+    this.setData({ fetchingDetails: false })
     const value = this.detailValue.bind(this)
     // 开课学院：教学班文本里带学院名时推导，没有就不臆造
     const college = value(c.college || this.collegeFromTeachingClass(c.teachingClass))
@@ -739,8 +780,8 @@ Page({
         if (!d || !d.name) continue
         detailItems.push({
           name: String(d.name),
-          ratio: d.ratio ? String(d.ratio) : '—',
-          score: d.score ? String(d.score) : '—',
+          ratio: d.ratio != null && d.ratio !== '' ? String(d.ratio) : '—',
+          score: d.score != null && d.score !== '' ? String(d.score) : '—',
           isTotal: String(d.name).indexOf('总评') >= 0,
         })
       }
@@ -772,6 +813,7 @@ Page({
   /* 关闭弹层（关闭按钮 / 点击遮罩共用） */
   onHideDetail() {
     this._detailCourse = null
+    this._detailVersion = (this._detailVersion || 0) + 1
     this.setData({ showDetail: false, detail: null, fetchingDetails: false })
   },
 
@@ -786,8 +828,10 @@ Page({
       wx.showToast({ title: '请先选择具体学年学期', icon: 'none' })
       return
     }
+    var version = that._detailVersion
     that.setData({ fetchingDetails: true })
     sync.fetchTermGradeDetailsViaTicket(yearText, term).then(function (r) {
+      if (version !== that._detailVersion) return
       that.setData({ fetchingDetails: false })
       if (r && r.ok) {
         var local = sync.loadLocalData()
@@ -796,16 +840,7 @@ Page({
           that.applyFilter()
         }
         var courses = Array.isArray(r.courses) ? r.courses : []
-        var matched = null
-        var i
-        for (i = 0; i < courses.length; i++) {
-          var fc = courses[i]
-          if (!fc) continue
-          if ((cur.courseCode && fc.courseCode === cur.courseCode) || fc.courseName === cur.courseName) {
-            matched = fc
-            break
-          }
-        }
+        var matched = sync.matchDetailCourse(cur, courses, that.rawCourses)
         var nextItems = []
         if (matched && Array.isArray(matched.details)) {
           for (var di = 0; di < matched.details.length; di++) {
@@ -813,8 +848,8 @@ Page({
             if (!d || !d.name) continue
             nextItems.push({
               name: String(d.name),
-              ratio: d.ratio ? String(d.ratio) : '—',
-              score: d.score ? String(d.score) : '—',
+              ratio: d.ratio != null && d.ratio !== '' ? String(d.ratio) : '—',
+              score: d.score != null && d.score !== '' ? String(d.score) : '—',
               isTotal: String(d.name).indexOf('总评') >= 0,
             })
           }
@@ -847,6 +882,7 @@ Page({
       }
       wx.showToast({ title: (r && r.msg) || '获取明细失败', icon: 'none' })
     }).catch(function () {
+      if (version !== that._detailVersion) return
       that.setData({ fetchingDetails: false })
       wx.showToast({ title: '获取明细失败，请重试', icon: 'none' })
     })
@@ -873,5 +909,6 @@ module.exports = {
   computeGpaSummary: computeGpaSummary,
   weightedGpa: weightedGpa,
   computeSimulatedGpa: computeSimulatedGpa,
+  requiredGpa: requiredGpa,
   buildTrendPoints: buildTrendPoints,
 }

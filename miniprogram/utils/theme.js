@@ -191,6 +191,7 @@ var DEFAULT_APPEARANCE = {
   emptyDayEncouragement: true,
   wallpaperTop: 24,
   wallpaperBottom: 12,
+  wallpaperSide: 3,
   wallpaperFont: 100,
   darkMode: 'light',
 }
@@ -546,6 +547,7 @@ function normalizeAppearance(raw) {
   base.emptyDayEncouragement = raw.emptyDayEncouragement !== false
   base.wallpaperTop = clampInt(raw.wallpaperTop, 10, 38, DEFAULT_APPEARANCE.wallpaperTop)
   base.wallpaperBottom = clampInt(raw.wallpaperBottom, 0, 25, DEFAULT_APPEARANCE.wallpaperBottom)
+  base.wallpaperSide = clampInt(raw.wallpaperSide, 0, 15, DEFAULT_APPEARANCE.wallpaperSide)
   base.wallpaperFont = clampInt(raw.wallpaperFont, 70, 135, DEFAULT_APPEARANCE.wallpaperFont)
   base.weekAnim = (raw.weekAnim === 'off' || raw.weekAnim === 'light' || raw.weekAnim === 'vivid')
     ? raw.weekAnim

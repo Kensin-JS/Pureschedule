@@ -149,6 +149,8 @@ function drawCourseText(ctx, item, x, y, w, h, nameSize, showTeacher) {
   if (item.cardTime && room >= subH + nameH) {
     ctx.font = 'bold ' + sub + 'px sans-serif'
     ctx.textAlign = 'center'
+    var timeWidth = ctx.measureText(item.cardTime).width
+    if (timeWidth > width) ctx.font = 'bold ' + Math.max(10, Math.floor(sub * width / timeWidth)) + 'px sans-serif'
     ctx.fillText(item.cardTime, x + w / 2, textY + subH / 2)
     textY += subH
     room -= subH
@@ -217,6 +219,7 @@ Page({
     cardOpacity: 92,
     topOffset: 24,
     bottomOffset: 12,
+    sideOffset: 3,
     fontScale: 100,
     expanded: false,
     lockDate: '',
@@ -248,6 +251,7 @@ Page({
     this.setData({
       topOffset: ap.wallpaperTop,
       bottomOffset: ap.wallpaperBottom,
+      sideOffset: ap.wallpaperSide,
       fontScale: ap.wallpaperFont,
       lockDate: (date.getMonth() + 1) + '月' + date.getDate() + '日 星期' + WEEKDAY_HEAD[(date.getDay() + 6) % 7],
       previewW: initSize.previewW,
@@ -705,6 +709,7 @@ Page({
     if (!isFinite(val)) return
     if (key === 'topOffset') val = Math.max(10, Math.min(38, val))
     else if (key === 'bottomOffset') val = Math.max(0, Math.min(25, val))
+    else if (key === 'sideOffset') val = Math.max(0, Math.min(15, val))
     else if (key === 'fontScale') val = Math.max(70, Math.min(135, val))
     else return
     if (this.data[key] === val) return
@@ -719,6 +724,7 @@ Page({
     theme.saveAppearance({
       wallpaperTop: this.data.topOffset,
       wallpaperBottom: this.data.bottomOffset,
+      wallpaperSide: this.data.sideOffset,
       wallpaperFont: this.data.fontScale,
     })
   },
@@ -916,7 +922,8 @@ Page({
   drawScheduleContent: function (ctx, cw, ch) {
     var isDark = !!this.data.isLightText
     var isFullGlass = this.data.glassMode === 'full'
-    var headerX = 28
+    // 两侧使用相同的屏宽百分比，表头、底板和网格一起收窄。
+    var headerX = Math.max(2, Math.round(cw * this.data.sideOffset / 100))
     var headerY = Math.round(ch * (this.data.topOffset / 100))
     var headerW = cw - headerX * 2
     var padX = headerX + 20

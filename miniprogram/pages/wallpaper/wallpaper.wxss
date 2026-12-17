@@ -236,19 +236,6 @@
   color: var(--theme-text, #1A1F29);
 }
 
-.wp-info-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10rpx 0;
-}
-
-.wp-info-val {
-  font-size: 24rpx;
-  color: var(--theme-text-sub, #5B6678);
-}
-
 .wp-pill-row {
   display: flex;
   flex-direction: row;
@@ -317,8 +304,9 @@
   margin: 0 28rpx;
 }
 .wp-value {
-  width: 78rpx;
+  width: 88rpx;
   font-size: 25rpx;
+  white-space: nowrap;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;

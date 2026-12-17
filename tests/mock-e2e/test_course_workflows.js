@@ -135,15 +135,25 @@ function checkWallpaperAndEmptyDay() {
     size(second)<size(first) && second.every(t=>t.y<1800*0.79) &&
     first.find(t=>t.text==='10').y > second.find(t=>t.text==='10').y)
   ok('拖动时不频繁写设置', theme.getAppearance().wallpaperFont===100)
+  const right = second.find(t=>t.text==='日').x
+  const left = second.find(t=>t.text==='一').x
+  wall.onLayoutChanging(change('sideOffset',10))
+  const narrow = render(true)
+  const rightDiff = right - narrow.find(t=>t.text==='日').x
+  const leftDiff = narrow.find(t=>t.text==='一').x - left
+  ok('左右留白同时收窄网格且保持居中', rightDiff>0 && Math.abs(leftDiff-rightDiff)<0.01)
+  ok('侧边留白不改变上下留白，预览与导出保持一致',narrow.find(t=>t.text==='10').y===second.find(t=>t.text==='10').y &&
+    JSON.stringify(narrow)===JSON.stringify(render(false)))
   wall.onLayoutChange(change('topOffset',20))
   theme.invalidateAppearanceCache()
   const ap = theme.getAppearance()
-  ok('松手后持久化三项壁纸选项',ap.wallpaperTop===20 && ap.wallpaperBottom===21 && ap.wallpaperFont===80)
-  for (const [key,val] of [['fontScale',220],['topOffset',50],['bottomOffset',80]]) wall.onLayoutChanging(change(key,val))
-  ok('七列壁纸最大留白及大字号下仍有完整的十节网格', wall.data.fontScale===135 && wall.data.bottomOffset===25 &&
-    wall.data.topOffset===38 && render(true,1080,1800).filter(t=>/^([1-9]|10)$/.test(t.text) && t.x<90).length===10)
+  ok('松手后持久化四项壁纸选项',ap.wallpaperSide===10 && ap.wallpaperTop===20 && ap.wallpaperBottom===21 && ap.wallpaperFont===80)
+  for (const [key,val] of [['fontScale',220],['topOffset',50],['bottomOffset',80],['sideOffset',60]]) wall.onLayoutChanging(change(key,val))
+  ok('七列壁纸最大留白及大字号下仍有完整的十节网格', wall.data.fontScale===135 && wall.data.sideOffset===15 && wall.data.bottomOffset===25 &&
+    wall.data.topOffset===38 && render(true,1080,1800).filter(t=>/^([1-9]|10)$/.test(t.text) && t.x<220).length===10)
   wall.onLayoutChanging(change('bottomOffset',0))
-  ok('允许关闭底部留白',wall.data.bottomOffset===0)
+  wall.onLayoutChanging(change('sideOffset',0))
+  ok('允许关闭底部和左右留白',wall.data.bottomOffset===0 && wall.data.sideOffset===0)
   const today = page('today')
   today.startMinuteTimer=()=>{}
   today.onLoad({})
@@ -165,7 +175,7 @@ function checkWallpaperAndEmptyDay() {
   settings.onToggleEncouragement({detail:{value:true}})
   today.onShow()
   ok('重新启用后恢复当日文案',today.data.emptyDayEncouragement && today.data.emptyDayLine===line)
-  theme.saveAppearance({wallpaperFont:100,wallpaperTop:24,wallpaperBottom:12})
+  theme.saveAppearance({wallpaperFont:100,wallpaperTop:24,wallpaperSide:3,wallpaperBottom:12})
 }
 
 async function run() {

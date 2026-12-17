@@ -31,7 +31,7 @@
           <view class="wp-lock-bar"></view>
         </view>
       </view>
-      <view class="wp-zoom-label">{{expanded ? '轻点收起' : '轻点放大预览'}}</view>
+      <view class="wp-zoom-label">{{expanded ? '轻点收起' : '轻点放大预览'}} · {{canvasW}} × {{canvasH}} px</view>
     </view>
 
     <!-- 2. 底部调节面板 -->
@@ -113,9 +113,10 @@
           <slider class="wp-range" data-key="bottomOffset" min="0" max="25" step="1" value="{{bottomOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onLayoutChanging" bindchange="onLayoutChange" />
           <text class="wp-value">{{bottomOffset}}%</text>
         </view>
-        <view class="wp-info-row">
-          <text class="wp-ctrl-label">壁纸尺寸</text>
-          <text class="wp-info-val">{{canvasW}} × {{canvasH}} px</text>
+        <view class="wp-adjust">
+          <text class="wp-ctrl-label">左右留白</text>
+          <slider class="wp-range" data-key="sideOffset" min="0" max="15" step="1" value="{{sideOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onLayoutChanging" bindchange="onLayoutChange" />
+          <text class="wp-value">各{{sideOffset}}%</text>
         </view>
         <view class="wp-ctrl-row">
           <view class="wp-ctrl-label">预览时钟、手电筒和相机</view>

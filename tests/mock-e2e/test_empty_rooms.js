@@ -122,6 +122,17 @@ async function run() {
     pageSize: 50,
   })
   const qLog = axiosStub.__reqLog.slice(mark)
+  const overlap = require('./lib/overlap').overlap
+  kit.ok('空教室参数齐全时列表和下拉菜单并发请求',
+    await overlap(axiosStub, 'cdjy_cxCdjyIndex', 'cdjy_cxKxcdlb', () => cf.main({
+      action: 'queryRooms', sessionTicket: ticket, weeks: [1], days: [2], sections: [3],
+      xnm: '2025', xqm: '12', xqh_id: '1', needMeta: true,
+    })))
+  const beforeDefaults = axiosStub.__reqLog.length
+  const auto = await cf.main({ action: 'queryRooms', sessionTicket: ticket, needMeta: true, weeks: [1], days: [2], sections: [3] })
+  const autoPost = axiosStub.__reqLog.slice(beforeDefaults).find(e => e.url.includes('cdjy_cxKxcdlb'))
+  kit.ok('缺参数时仍读取教务菜单的默认学年学期', auto.code === 0 && autoPost &&
+    autoPost.body.includes('xnm=2025') && autoPost.body.includes('xqm=12'))
   const postEntry = qLog.find(function (e) { return e.url.indexOf('/cdjy/cdjy_cxKxcdlb.html') >= 0 })
   kit.ok('E4.1 queryRooms code===0 且返回 2 条第 1 页数据',
     q1.code === 0 && q1.data && q1.data.rooms.length === 2 && q1.data.totalCount === 3 && q1.data.totalPage === 2,

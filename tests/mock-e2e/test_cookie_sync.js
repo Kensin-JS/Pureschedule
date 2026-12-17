@@ -106,6 +106,15 @@ async function run() {
     !!(res.data.schedule && res.data.schedule.semester && res.data.schedule.semester.source === 'N2154'),
     '实际=' + (res.data.schedule && res.data.schedule.semester ? res.data.schedule.semester.source : 'n/a'))
 
+  const overlap = require('./lib/overlap').overlap
+  kit.ok('Cookie 导入不等待考试列表就能开始成绩明细请求',
+    await overlap(axiosStub, 'kscx_cxXsksxxIndex', 'cjcx_cxCjxqGjh', () =>
+      cf.main({ action: 'syncCookie', cookie: VALID_COOKIE })))
+  const beforeSkip = axiosStub.__reqLog.length
+  const skip = await cf.main({ action: 'syncCookie', cookie: VALID_COOKIE, scope: 'current', skipGradeDetails: true })
+  kit.ok('Cookie 导入支持当前学期快速同步并跳过明细',
+    skip.code === 0 && !axiosStub.__reqLog.slice(beforeSkip).some(e => e.url.includes('cjcx_cxCjxqGjh')))
+
   // ───────── 场景 2：成绩端点失败 → degraded.grades=true ─────────
   resetEnv()
   process.env.KB_MOCK_FAULT = 'grades'

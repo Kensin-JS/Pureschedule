@@ -5,7 +5,7 @@
  * 而小程序 wx.request 会带上 servicewechat.com 的 Referer，被网关 404 拦截；数据端点同样要求
  * Referer 为 https://wfw.gdou.edu.cn/，否则 403。所以登录与抓取都必须在服务端完成。
  *
- * 链路（实证见 HANDOVER.md / utils/cas.js / utils/jwdata.js）：
+ * 链路：
  *   1) GET  https://wfw.gdou.edu.cn/authserver/login?type=userNameLogin
  *          解析 pwdEncryptSalt（只有 id 没有 name，16 位随机）、execution（e1s1）、lt（空）
  *   2) 密码加密：AES-CBC-PKCS7，明文 = 64 位随机前缀 + 密码，key = pwdEncryptSalt，
@@ -30,7 +30,14 @@
  */
 'use strict'
 
-const crypto = require('crypto')
+const { AES_CHARS, randomString, aesEncrypt, encryptPassword, parseLoginFields, extractLoginError, looksLikeLoginForm } = require('./cas')
+const { splitSetCookieLine, createJar } = require('./cookies')
+const {
+  parseGradeDetailHtml, parseJsonBody, itemsOf, normalizeStartDate,
+  calcBitmask, parseSelectOptions, extractSelectKeys, parseRoomMetaHtml,
+  buildRoomsPayload, parseCreditProgressHtml, parseAcademicPlanJson,
+} = require('./parsers')
+const { createFetcher } = require('./fetch')
 const http = require('http')
 const https = require('https')
 const axios = require('axios')
@@ -75,15 +82,6 @@ function releaseKeepAliveAgents() {
     try { _httpsAgent.destroy() } catch (e) { /* ignore */ }
     _httpsAgent = null
   }
-}
-
-// 云端默认用内置解析器，避免 Node 16 加载不兼容的可选依赖。
-// 仅在明确启用时尝试 cheerio，离线套件会对照验证两条解析路径。
-let cheerio = null
-try {
-  if (process.env.KB_USE_CHEERIO === '1') cheerio = require('cheerio')
-} catch (e) {
-  console.warn('[getSchedule] cheerio 不可用，降级为正则解析')
 }
 
 // 云函数运行时若还是老 Node（<10），全局 URL 不存在，退回 require('url').URL
@@ -209,247 +207,6 @@ function logTiming(action, budget) {
   if (!budget || typeof budget.timingText !== 'function') return
   const parts = budget.timingText()
   console.log('[getSchedule][timing] action=' + action + ' total=' + budget.elapsed() + 'ms' + (parts ? ' ' + parts : ''))
-}
-
-// 与 miniprogram/utils/aes.js 的 AES_CHARS 完全一致（去掉了 0/o/1/i/l 等易混字符）
-const AES_CHARS = 'ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678'
-
-// ────────────────────────────── AES 密码加密 ──────────────────────────────
-
-/** 生成指定长度的随机串（字符集同前端 aes.js；用 crypto.randomBytes 而非 Math.random） */
-function randomString(length) {
-  const len = length || 16
-  const bytes = crypto.randomBytes(len)
-  let out = ''
-  for (let i = 0; i < len; i++) out += AES_CHARS[bytes[i] % AES_CHARS.length]
-  return out
-}
-
-/**
- * AES-CBC-PKCS7 加密 → base64。
- * 与 CryptoJS（miniprogram/utils/aes.js 的 getAesString）逐字节等价：
- *   key = Utf8(keyStr) 的字节数决定算法（16→AES-128 / 24→AES-192 / 32→AES-256），iv 必须 16 字节。
- */
-function aesEncrypt(plainText, keyStr, ivStr) {
-  const key = Buffer.from(String(keyStr), 'utf8')
-  const iv = Buffer.from(String(ivStr), 'utf8')
-  if (!key.length) throw new Error('密码加密盐为空，无法加密密码')
-  if (iv.length !== 16) throw new Error('AES IV 长度异常(' + iv.length + ')，无法加密密码')
-  let alg
-  if (key.length === 16) alg = 'aes-128-cbc'
-  else if (key.length === 24) alg = 'aes-192-cbc'
-  else if (key.length === 32) alg = 'aes-256-cbc'
-  else throw new Error('密码加密盐长度异常(' + key.length + ')，无法加密密码')
-  const cipher = crypto.createCipheriv(alg, key, iv)
-  cipher.setAutoPadding(true) // PKCS7
-  return Buffer.concat([cipher.update(Buffer.from(String(plainText), 'utf8')), cipher.final()])
-    .toString('base64')
-}
-
-/** 等价于前端 aes.encryptPassword：64 位随机前缀 + 密码，key=salt，iv=16 位随机 */
-function encryptPassword(password, salt) {
-  if (!salt) throw new Error('登录页缺少密码加密盐 pwdEncryptSalt，无法加密密码')
-  return aesEncrypt(randomString(64) + String(password), salt, randomString(16))
-}
-
-// ────────────────────────────── 登录页解析 ──────────────────────────────
-
-/**
- * 解析 CAS 登录页隐藏域。注意 pwdEncryptSalt 只有 id 没有 name（每次随机 16 位），
- * 所以先按 id 取，取不到再走正则兜底（属性顺序两种写法都兼容）。
- */
-function parseLoginFields(html) {
-  const src = String(html || '')
-  const out = { salt: '', execution: '', lt: '' }
-  if (cheerio) {
-    try {
-      const $ = cheerio.load(src)
-      out.salt = String($('input#pwdEncryptSalt').attr('value')
-        || $('input[name="pwdEncryptSalt"]').attr('value') || '').trim()
-      out.execution = String($('input[name="execution"]').attr('value') || '').trim()
-      out.lt = String($('input[name="lt"]').attr('value') || '').trim()
-    } catch (e) { /* cheerio 解析失败时全部走下面的正则 */ }
-  }
-  if (!out.salt) {
-    const m = /id=["']pwdEncryptSalt["'][^>]*value=["']([^"']*)["']/i.exec(src)
-      || /value=["']([^"']*)["'][^>]*id=["']pwdEncryptSalt["']/i.exec(src)
-    if (m) out.salt = m[1]
-  }
-  if (!out.execution) {
-    const m = /name=["']execution["'][^>]*value=["']([^"']*)["']/i.exec(src)
-      || /value=["']([^"']*)["'][^>]*name=["']execution["']/i.exec(src)
-    if (m) out.execution = m[1]
-  }
-  if (!out.lt) {
-    const m = /name=["']lt["'][^>]*value=["']([^"']*)["']/i.exec(src)
-      || /value=["']([^"']*)["'][^>]*name=["']lt["']/i.exec(src)
-    if (m) out.lt = m[1]
-  }
-  return out
-}
-
-/**
- * 从失败页里抠出 CAS 的错误提示。
- * 真报错容器是 <div id="formErrorTip"><span id="showErrorTip">…；页面上常驻的
- * 「验证码登录」链接（#phoneLoginSpan > #dynamicLogin_a）不是报错，绝不能用整页文本或宽泛选择器，
- * 否则任何登录失败都会被误报成「验证码登录」。
- */
-function extractLoginError(html) {
-  const src = String(html || '')
-  if (!src) return ''
-  let text = ''
-  if (cheerio) {
-    try {
-      const $ = cheerio.load(src)
-      const tips = ['#showErrorTip', '#showWarnTip', '#formErrorTip', '#msg', '.auth_error']
-      for (let i = 0; i < tips.length; i++) {
-        const t = String($(tips[i]).first().text() || '').replace(/\s+/g, ' ').trim()
-        if (t) { text = t; break }
-      }
-    } catch (e) { /* 走正则 */ }
-  }
-  text = String(text || '').replace(/\s+/g, ' ').trim()
-  if (text) return text
-  const m = /(用户名或者密码有误|用户名或密码错误|账号或密码错误|密码错误|密码已过期|密码错误次数过多|账号已被锁定|账号不存在)/.exec(src)
-  return m ? m[1] : ''
-}
-
-/** 判定是不是「还在登录表单页」（有 salt 且有 password 输入框） */
-function looksLikeLoginForm(html) {
-  const src = String(html || '')
-  return /pwdEncryptSalt/.test(src) && /name=["']?password/i.test(src)
-}
-
-// ────────────────────────────── cookie 罐 ──────────────────────────────
-
-// RFC 6265 cookie-token 字符集：必须含 '.'，否则 ADCCookie-47873-sg_210.38.137.108
-// 这类带 IP 点号的名字在「逗号后紧跟 token=」的切分处会被漏掉，整条被吞进上一条的 value。
-// 只认「逗号后紧跟合法 cookie-pair 起点（token + '='）」的逗号，避开 Expires=Wed, 21 Oct ... 里的逗号。
-const SET_COOKIE_SPLIT_RE = /,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=)/
-
-/** 把一条（可能被运行时用逗号合并的）Set-Cookie 拆成若干 cookie-pair 片段 */
-function splitSetCookieLine(line) {
-  const s = String(line == null ? '' : line)
-  if (!s) return []
-  return s.split(SET_COOKIE_SPLIT_RE)
-}
-
-/** 规范化 Cookie Path（RFC 6265）：缺省 '/'，非根路径去末尾 '/' */
-function normalizeCookiePath(p) {
-  let s = String(p == null ? '' : p).trim()
-  if (!s) return '/'
-  if (s.charAt(0) !== '/') s = '/' + s
-  if (s.length > 1 && s.charAt(s.length - 1) === '/') {
-    s = s.replace(/\/+$/, '') || '/'
-  }
-  return s
-}
-
-/** RFC 6265 §5.1.4 路径匹配 */
-function pathMatches(reqPath, cookiePath) {
-  const cp = normalizeCookiePath(cookiePath)
-  if (cp === '/') return true
-  const rp = String(reqPath || '/')
-  return rp === cp || rp.indexOf(cp + '/') === 0
-}
-
-/** 从 URL 提取 pathname（异常回退 '/'） */
-function pathnameOf(reqUrl) {
-  if (!reqUrl) return '/'
-  try { return new URL_CTOR(reqUrl).pathname || '/' } catch (e) { return '/' }
-}
-
-/** RFC 6265 Path 隔离的 cookie 罐：按 (path, name) 存储，发请求时按目标 URL 路径匹配 */
-function createJar() {
-  const store = Object.create(null)
-  function allEntries() {
-    return Object.keys(store).map(function (k) { return store[k] }).filter(function(e) { return !e.expiresAt || e.expiresAt > Date.now() })
-  }
-  function matchedEntries(reqUrl) {
-    const entries = allEntries().filter(function(e) { return !e.expiresAt || e.expiresAt > Date.now() })
-    if (!reqUrl) return entries
-    const reqPath = pathnameOf(reqUrl)
-    const matched = entries.filter(function (e) { const u = new URL(reqUrl); return (!e.domain || u.hostname === e.domain || (!e.hostOnly && u.hostname.endsWith('.' + e.domain))) && (!e.secure || u.protocol === 'https:') && pathMatches(reqPath, e.path) })
-    matched.sort(function (a, b) { return b.path.length - a.path.length })
-    return matched
-  }
-  return {
-    update: function (setCookie, sourceUrl) {
-      const changed = []
-      if (!setCookie) return changed
-      const raw = Array.isArray(setCookie) ? setCookie : [setCookie]
-      raw.forEach(function (v) {
-        if (!v) return
-        splitSetCookieLine(String(v)).forEach(function (line) {
-          // 先按第一个 ';' 截出 name=value 段，剩余属性段解析 Path
-          const s = String(line).replace(/^[\s,]+/, '').trim()
-          const semi = s.indexOf(';')
-          const pair = semi >= 0 ? s.slice(0, semi) : s
-          const attrs = semi >= 0 ? s.slice(semi) : ''
-          const eq = pair.indexOf('=')
-          if (eq <= 0) return
-          const name = pair.slice(0, eq).trim()
-          if (!name) return
-          // value 允许为空串（"urlss_jw=; Path=/")：存 ''，has() 仍因空值返回 false，但 names() 会列出
-          const value = pair.slice(eq + 1).trim()
-          const pm = /;\s*path\s*=\s*([^;]+)/i.exec(attrs)
-          const cookiePath = normalizeCookiePath(pm ? pm[1] : '/')
-          const dm = /;\s*domain\s*=\s*([^;]+)/i.exec(attrs)
-          const origin = sourceUrl ? new URL(sourceUrl) : null
-          const domain = dm ? dm[1].trim().replace(/^\./, '').toLowerCase() : (origin ? origin.hostname : '')
-          if (dm && origin && origin.hostname !== domain && !origin.hostname.endsWith('.' + domain)) return
-          const secure = /;\s*secure(?:;|$)/i.test(attrs)
-          const key = domain + '\0' + cookiePath + '\0' + name
-          if (/;\s*max-age\s*=\s*-?0(?:;|$)/i.test(attrs) || /;\s*max-age\s*=\s*-\d+/i.test(attrs)) { delete store[key]; return }
-          const age = /;\s*max-age\s*=\s*(-?\d+)/i.exec(attrs)
-          const exp = /;\s*expires\s*=\s*([^;]+)/i.exec(attrs)
-          const expiresAt = age ? Date.now() + Number(age[1]) * 1000 : (exp ? Date.parse(exp[1]) : 0)
-          if (expiresAt && expiresAt <= Date.now()) { delete store[key]; return }
-          const prev = store[key]
-          store[key] = { name: name, value: value, path: cookiePath, domain: domain, hostOnly: !dm, secure: secure, expiresAt: expiresAt }
-          if (!prev || prev.value !== value) {
-            if (changed.indexOf(name) < 0) changed.push(name)
-          }
-        })
-      })
-      return changed
-    },
-    header: function (reqUrl) {
-      return matchedEntries(reqUrl).map(function (e) { return e.name + '=' + e.value }).join('; ')
-    },
-    has: function (name) {
-      return allEntries().some(function (e) { return e.name === name && String(e.value) !== '' })
-    },
-    names: function () {
-      const seen = []
-      allEntries().forEach(function (e) {
-        if (seen.indexOf(e.name) < 0) seen.push(e.name)
-      })
-      return seen
-    },
-    namesFor: function (reqUrl) {
-      const seen = []
-      matchedEntries(reqUrl).forEach(function (e) {
-        if (seen.indexOf(e.name) < 0) seen.push(e.name)
-      })
-      return seen
-    },
-    metaFor: function (reqUrl) {
-      return matchedEntries(reqUrl).map(function (e) {
-        return { name: e.name, len: String(e.value == null ? '' : e.value).length, path: e.path }
-      })
-    },
-    toObject: function () {
-      const o = {}
-      allEntries().forEach(function (e) { o[e.name] = e.value })
-      return o
-    },
-    toEntries: function () {
-      return allEntries().map(function (e) {
-        return Object.assign({}, e)
-      })
-    },
-  }
 }
 
 // ────────────────────────────── HTTP 基础 ──────────────────────────────
@@ -696,49 +453,6 @@ async function postJwJson(url, body, jar, budget) {
   return payload
 }
 
-/**
- * 解析正方教务成绩明细 HTML（cjcx_cxCjxqGjh.html）。
- * 典型三列表格：成绩分项 | 成绩分项比例 | 成绩（如 【平时】| 50% | 85）。
- * 仅提取白名单字符串字段 { name, ratio, score }，绝不携带隐私。
- */
-function parseGradeDetailHtml(html) {
-  const src = String(html || '')
-  if (!src) return []
-  const out = []
-  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi
-  let trM
-  while ((trM = trRe.exec(src)) !== null) {
-    const rowHtml = trM[1]
-    if (/<th\b/i.test(rowHtml)) continue
-    const cells = []
-    const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi
-    let tdM
-    while ((tdM = tdRe.exec(rowHtml)) !== null) {
-      const text = tdM[1]
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/\s+/g, ' ')
-        .trim()
-      cells.push(text)
-    }
-    if (cells.length < 2) continue
-    const rawName = cells[0].replace(/^【+|】+$/g, '').trim()
-    if (!rawName || rawName === '成绩分项') continue
-    let ratio = ''
-    let score = ''
-    if (cells.length >= 3) {
-      ratio = cells[1]
-      score = cells[2]
-    } else {
-      score = cells[1]
-    }
-    if (!score && !ratio) continue
-    out.push({ name: rawName, ratio: ratio, score: score })
-  }
-  return out
-}
-
 const TERM_XQM_MAP = { '1': '3', '2': '12', '3': '16' }
 
 /**
@@ -821,41 +535,6 @@ async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
   const workers = []
   for (let i = 0; i < concurrency; i++) workers.push(worker())
   await Promise.all(workers)
-}
-
-/** 宽容 JSON 解析：去 BOM、剥前后杂字符（个别网关会包一层） */
-function parseJsonBody(text) {
-  const s = String(text || '').replace(/^\uFEFF/, '').trim()
-  if (!s) return null
-  try { return JSON.parse(s) } catch (e) { /* 继续兜底 */ }
-  if (/<(?:!doctype|html|script|body|head)\b/i.test(s)) return null
-  const i = s.indexOf('{')
-  const j = s.lastIndexOf('}')
-  if (i >= 0 && j > i) { try { return JSON.parse(s.slice(i, j + 1)) } catch (e) { /* 继续 */ } }
-  const a = s.indexOf('[')
-  const b = s.lastIndexOf(']')
-  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)) } catch (e) { /* 放弃 */ } }
-  return null
-}
-
-/** 兼容裸数组 / {items:[...]} 两种响应壳 */
-function itemsOf(payload) {
-  if (Array.isArray(payload)) return payload
-  if (payload && Array.isArray(payload.items)) return payload.items
-  return []
-}
-
-/** 各种日期写法（2026/8/31、2026-8-31、2026.8.31、2026年8月31日、"1(2026-08-31至…)"）
- *  → 严格 YYYY-MM-DD；无法识别返回 null（与 miniprogram/utils/jwdata.js 的 normalizeStartDate 一致）。 */
-function normalizeStartDate(value) {
-  const m = String(value || '').match(/(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})/)
-  if (!m) return null
-  // 月/日越界校验：否则 "2026-13-45" 能通过后面的格式校验，下游 new Date() 得到 Invalid Date
-  const month = parseInt(m[2], 10)
-  const day = parseInt(m[3], 10)
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null
-  const p = function (n) { return (n.length < 2 ? '0' : '') + n }
-  return m[1] + '-' + p(m[2]) + '-' + p(m[3])
 }
 
 /**
@@ -1955,153 +1634,10 @@ async function withSilentRenewal(jar, budget, fn, isExpiredFn) {
   return r.value
 }
 
-/**
- * 抓取四端点（成绩/考试/选课记录 + N2154 学期信息）并构建四类数据
- * （exports.main 与 mfaLogin 共用，不复制两份）。
- * opts.skipGradeDetails=true 时跳过同步抓成绩分项明细，由前端按需补拉；
- * opts.parallelAll=true 时将选课记录与成绩/考试/N2154 四路同时并发。
- * 课表源失败算整体失败；成绩/考试失败降级为 null 并标记 degraded；
- * N2154 失败回落内置 SEMESTER 常量，不影响整体成功。
- * 返回成功体，或课表为空的 { code:-1, msg }。
- */
-async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
-  const isCurrent = !!(opts && opts.scope === 'current')
-  const skipGradeDetails = !!(opts && opts.skipGradeDetails)
-  const parallelAll = !!(opts && opts.parallelAll && !schedulePayload)
-  const electivesBody = isCurrent ? currentQueryBody(true) : ELECTIVES_BODY
-  const examsBody = isCurrent ? currentQueryBody(false) : QUERY_BODY
-
-  let rawSchedule = []
-  let rawGrades = null
-  let rawExams = null
-  let termInfo = null
-  let gradesErr = null
-  let examsErr = null
-  // Grade details start as soon as the grade list arrives, while exams and term metadata continue.
-  async function fetchGrades() {
-    const payload = await postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
-    const items = itemsOf(payload)
-    if (!skipGradeDetails && items.length) {
-      await timedStep(budget, 'gradeDetails', function () {
-        return fetchGradeDetails(items, jar, budget, isCurrent ? { currentOnly: true } : null)
-      })
-    }
-    return { items: items, err: null }
-  }
-
-  if (parallelAll) {
-    const all = await timedStep(budget, 'fetchAll', function () {
-      return Promise.all([
-        postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
-          .catch(function (e) { return { items: null, err: e } }),
-        fetchGrades()
-          .catch(function (e) { return { items: null, err: e } }),
-        postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
-          .catch(function (e) { return { items: null, err: e } }),
-        fetchTermInfo(jar, budget)
-          .then(function (t) { return { termInfo: t, err: null } })
-          .catch(function () { return { termInfo: null, err: null } }),
-      ])
-    })
-    budget.check()
-    if (all[0].err) {
-      throw all[0].err
-    }
-    rawSchedule = all[0].items || []
-    rawGrades = all[1].items
-    gradesErr = all[1].err
-    rawExams = all[2].items
-    examsErr = all[2].err
-    termInfo = all[3].termInfo
-  } else {
-    // 选课记录（课表源）：失败 = 整体失败
-    // schedulePayload 是登录探针已取到的选课记录，复用可避免重复打一次端点
-    const scheduleRes = schedulePayload
-      ? { items: itemsOf(schedulePayload), err: null }
-      : await timedStep(budget, 'fetchElectives', function () {
-        return postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
-          .catch(function (e) { return { items: null, err: e } })
-      })
-    budget.check()
-    if (scheduleRes.err) {
-      throw new Error('选课记录（课表源）抓取失败：' + scheduleRes.err.message)
-    }
-    rawSchedule = scheduleRes.items || []
-
-    const pair = await timedStep(budget, 'fetchParallel', function () {
-      return Promise.all([
-        fetchGrades()
-          .catch(function (e) { return { items: null, err: e } }),
-        postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
-          .catch(function (e) { return { items: null, err: e } }),
-        // N2154 学期信息：与成绩/考试并行发起（不增加总时长）；失败返回 null，由 build.js 回落内置常量
-        fetchTermInfo(jar, budget)
-          .then(function (t) { return { termInfo: t, err: null } })
-          .catch(function () { return { termInfo: null, err: null } }),
-      ])
-    })
-    budget.check()
-    rawGrades = pair[0].items
-    gradesErr = pair[0].err
-    rawExams = pair[1].items
-    examsErr = pair[1].err
-    termInfo = pair[2].termInfo
-  }
-  if (gradesErr) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', gradesErr.message)
-  if (examsErr) console.warn('[getSchedule] 考试抓取失败（降级为空）:', examsErr.message)
-
-  const degraded = { grades: !!gradesErr, exams: !!examsErr }
-
-  // 真实学期起始日/总周数（N2154）覆盖内置 SEMESTER 常量；termInfo=null 时 build 内部回落内置
-  const built = build.buildAll(rawSchedule, rawGrades, rawExams, termInfo)
-
-  // 课表为空基本等于「学期常量没更新 / 教务改了学年写法 / 登录态其实无效」
-  if (!built.schedule || !Array.isArray(built.schedule.courses) || built.schedule.courses.length === 0) {
-    const xnmcSeen = []
-    for (let i = 0; i < rawSchedule.length && xnmcSeen.length < 5; i++) {
-      const v = rawSchedule[i] && rawSchedule[i].xnmc
-      if (v === undefined || v === null) continue
-      const s = String(v).trim()
-      if (!s || xnmcSeen.indexOf(s) !== -1) continue
-      xnmcSeen.push(s)
-    }
-    const hit = (typeof build.isCurrentTerm === 'function')
-      ? rawSchedule.filter(function (it) { return build.isCurrentTerm(it) }).length
-      : 0
-    return {
-      code: -1,
-      msg: '未取到本学期课表数据（选课记录 ' + rawSchedule.length + ' 条，命中本学期 ' + hit + ' 条）；'
-        + '教务返回的学年字段取值：' + (xnmcSeen.length ? xnmcSeen.join(' / ') : '（无）')
-        + '；请确认本学期是否已排课，稍后重试',
-    }
-  }
-
-  console.log('[getSchedule] 同步完成：课表 ' + built.schedule.courses.length
-    + ' 段 / 无固定时段 ' + built.schedule.unscheduled.length
-    + ' / 学期 ' + (built.schedule.semester ? built.schedule.semester.source : '?')
-    + ' / 成绩 ' + (built.grades ? built.grades.courses.length : 0)
-    + ' / 公选 ' + (built.gxk ? built.gxk.courses.length : 0)
-    + ' / 考试 ' + (built.exams ? built.exams.exams.length : 0)
-    + ' / 降级 ' + (degraded.grades ? '成绩 ' : '') + (degraded.exams ? '考试' : '')
-    + ' / cookie ' + jar.names().join(','))
-
-  return {
-    code: 0,
-    msg: 'success',
-    data: {
-      schedule: built.schedule,
-      grades: built.grades,
-      gxk: built.gxk,
-      exams: built.exams,
-      degraded: degraded,
-      sessionTicket: buildSessionTicket(jar),
-    },
-  }
-}
+const fetchAndBuild = createFetcher({
+  ENDPOINTS, QUERY_BODY, ELECTIVES_BODY, currentQueryBody, timedStep,
+  postJwJson, fetchGradeDetails, fetchTermInfo, buildSessionTicket,
+})
 
 /**
  * 二次认证（MFA）三段式 action 处理：prelogin / mfaLogin / resendMfa。
@@ -2123,7 +1659,7 @@ async function handleMfaAction(action, ev, username, password) {
       })
       budget.check()
       if (login.ok) {
-        return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
+        return await fetchAndBuild(login.jar, budget, login.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
       }
       if (login.diag) {
         return { code: -1, msg: login.message, data: { diag: login.diag } }
@@ -2188,7 +1724,7 @@ async function handleMfaAction(action, ev, username, password) {
         // 二次认证已通过但会话未建立：透传 msg 与诊断（含落地 URL/罐内 cookie 名，不含个人信息）
         return { code: -1, msg: sub.msg, data: { diag: sub.diag } }
       }
-      return await fetchAndBuild(sub.jar || jar, budget, password, sub.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
+      return await fetchAndBuild(sub.jar || jar, budget, sub.schedulePayload, { scope: scope, skipGradeDetails: skipGradeDetails })
     }
 
     if (action === 'resendMfa') {
@@ -2492,7 +2028,7 @@ async function handleSmsAction(action, ev) {
         postHops: landed ? landed.hopTrail : [],
       })
       if (verified.ok) {
-        return await fetchAndBuild(jar, budget, '', verified.schedulePayload || null, { scope: scope, skipGradeDetails: !!ev.skipGradeDetails })
+        return await fetchAndBuild(jar, budget, verified.schedulePayload || null, { scope: scope, skipGradeDetails: !!ev.skipGradeDetails })
       }
       return {
         code: -1,
@@ -2506,174 +2042,6 @@ async function handleSmsAction(action, ev) {
     const msg = safeMessage(err, '')
     console.error('[getSchedule] 验证码登录失败:', msg)
     return { code: -1, msg: msg }
-  }
-}
-
-// ────────────────────────────── 空闲教室查询（N2155） ──────────────────────────────
-
-/** 周次/节次位掩码计算：去重并校验 1..30 整数，sum(Math.pow(2, n - 1))，空数组返回 '' */
-function calcBitmask(arr) {
-  if (!Array.isArray(arr) || arr.length === 0) return ''
-  const seen = Object.create(null)
-  let sum = 0
-  for (let i = 0; i < arr.length; i++) {
-    const n = parseInt(arr[i], 10)
-    if (isNaN(n) || n < 1 || n > 30) continue
-    if (seen[n]) continue
-    seen[n] = true
-    sum += Math.pow(2, n - 1)
-  }
-  return sum > 0 ? String(sum) : ''
-}
-
-function decodeHtmlText(s) {
-  return String(s || '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** 从 HTML 中解析指定 id/name 的 <select> 下拉选项（兼容属性含 >、空白与常见 cx 别名） */
-function parseSelectOptions(html, key) {
-  const src = String(html || '')
-  const out = { options: [], defaultValue: '' }
-  if (!src || !key) return out
-  const k = String(key)
-  const candidates = [k, k + '_cx', 'cx_' + k]
-  if (k === 'lh') candidates.push('jxlh', 'lh_id')
-  else if (k === 'cdlb_id') candidates.push('cdlb')
-  else if (k === 'xqh_id') candidates.push('xqh')
-
-  const selRe = /<select\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/select>/gi
-  const allSelects = []
-  let sm
-  while ((sm = selRe.exec(src)) !== null) {
-    allSelects.push({ attrs: sm[1] || '', inner: sm[2] || '' })
-  }
-
-  let matchedInner = null
-  for (let c = 0; c < candidates.length && matchedInner === null; c++) {
-    const esc = candidates[c].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const attrRe = new RegExp('(?:^|\\s)(?:id|name)\\s*=\\s*["\']?' + esc + '["\']?(?=[\\s>]|$)', 'i')
-    for (let i = 0; i < allSelects.length; i++) {
-      if (attrRe.test(allSelects[i].attrs)) {
-        matchedInner = allSelects[i].inner
-        break
-      }
-    }
-  }
-  if (matchedInner === null) return out
-
-  const optRe = /<option\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)(?=<\/option>|<option\b|$)/gi
-  let om
-  while ((om = optRe.exec(matchedInner)) !== null) {
-    const attrs = om[1] || ''
-    const label = decodeHtmlText(om[2])
-    const vm = /value\s*=\s*["']([^"']*)["']/i.exec(attrs) || /value\s*=\s*([^\s>]+)/i.exec(attrs)
-    const val = vm ? vm[1].trim() : ''
-    if (!label && !val) continue
-    out.options.push({ value: val, label: label || val })
-    if (/\bselected\b/i.test(attrs) && !out.defaultValue) {
-      out.defaultValue = val
-    }
-  }
-  if (!out.defaultValue && out.options.length > 0) {
-    out.defaultValue = out.options[0].value
-  }
-  return out
-}
-
-function extractSelectKeys(html) {
-  const src = String(html || '')
-  const keys = []
-  const selRe = /<select\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
-  let sm
-  while ((sm = selRe.exec(src)) !== null) {
-    const attrs = sm[1] || ''
-    const idm = /(?:^|\s)id\s*=\s*["']?([^\s"'>]+)["']?/i.exec(attrs)
-    const nm = /(?:^|\s)name\s*=\s*["']?([^\s"'>]+)["']?/i.exec(attrs)
-    const tag = (idm ? idm[1] : '') + (nm && (!idm || nm[1] !== idm[1]) ? ('/' + nm[1]) : '')
-    if (tag) keys.push(tag)
-  }
-  return keys
-}
-
-function ensureAllOption(list) {
-  const arr = Array.isArray(list) ? list.slice() : []
-  const hasAll = arr.some(function (o) { return o && o.value === '' })
-  if (!hasAll) {
-    arr.unshift({ value: '', label: '全部' })
-  }
-  return arr
-}
-
-/** 解析空教室元数据页 HTML，提取校区/楼号/场地类别/学年/学期下拉项及合理兜底 */
-function parseRoomMetaHtml(html) {
-  const c = parseSelectOptions(html, 'xqh_id')
-  const b = parseSelectOptions(html, 'lh')
-  const cat = parseSelectOptions(html, 'cdlb_id')
-  const y = parseSelectOptions(html, 'xnm')
-  const t = parseSelectOptions(html, 'xqm')
-
-  const campuses = c.options.length > 0 ? c.options : [{ value: '1', label: '湖光校区' }]
-  const buildings = ensureAllOption(b.options)
-  const rawCats = ensureAllOption(cat.options)
-  const categories = rawCats.length > 1
-    ? rawCats
-    : [{ value: '', label: '全部' }, { value: '01', label: '多媒体教室' }]
-  const defaultCampus = c.defaultValue || (campuses[0] ? campuses[0].value : '1')
-  const defaultCategory = cat.defaultValue || ''
-  return {
-    campuses: campuses,
-    buildings: buildings,
-    categories: categories,
-    years: y.options,
-    terms: t.options,
-    defaultCampus: defaultCampus,
-    defaultBuilding: b.defaultValue || '',
-    defaultCategory: defaultCategory,
-    defaultYear: y.defaultValue || '',
-    defaultTerm: t.defaultValue || '',
-  }
-}
-
-/** 仅按白名单提取空教室字段，严禁收录管理员姓名/联系方式，并脱敏备注中可能出现的 11 位手机号 */
-function buildRoomsPayload(payload) {
-  const raw = (payload && typeof payload === 'object') ? payload : {}
-  const items = itemsOf(raw)
-  const rooms = []
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]
-    if (!it || typeof it !== 'object') continue
-    const rawNote = String(it.cdbz || it.cdjybz || it.bz || '').trim()
-    const cleanNote = /^[01]{8,}$/.test(rawNote) ? '' : rawNote
-    const safeNote = cleanNote.replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, '***')
-    rooms.push({
-      id: String(it.cd_id || it.cdbh || i),
-      code: String(it.cdbh || ''),
-      name: String(it.cdmc || it.cdbh || ''),
-      campus: String(it.xqmc || it.xqhmc || ''),
-      category: String(it.cdlbmc || ''),
-      seats: parseInt(it.zws, 10) || 0,
-      examSeats: parseInt(it.kszws1 != null ? it.kszws1 : it.kszws, 10) || 0,
-      building: String(it.jxlmc || it.lhmc || it.lh || ''),
-      note: safeNote,
-    })
-  }
-  const totalCount = parseInt(raw.totalCount != null ? raw.totalCount : raw.totalResult, 10)
-  const totalPage = parseInt(raw.totalPage, 10)
-  const currentPage = parseInt(raw.currentPage, 10) || 1
-  return {
-    totalCount: isNaN(totalCount) ? rooms.length : totalCount,
-    totalPage: isNaN(totalPage) ? (rooms.length > 0 ? 1 : 0) : totalPage,
-    currentPage: currentPage,
-    rooms: rooms,
   }
 }
 
@@ -2738,8 +2106,10 @@ async function handleRoomAction(action, ev) {
     }
 
     if (action === 'queryRooms') {
+      // 年、学期和校区都已选定时无需等待下拉菜单。缺省参数仍以教务页面为准。
       let meta = null
-      if (ev.needMeta) {
+      const parallelMeta = !!(ev.needMeta && ev.xnm && ev.xqm && ev.xqh_id != null)
+      if (ev.needMeta && !parallelMeta) {
         try {
           const mRes = await withSilentRenewal(
             jar,
@@ -2808,8 +2178,18 @@ async function handleRoomAction(action, ev) {
 
       let payload
       try {
-        payload = await withSilentRenewal(jar, budget, function () {
-          return postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
+        payload = await withSilentRenewal(jar, budget, async function () {
+          if (!parallelMeta) return postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
+          // 共用一次续期，等两项都结束后再决定是否重试。
+          const [page, list] = await Promise.allSettled([
+            fetchRoomMetaPage(jar, budget),
+            postJwJson(ENDPOINTS.emptyRooms, form, jar, budget),
+          ])
+          if (page.status === 'rejected' && isSessionExpiredError(page.reason)) throw page.reason
+          if (page.value && page.value.expired) throw new Error('登录态已失效，请重新登录')
+          if (list.status === 'rejected') throw list.reason
+          meta = (page.value && page.value.meta) || parseRoomMetaHtml('')
+          return list.value
         })
       } catch (e) {
         if (isSessionExpiredError(e)) {
@@ -2836,116 +2216,6 @@ async function handleRoomAction(action, ev) {
     return { code: -1, msg: msg }
   } finally {
     logTiming(action, budget)
-  }
-}
-
-/** 解析教务 N255076（学生选课学分及退课情况查询）HTML 页面，仅提取数值白名单，绝不返回原始文本或 PII */
-function parseCreditProgressHtml(html) {
-  const raw = String(html || '')
-  const plain = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0) })
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  function matchNum(patterns) {
-    for (let i = 0; i < patterns.length; i++) {
-      const m = patterns[i].exec(plain)
-      if (m && m[1] !== undefined) {
-        const n = parseFloat(m[1])
-        if (!isNaN(n) && n >= 0) return Math.round(n * 100) / 100
-      }
-    }
-    return null
-  }
-
-  const requiredTotal = matchNum([
-    /培养方案[^0-9]{0,20}(?:最低)?要求学分[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
-    /(?:计划要求总学分|要求总学分|毕业最低学分|最低要求学分|要求学分)[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
-    /毕业要求总?学分[是为：:\s]*(\d+(?:\.\d+)?)/,
-  ])
-  const innovationRequired = matchNum([
-    /创新创业实践学分[^0-9]{0,16}(?:要求|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
-    /创新创业[^0-9]{0,20}(?:要求|需修)[为是：:\s]*(\d+(?:\.\d+)?)/,
-  ])
-  const innovationEarned = matchNum([
-    /创新创业实践学分[^。；\n]{0,40}已获得[^0-9]{0,8}(\d+(?:\.\d+)?)/,
-    /已获得[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)[^。；\n]{0,16}创新创业/,
-  ])
-  const earnedTotal = matchNum([
-    /(?:毕业总学分|累计已获|已获得总?学分|已修总?学分|已获得学分)[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)?/,
-    /已获得[：:\s]*(\d+(?:\.\d+)?)\s*(?:分|学分)/,
-  ])
-  const selectedTotal = matchNum([
-    /共选修了?\s*(\d+(?:\.\d+)?)\s*学?分/,
-    /累计选修[：:\s]*(\d+(?:\.\d+)?)\s*学?分/,
-  ])
-  const publicElectiveRequired = matchNum([
-    /(?:通识选修课?|公共选修课?|公选课?)[^0-9]{0,18}(?:最低)?(?:要求|应修|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
-  ])
-
-  return {
-    source: 'N255076',
-    requiredTotal: requiredTotal,
-    earnedTotal: earnedTotal,
-    selectedTotal: selectedTotal,
-    publicElectiveRequired: publicElectiveRequired,
-    innovationRequired: innovationRequired,
-    innovationEarned: innovationEarned,
-    fetchedAt: new Date().toISOString(),
-  }
-}
-
-/** 解析正方 N105515（学业情况查询）教学执行计划学分树 JSON，仅提取数值白名单 */
-function parseAcademicPlanJson(payload) {
-  const list = Array.isArray(payload) ? payload : itemsOf(payload)
-  let requiredTotal = null
-  let earnedTotal = null
-  let publicElectiveRequired = null
-  let innovationRequired = null
-  let innovationEarned = null
-
-  function toCredit(v) {
-    if (v === null || v === undefined || v === '') return null
-    const n = parseFloat(v)
-    return (!isNaN(n) && n >= 0) ? Math.round(n * 100) / 100 : null
-  }
-
-  for (let i = 0; i < list.length; i++) {
-    const it = list[i]
-    if (!it || typeof it !== 'object') continue
-    const name = String(it.xfyqjd_mc || it.kclbmc || it.kcxzmc || it.mc || it.jdmc || '').trim()
-    const req = toCredit(it.yqzxf !== undefined ? it.yqzxf : (it.xfyq !== undefined ? it.xfyq : it.zxf))
-    const earned = toCredit(it.hdzxf !== undefined ? it.hdzxf : (it.yhxf !== undefined ? it.yhxf : it.yxzxf))
-    if (!name) continue
-    if (/毕业|总学分|培养方案|主修/.test(name) && req !== null && req > 0) {
-      if (requiredTotal === null || req > requiredTotal) {
-        requiredTotal = req
-        if (earned !== null) earnedTotal = earned
-      }
-    }
-    if (/通识选修|公共选修|公选/.test(name) && req !== null && req > 0) {
-      if (publicElectiveRequired === null) publicElectiveRequired = req
-    }
-    if (/创新创业/.test(name)) {
-      if (req !== null && innovationRequired === null) innovationRequired = req
-      if (earned !== null && innovationEarned === null) innovationEarned = earned
-    }
-  }
-
-  return {
-    source: 'N105515',
-    requiredTotal: requiredTotal,
-    earnedTotal: earnedTotal,
-    selectedTotal: null,
-    publicElectiveRequired: publicElectiveRequired,
-    innovationRequired: innovationRequired,
-    innovationEarned: innovationEarned,
-    itemCount: list.length,
-    fetchedAt: new Date().toISOString(),
   }
 }
 
@@ -3146,7 +2416,7 @@ async function handleSyncWithTicket(ev) {
     const scope = ev.scope === 'current' ? 'current' : 'full'
     const skipGradeDetails = !!ev.skipGradeDetails
     return await withSilentRenewal(jar, budget, function () {
-      return fetchAndBuild(jar, budget, '', null, {
+      return fetchAndBuild(jar, budget, null, {
         scope: scope,
         skipGradeDetails: skipGradeDetails,
         parallelAll: true,
@@ -3177,11 +2447,7 @@ async function main(event, context) {
     // Cookie 导入同步：跳过 CAS 登录，直接用用户粘贴的 Cookie 抓取（见 cookie_sync.js）
     if (action === 'syncCookie') {
       return await require('./cookie_sync.js').handle(ev, {
-        postJwJson: postJwJson, itemsOf: itemsOf, ENDPOINTS: ENDPOINTS, QUERY_BODY: QUERY_BODY,
-        ELECTIVES_BODY: ELECTIVES_BODY, CUR_QUERY_BODY: currentQueryBody(false), CUR_ELECTIVES_BODY: currentQueryBody(true),
-        build: build, createBudget: createBudget, timedStep: timedStep, logTiming: logTiming,
-        TOTAL_TIMEOUT: TOTAL_TIMEOUT, createJar: createJar, fetchTermInfo: fetchTermInfo,
-        fetchGradeDetails: fetchGradeDetails, buildSessionTicket: buildSessionTicket,
+        ENDPOINTS, createJar, createBudget, TOTAL_TIMEOUT, fetchAndBuild, logTiming,
       })
     }
 
@@ -3231,7 +2497,7 @@ async function main(event, context) {
       }
 
       // 5~6. 抓三端点 + 构建四类数据（与 mfaLogin 共用 fetchAndBuild，不复制两份）
-      return await fetchAndBuild(login.jar, budget, password, login.schedulePayload, {
+      return await fetchAndBuild(login.jar, budget, login.schedulePayload, {
         scope: scope,
         skipGradeDetails: skipGradeDetails,
       })

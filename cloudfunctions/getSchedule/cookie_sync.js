@@ -18,9 +18,7 @@
  * 隐私红线：cookie 原文绝不进入任何返回值 / 日志；错误信息里整串与每个
  * name=value 片段一律替换成 ***。日志只打印 cookie 名称。
  *
- * 依赖：index.js 通过 handle 的第二个参数传入
- *   { postJwJson, itemsOf, ENDPOINTS, QUERY_BODY, ELECTIVES_BODY,
- *     build, createBudget, TOTAL_TIMEOUT, createJar, fetchTermInfo }。
+ * 校验和脱敏只在本模块处理。通过 index.js 复用 fetchAndBuild。
  */
 'use strict'
 
@@ -89,99 +87,14 @@ exports.handle = async function (ev, h) {
     }
 
     var budget = h.createBudget(h.TOTAL_TIMEOUT)
-    var isCurrent = e.scope === 'current'
-    var skipGradeDetails = !!e.skipGradeDetails
-    var electivesBody = (isCurrent && h.CUR_ELECTIVES_BODY) ? h.CUR_ELECTIVES_BODY : h.ELECTIVES_BODY
-    var examsBody = (isCurrent && h.CUR_QUERY_BODY) ? h.CUR_QUERY_BODY : h.QUERY_BODY
-
-    // 四端点直接并发：消除先等 electives 再发其余三请求的额外 RTT
-    var runAll = function () {
-      return Promise.all([
-        h.postJwJson(h.ENDPOINTS.electives, electivesBody, jar, budget)
-          .then(function (p) { return { items: h.itemsOf(p), err: null } })
-          .catch(function (err) { return { items: null, err: err } }),
-        h.postJwJson(h.ENDPOINTS.grades, h.QUERY_BODY, jar, budget)
-          .then(function (p) { return { items: h.itemsOf(p), err: null } })
-          .catch(function (err) { return { items: null, err: err } }),
-        h.postJwJson(h.ENDPOINTS.exams, examsBody, jar, budget)
-          .then(function (p) { return { items: h.itemsOf(p), err: null } })
-          .catch(function (err) { return { items: null, err: err } }),
-        h.fetchTermInfo(jar, budget)
-          .then(function (t) { return { termInfo: t, err: null } })
-          .catch(function () { return { termInfo: null, err: null } }),
-      ])
-    }
-    var all = (typeof h.timedStep === 'function')
-      ? await h.timedStep(budget, 'fetchAll', runAll)
-      : await runAll()
-    budget.check()
-    if (all[0].err) {
-      throw new Error('选课记录（课表源）抓取失败：' + all[0].err.message)
-    }
-    var rawSchedule = all[0].items || []
-    var rawGrades = all[1].items
-    var rawExams = all[2].items
-    var termInfo = all[3].termInfo
-    if (all[1].err) console.warn('[getSchedule] 成绩抓取失败（降级为空）:', all[1].err.message)
-    if (all[2].err) console.warn('[getSchedule] 考试抓取失败（降级为空）:', all[2].err.message)
-
-    var degraded = { grades: !!all[1].err, exams: !!all[2].err }
-
-    // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；skipGradeDetails=true 时移出主路径提速）
-    if (!skipGradeDetails && Array.isArray(rawGrades) && rawGrades.length > 0 && typeof h.fetchGradeDetails === 'function') {
-      var runDetails = function () {
-        return h.fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
-      }
-      if (typeof h.timedStep === 'function') await h.timedStep(budget, 'gradeDetails', runDetails)
-      else await runDetails()
-    }
-    if (typeof h.logTiming === 'function') h.logTiming('syncCookie', budget)
-
-    // 构建四类数据（逻辑与 miniprogram/utils/build.js 完全同源）；
-    // termInfo 为 N2154 真实学期信息，null 时与改动前行为完全一致（回落内置 SEMESTER）
-    var built = h.build.buildAll(rawSchedule, rawGrades, rawExams, termInfo)
-
-    // 课表为空 = 整体失败，同 exports.main 的报错风格
-    if (!built.schedule || !Array.isArray(built.schedule.courses) || built.schedule.courses.length === 0) {
-      var xnmcSeen = []
-      for (var i = 0; i < rawSchedule.length && xnmcSeen.length < 5; i++) {
-        var v = rawSchedule[i] && rawSchedule[i].xnmc
-        if (v === undefined || v === null) continue
-        var s = String(v).trim()
-        if (!s || xnmcSeen.indexOf(s) !== -1) continue
-        xnmcSeen.push(s)
-      }
-      var hit = (typeof h.build.isCurrentTerm === 'function')
-        ? rawSchedule.filter(function (it) { return h.build.isCurrentTerm(it) }).length
-        : 0
-      return {
-        code: -1,
-        msg: '未取到本学期课表数据（选课记录 ' + rawSchedule.length + ' 条，命中本学期 ' + hit + ' 条）；'
-          + '教务返回的学年字段取值：' + (xnmcSeen.length ? xnmcSeen.join(' / ') : '（无）')
-          + '；请确认本学期是否已排课，稍后重试',
-      }
-    }
-
-    // 日志只打数量与 cookie 名称，绝不打 cookie 值
-    console.log('[getSchedule] Cookie 同步完成：课表 ' + built.schedule.courses.length
-      + ' 段 / 无固定时段 ' + built.schedule.unscheduled.length
-      + ' / 成绩 ' + (built.grades ? built.grades.courses.length : 0)
-      + ' / 公选 ' + (built.gxk ? built.gxk.courses.length : 0)
-      + ' / 考试 ' + (built.exams ? built.exams.exams.length : 0)
-      + ' / 降级 ' + (degraded.grades ? '成绩 ' : '') + (degraded.exams ? '考试' : '')
-      + ' / cookie ' + jar.names().join(','))
-
-    return {
-      code: 0,
-      msg: 'success',
-      data: {
-        schedule: built.schedule,
-        grades: built.grades,
-        gxk: built.gxk,
-        exams: built.exams,
-        degraded: degraded,
-        sessionTicket: (typeof h.buildSessionTicket === 'function') ? h.buildSessionTicket(jar) : '',
-      },
+    try {
+      return await h.fetchAndBuild(jar, budget, null, {
+        scope: e.scope === 'current' ? 'current' : 'full',
+        skipGradeDetails: !!e.skipGradeDetails,
+        parallelAll: true,
+      })
+    } finally {
+      h.logTiming('syncCookie', budget)
     }
   } catch (err) {
     var msg = safeMessage(err, raw) // 兜底脱敏：cookie 原文即使意外夹进异常文本也不会外泄

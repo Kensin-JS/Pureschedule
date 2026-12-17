@@ -9,7 +9,6 @@ var ad = require('../../utils/ad.js')
 
 var WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
 var MAX_SECTION = 10
-var SECTION_NOS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 function pad2(n) {
   return n < 10 ? '0' + n : '' + n
@@ -70,8 +69,8 @@ function getDeviceScreenSpec() {
 }
 
 function fitPreviewIntoBox(boxW, boxH, ratio) {
-  var maxW = Math.max(140, Math.floor(boxW))
-  var maxH = Math.max(220, Math.floor(boxH))
+  var maxW = Math.max(1, Math.floor(boxW))
+  var maxH = Math.max(1, Math.floor(boxH))
   var h = maxH
   var w = Math.round(h / ratio)
   if (w > maxW) {
@@ -125,6 +124,55 @@ function wrapTextLines(ctx, text, maxWidth, maxLines) {
   return lines
 }
 
+// 缩略图和高清导出共用逻辑像素与换行计算。优先保留时间、课名和地点，避免裁掉半行。
+function drawCourseText(ctx, item, x, y, w, h, nameSize, showTeacher) {
+  var pad = Math.max(3, Math.min(10, Math.floor(h * 0.07)))
+  var width = w - pad * 2
+  var room = h - pad * 2
+  if (width <= 0 || room <= 0) return
+  var hasTeacher = showTeacher && item.teacher
+  var required = 1 + (item.cardTime ? 0.84 : 0) + (item.location ? 0.84 : 0) + (hasTeacher ? 0.78 : 0)
+  // 单节小卡片先缩小到合适字号，仍不足时按完整行数截断。
+  var size = Math.min(nameSize, Math.max(13, Math.floor(room / (required * 1.2))))
+  var sub = Math.round(size * 0.83)
+  var teacher = Math.round(size * 0.76)
+  var nameH = Math.ceil(size * 1.18)
+  var subH = Math.ceil(sub * 1.18)
+  var teacherH = Math.ceil(teacher * 1.18)
+  var textY = y + pad
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(x, y, w, h)
+  ctx.clip()
+  ctx.fillStyle = '#FFFFFF'
+  ctx.textBaseline = 'middle'
+  if (item.cardTime && room >= subH + nameH) {
+    ctx.font = 'bold ' + sub + 'px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(item.cardTime, x + w / 2, textY + subH / 2)
+    textY += subH
+    room -= subH
+  }
+  ctx.textAlign = 'left'
+  function field(text, font, lineHeight, reserve, limit, color) {
+    if (!text || room < lineHeight) return
+    var count = Math.max(1, Math.min(limit, Math.floor((room - reserve) / lineHeight)))
+    ctx.font = font + 'px sans-serif'
+    ctx.fillStyle = color
+    var lines = wrapTextLines(ctx, text, width, count)
+    for (var i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], x + pad, textY + lineHeight / 2)
+      textY += lineHeight
+      room -= lineHeight
+    }
+  }
+  var reserveTeacher = hasTeacher ? teacherH : 0
+  field(item.name, 'bold ' + size, nameH, (item.location ? subH : 0) + reserveTeacher, 6, '#FFFFFF')
+  field(item.location, sub, subH, reserveTeacher, 4, 'rgba(255,255,255,0.94)')
+  if (hasTeacher) field(item.teacher, teacher, teacherH, 0, 2, 'rgba(255,255,255,0.84)')
+  ctx.restore()
+}
+
 function parseGradientHexes(gradStr) {
   if (!gradStr) return ['#E8F3FF', '#F5FAFF', '#E3F6F5']
   var matches = gradStr.match(/#[0-9A-Fa-f]{6}/g)
@@ -152,7 +200,6 @@ function effectiveLuminance(baseLum, mediaOpacity, scrimOpacity) {
 Page({
   data: {
     activeTheme: theme.getThemeById('ocean-blue'),
-    sectionNos: SECTION_NOS,
     activeWeek: 1,
     totalWeeks: 19,
     weekOptions: ['第1周'],
@@ -168,8 +215,11 @@ Page({
     glassMode: 'header',
     isLightText: false,
     cardOpacity: 92,
-    cardOpacityNorm: '0.92',
     topOffset: 24,
+    bottomOffset: 12,
+    fontScale: 100,
+    expanded: false,
+    lockDate: '',
     showLockMock: true,
 
     previewW: 196,
@@ -191,8 +241,15 @@ Page({
     var spec = getDeviceScreenSpec()
     var initSize = fitPreviewIntoBox(spec.winW * 0.62, spec.winH * 0.48, spec.ratio)
     this._deviceRatio = spec.ratio
+    this._normalPreview = initSize
+    var ap = theme.getAppearance()
+    var date = new Date()
     this._weekendTouched = false
     this.setData({
+      topOffset: ap.wallpaperTop,
+      bottomOffset: ap.wallpaperBottom,
+      fontScale: ap.wallpaperFont,
+      lockDate: (date.getMonth() + 1) + '月' + date.getDate() + '日 星期' + WEEKDAY_HEAD[(date.getDay() + 6) % 7],
       previewW: initSize.previewW,
       previewH: initSize.previewH,
       canvasW: spec.canvasW,
@@ -208,16 +265,64 @@ Page({
 
   onReady: function () {
     var that = this
-    var ratio = this._deviceRatio || (844 / 390)
-    wx.createSelectorQuery().in(this).select('.wp-stage').boundingClientRect(function (rect) {
-      if (!rect || !rect.width || !rect.height) return
-      var fitted = fitPreviewIntoBox(rect.width - 16, rect.height - 16, ratio)
-      that.setData({
-        previewW: fitted.previewW,
-        previewH: fitted.previewH,
-      })
-    }).exec()
+    this.fitPreview()
+    wx.createSelectorQuery().in(this).select('#wallpaperPreview').fields({ node: true }).exec(function (res) {
+      var canvas = res && res[0] && res[0].node
+      if (!canvas || that._closed) return
+      that._previewCanvas = canvas
+      that.paintPreview()
+    })
     this.updateAutoTextColor()
+  },
+
+  fitPreview: function () {
+    var that = this
+    wx.createSelectorQuery().in(this).select('.wp-stage').boundingClientRect(function (rect) {
+      if (!rect || !rect.width || !rect.height || that._closed) return
+      var fit = fitPreviewIntoBox(rect.width - 16, rect.height - 38, that._deviceRatio)
+      that._normalPreview = fit
+      if (!that.data.expanded) that.setData(fit)
+    }).exec()
+  },
+
+  onResize: function () {
+    if (this.data.expanded) this.setData({ expanded: false })
+    this.fitPreview()
+  },
+
+  onTogglePreview: function () {
+    var expanded = !this.data.expanded
+    var spec = getDeviceScreenSpec()
+    var size = expanded ? fitPreviewIntoBox(spec.winW - 20, spec.winH - 50, this._deviceRatio)
+      : this._normalPreview
+    this.setData({ expanded: expanded, previewW: size.previewW, previewH: size.previewH })
+  },
+
+  paintPreview: function () {
+    var canvas = this._previewCanvas
+    if (!canvas || this._closed) return
+    var w = this.data.canvasW
+    var h = this.data.canvasH
+    // 使用较小的独立画布。导出和背景取色均不会改变预览尺寸。
+    var target = Math.min(w, 810)
+    if (canvas.width !== target) canvas.width = target
+    var targetH = Math.round(h * target / w)
+    if (canvas.height !== targetH) canvas.height = targetH
+    var ctx = canvas.getContext('2d')
+    ctx.clearRect(0, 0, target, targetH)
+    ctx.save()
+    ctx.scale(target / w, targetH / h)
+    this.drawScheduleContent(ctx, w, h)
+    ctx.restore()
+  },
+
+  queuePreview: function () {
+    if (!this._previewCanvas || this._paintTimer || this._closed) return
+    var that = this
+    this._paintTimer = setTimeout(function () {
+      that._paintTimer = null
+      that.paintPreview()
+    }, 32)
   },
 
   onShow: function () {
@@ -226,6 +331,10 @@ Page({
   },
 
   onUnload: function () {
+    this._closed = true
+    if (this._paintTimer) clearTimeout(this._paintTimer)
+    if (this._previewCanvas) this._previewCanvas.width = this._previewCanvas.height = 1
+    this._previewCanvas = null
     this._sampleToken = (this._sampleToken || 0) + 1
     if (this._exportCanvas) this._exportCanvas.width = this._exportCanvas.height = 1
     this._exportCanvas = null
@@ -284,6 +393,7 @@ Page({
   },
 
   updateAutoTextColor: function () {
+    this.queuePreview()
     var mode = this.data.bgMode
     if (mode === 'dark') {
       this.setData({ isLightText: true })
@@ -356,6 +466,7 @@ Page({
           var finalLum = effectiveLuminance(avgLum, mediaOp, scrimOp)
           that._sampleCache = { key: sampleKey, value: finalLum < 150 }
           that.setData({ isLightText: finalLum < 150 })
+          that.queuePreview()
           canvas.width = canvas.height = 1
         } catch (e) { /* 忽略跨域或读取失败 */ } finally { canvas.width = canvas.height = 1 }
       }
@@ -512,8 +623,6 @@ Page({
         sectionEnd: visEnd,
         active: active,
         bgColor: pal[colorIndexOf(c.name, pal.length)],
-        topPct: (((s - 1) / MAX_SECTION) * 100).toFixed(2),
-        heightPct: ((((visEnd - s + 1) / MAX_SECTION) * 100) - 0.6).toFixed(2),
       })
     }
 
@@ -521,6 +630,7 @@ Page({
       days: days,
       dayColumns: cols,
     })
+    this.queuePreview()
   },
 
   // ── 交互事件 ──
@@ -560,6 +670,7 @@ Page({
 
   onToggleTeacher: function (e) {
     this.setData({ showTeacher: !!e.detail.value })
+    this.queuePreview()
   },
 
   onSelectBgMode: function (e) {
@@ -573,26 +684,43 @@ Page({
     var mode = e.currentTarget.dataset.mode
     if (!mode) return
     this.setData({ glassMode: mode })
+    this.queuePreview()
   },
 
   onCardOpacityChanging: function (e) {
     var val = Number(e.detail.value)
     this.setData({
       cardOpacity: val,
-      cardOpacityNorm: (val / 100).toFixed(2),
     })
+    this.queuePreview()
   },
 
   onCardOpacityChange: function (e) {
     this.onCardOpacityChanging(e)
   },
 
-  onTopOffsetChanging: function (e) {
-    this.setData({ topOffset: Number(e.detail.value) })
+  onLayoutChanging: function (e) {
+    var key = e.currentTarget.dataset.key
+    var val = Math.round(Number(e.detail.value))
+    if (!isFinite(val)) return
+    if (key === 'topOffset') val = Math.max(10, Math.min(38, val))
+    else if (key === 'bottomOffset') val = Math.max(0, Math.min(25, val))
+    else if (key === 'fontScale') val = Math.max(70, Math.min(135, val))
+    else return
+    if (this.data[key] === val) return
+    var patch = {}
+    patch[key] = val
+    this.setData(patch)
+    this.queuePreview()
   },
 
-  onTopOffsetChange: function (e) {
-    this.onTopOffsetChanging(e)
+  onLayoutChange: function (e) {
+    this.onLayoutChanging(e)
+    theme.saveAppearance({
+      wallpaperTop: this.data.topOffset,
+      wallpaperBottom: this.data.bottomOffset,
+      wallpaperFont: this.data.fontScale,
+    })
   },
 
   onToggleLockMock: function (e) {
@@ -796,15 +924,16 @@ Page({
     var headY = topY + 62
     var headH = 62
     var headerH = (headY + headH) - headerY + 14
-    var padBottom = 56
+    var bottom = Math.round(ch * (this.data.bottomOffset / 100))
+    var padBottom = bottom + (isFullGlass ? 22 : 8)
+    var fontScale = this.data.fontScale / 100
 
     // 0. 亚克力半透明浮窗底板（支持「仅表头」与「整周底板」两种模式）
     ctx.save()
     ctx.fillStyle = isDark ? 'rgba(18, 22, 31, 0.46)' : 'rgba(255, 255, 255, 0.66)'
     if (isFullGlass) {
-      var fullH = ch - 44 - headerY
+      var fullH = ch - bottom - 2 - headerY
       fillRoundRect(ctx, headerX, headerY, headerW, fullH, 36)
-      padBottom = 64
     } else {
       fillRoundRect(ctx, headerX, headerY, headerW, headerH, 28)
     }
@@ -824,7 +953,8 @@ Page({
       ctx.fillStyle = isDark ? 'rgba(255,255,255,0.82)' : '#6B7280'
       ctx.font = '24px sans-serif'
       ctx.textAlign = 'right'
-      ctx.fillText(this.data.semesterName, cw - padX, topY + 14)
+      var termText = wrapTextLines(ctx, this.data.semesterName, cw - 2 * padX - 245, 1)
+      if (termText.length) ctx.fillText(termText[0], cw - padX, topY + 14)
     }
 
     // 2. 星期表头
@@ -836,7 +966,7 @@ Page({
     var colW = gridW / dayCount
 
     var d
-    for (d = 0; d < dayCount; d++) {
+    for (d = 0; d < days.length; d++) {
       var cx = gridX + d * colW + colW / 2
       ctx.fillStyle = isDark ? '#F3F4F6' : '#374151'
       ctx.font = 'bold 28px sans-serif'
@@ -876,7 +1006,8 @@ Page({
     var cols = this.data.dayColumns || []
     var cardAlpha = this.data.cardOpacity / 100
     var showTeacher = this.data.showTeacher
-    var cardGap = 6
+    var cardGap = 5
+    var nameSize = Math.round((dayCount <= 5 ? 26 : 22) * fontScale * cw / 1080)
 
     for (d = 0; d < dayCount; d++) {
       var list = cols[d] || []
@@ -886,7 +1017,8 @@ Page({
         var x = gridX + d * colW + cardGap
         var y = gridY + (item.sectionStart - 1) * rowH + 4
         var w = colW - cardGap * 2
-        var h = (item.sectionEnd - item.sectionStart + 1) * rowH - 10
+        var h = (item.sectionEnd - item.sectionStart + 1) * rowH - 8
+        if (h <= 0) continue
 
         ctx.save()
         ctx.globalAlpha = item.active ? cardAlpha : 0.45
@@ -894,52 +1026,7 @@ Page({
         fillRoundRect(ctx, x, y, w, h, 16)
         ctx.restore()
 
-        // 卡片内文字
-        var textX = x + 12
-        var textY = y + 12
-        var maxTextW = w - 24
-        var nameSize = dayCount <= 5 ? 26 : 22
-        var subSize = dayCount <= 5 ? 21 : 18
-
-        ctx.save()
-        ctx.beginPath()
-        ctx.rect(x + 4, y + 4, w - 8, h - 8)
-        ctx.clip()
-
-        ctx.fillStyle = '#FFFFFF'
-        ctx.textBaseline = 'top'
-        if (item.cardTime) {
-          ctx.font = 'bold ' + subSize + 'px sans-serif'
-          ctx.textAlign = 'center'
-          ctx.fillText(item.cardTime, x + w / 2, textY)
-          textY += subSize + 6
-        }
-        ctx.font = 'bold ' + nameSize + 'px sans-serif'
-        ctx.textAlign = 'left'
-        var nameLines = wrapTextLines(ctx, item.name, maxTextW, 3)
-        var li
-        for (li = 0; li < nameLines.length; li++) {
-          ctx.fillText(nameLines[li], textX, textY)
-          textY += nameSize + 6
-        }
-
-        if (item.location && textY + subSize < y + h - 8) {
-          ctx.fillStyle = 'rgba(255,255,255,0.92)'
-          ctx.font = subSize + 'px sans-serif'
-          var locLines = wrapTextLines(ctx, item.location, maxTextW, 2)
-          for (li = 0; li < locLines.length; li++) {
-            if (textY + subSize > y + h - 6) break
-            ctx.fillText(locLines[li], textX, textY)
-            textY += subSize + 4
-          }
-        }
-
-        if (showTeacher && item.teacher && textY + subSize < y + h - 8) {
-          ctx.fillStyle = 'rgba(255,255,255,0.8)'
-          ctx.font = (subSize - 2) + 'px sans-serif'
-          ctx.fillText(item.teacher, textX, textY)
-        }
-        ctx.restore()
+        drawCourseText(ctx, item, x, y, w, h, nameSize, showTeacher)
       }
     }
   },

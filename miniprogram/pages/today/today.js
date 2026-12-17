@@ -6,6 +6,33 @@ var share = require('../../utils/share.js')
 var scheduleUtil = require('../../utils/schedule_util.js')
 var localStore = require('../../utils/local_store.js')
 
+var EMPTY_DAY_LINES = [
+  '慢慢来，你已经走了很远。',
+  '去吹吹风吧，给自己放个小假。',
+  '休息也是在为下一次出发攒力气。',
+  '空出来的时间，留给喜欢的事。',
+  '小小的一步，也值得为自己开心。',
+  '愿你有空抬头，看看傍晚的云。',
+  '偶尔发一会儿呆，也很好。',
+  '按自己的节奏走，慢一点也没关系。',
+  '找首喜欢的歌，陪自己散散步。',
+  '给自己一点耐心，很多事都在慢慢变好。',
+  '好好吃一顿饭，也算照顾好了自己。',
+  '这一天，怎么过都由你决定。',
+  '去看看校园里最近开了什么花。',
+  '你可以为已经做到的事，夸夸自己。',
+  '给喜欢的事留点时间，哪怕只有十分钟。',
+  '辛苦了，今天也记得对自己温柔一点。',
+]
+
+// 用所选日期选句，切换标签、刷新和分钟计时都不会换句。
+function encouragementForDate(dateStr) {
+  var parts = dateStr.split('-')
+  var day = Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])) / 86400000
+  var count = EMPTY_DAY_LINES.length
+  return EMPTY_DAY_LINES[((day % count) + count) % count] || EMPTY_DAY_LINES[0]
+}
+
 function getNowInfo() {
   var d = new Date()
   var todayStr = scheduleUtil.formatLocalDate(d)
@@ -44,6 +71,8 @@ Page({
     nodes: [],
     unplacedExams: [],
     isEmptyDay: false,
+    emptyDayEncouragement: true,
+    emptyDayLine: '',
     tempModalShow: false,
     tempModalMode: 'add',
     tempFormId: '',
@@ -104,6 +133,7 @@ Page({
     this.setData({
       todayStr: now.todayStr,
       selectedDate: selectedDate,
+      emptyDayEncouragement: theme.getAppearance().emptyDayEncouragement !== false,
       nowMinutes: now.nowMinutes,
       nowText: now.nowText,
       hasPartner: !!partner,
@@ -266,6 +296,7 @@ Page({
       nodes: nodes,
       unplacedExams: unplacedExams,
       isEmptyDay: isEmptyDay,
+      emptyDayLine: isEmptyDay ? encouragementForDate(dateStr) : '',
     })
   },
 

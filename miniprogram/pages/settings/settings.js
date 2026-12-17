@@ -42,6 +42,7 @@ Page({
     historyStatusText: '当前仅本学期',
     appearanceSummary: '海大蔚蓝',
     hasCustomBgBadge: false,
+    emptyDayEncouragement: true,
     weekAnim: 'light',
     weekAnimDesc: weekAnimDescOf('light'),
     weekAnimOptions: WEEK_ANIM_OPTIONS,
@@ -90,6 +91,8 @@ Page({
         historyStatusText: '当前仅本学期',
         appearanceSummary: appearanceSummary,
         hasCustomBgBadge: hasBg,
+        encouragementColor: curTheme.primary,
+        emptyDayEncouragement: ap.emptyDayEncouragement !== false,
         weekAnim: weekAnim,
         weekAnimDesc: weekAnimDesc,
         tempEventCount: tempEventCount,
@@ -120,12 +123,19 @@ Page({
       historyStatusText: historyStatusText,
       appearanceSummary: appearanceSummary,
       hasCustomBgBadge: hasBg,
+      encouragementColor: curTheme.primary,
+      emptyDayEncouragement: ap.emptyDayEncouragement !== false,
       weekAnim: weekAnim,
       weekAnimDesc: weekAnimDesc,
       tempEventCount: tempEventCount,
       hasPartner: hasPartner,
       partnerNickname: partnerNickname,
     })
+  },
+
+  onToggleEncouragement: function (e) {
+    var next = theme.saveAppearance({ emptyDayEncouragement: !!e.detail.value })
+    this.setData({ emptyDayEncouragement: (next || theme.getAppearance()).emptyDayEncouragement !== false })
   },
 
   onSelectWeekAnim: function (e) {

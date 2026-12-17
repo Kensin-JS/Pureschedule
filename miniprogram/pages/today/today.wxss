@@ -341,6 +341,63 @@
   box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
 }
 
+.empty-sunrise {
+  position: relative;
+  width: 84rpx;
+  height: 66rpx;
+  margin: 0 auto 18rpx;
+  color: var(--theme-primary, #1A64B8);
+}
+.empty-sun {
+  position: absolute;
+  width: 44rpx;
+  height: 22rpx;
+  box-sizing: border-box;
+  left: 20rpx;
+  bottom: 20rpx;
+  border: 4rpx solid currentColor;
+  border-bottom: 0;
+  border-radius: 44rpx 44rpx 0 0;
+  background: var(--theme-tint, #EFF3F9);
+}
+.empty-sun::before, .empty-sun::after {
+  content: "";
+  position: absolute;
+  height: 10rpx;
+  width: 4rpx;
+  border-radius: 4rpx;
+  background: currentColor;
+  top: -22rpx;
+  left: 16rpx;
+}
+.empty-sun::after {
+  top: -10rpx;
+  left: -12rpx;
+  transform: rotate(-45deg);
+  box-shadow: 40rpx 40rpx 0 currentColor;
+}
+.empty-horizon, .empty-horizon::after {
+  position: absolute;
+  bottom: 16rpx;
+  width: 100%;
+  height: 4rpx;
+  background: currentColor;
+  border-radius: 6rpx;
+}
+.empty-horizon::after {
+  content: "";
+  bottom: -12rpx;
+  width: 48%;
+  left: 26%;
+  opacity: .5;
+}
+.empty-day-line {
+  font-size: 27rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.65;
+  margin: 14rpx auto 0;
+  max-width: 540rpx;
+}
 .empty-day-icon {
   font-size: 56rpx;
   color: var(--theme-primary, #1A64B8);

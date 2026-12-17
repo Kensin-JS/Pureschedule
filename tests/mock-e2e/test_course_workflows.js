@@ -97,7 +97,79 @@ function checkBuildingTimes() {
   wx.removeStorageSync('courseOverrides')
 }
 
+function checkWallpaperAndEmptyDay() {
+  const theme = require('../../miniprogram/utils/theme')
+  const change = (key, value) => ({ currentTarget: { dataset: { key } }, detail: { value } })
+  const wall = page('wallpaper')
+  wall.applySchedule({ ...schedule, courses: [
+    { ...c, day: 7, sectionStart: 9, sectionEnd: 10, location: '主楼 205', teacher: '林老师' },
+    { ...c, day: 5, sectionStart: 3, sectionEnd: 4, name: '计算机网络原理与应用', location: '广学楼 101' },
+  ] })
+  wall.setData({ activeWeek: 1, showTeacher: true, glassMode:'full' })
+  wall.buildPreviewGrid()
+  ok('壁纸默认底部留白 12%，周末和第十节可见', wall.data.bottomOffset===12 && wall.data.showWeekend && wall.data.dayColumns[6][0].sectionEnd===10)
+  function render(preview, width=1080, height=1800) {
+    const calls=[]
+    const ctx = new Proxy({
+      measureText(text) {return {width:Array.from(text).length * parseInt(this.font.match(/\d+/)[0])}},
+      fillText(text,x,y) { calls.push({text,x,y,font:this.font}) },
+    }, {get:(obj,key)=>obj[key]||(()=>{})})
+    wall.setData({ canvasW:width, canvasH:height, bgMode:'white' })
+    if (preview) {
+      wall._previewCanvas = {getContext:()=>ctx}
+      wall.paintPreview()
+      wall._previewCanvas = null
+    } else {
+      wall.renderWallpaperCanvas({},ctx,width,height,e=>{if(e)throw e})
+    }
+    return calls
+  }
+  const first = render(true)
+  ok('壁纸预览与导出使用相同位置、字号和换行', JSON.stringify(first)===JSON.stringify(render(false)))
+  ok('默认壁纸完整显示一般长度的课名、教室、教师和提前上课时间', ['计算机网络原理与应用','主楼 205','林老师','10:05'].every(t=>first.map(x=>x.text).join('').includes(t)))
+  const size = calls => parseInt(calls.find(x=>x.text==='计算机').font.match(/\d+/)[0])
+  wall.onLayoutChanging(change('fontScale',80))
+  wall.onLayoutChanging(change('bottomOffset',21))
+  const second = render(false)
+  ok('缩小字号、增大底部留白后课表等比收拢，最末节不越过预留区',
+    size(second)<size(first) && second.every(t=>t.y<1800*0.79) &&
+    first.find(t=>t.text==='10').y > second.find(t=>t.text==='10').y)
+  ok('拖动时不频繁写设置', theme.getAppearance().wallpaperFont===100)
+  wall.onLayoutChange(change('topOffset',20))
+  theme.invalidateAppearanceCache()
+  const ap = theme.getAppearance()
+  ok('松手后持久化三项壁纸选项',ap.wallpaperTop===20 && ap.wallpaperBottom===21 && ap.wallpaperFont===80)
+  for (const [key,val] of [['fontScale',220],['topOffset',50],['bottomOffset',80]]) wall.onLayoutChanging(change(key,val))
+  ok('七列壁纸最大留白及大字号下仍有完整的十节网格', wall.data.fontScale===135 && wall.data.bottomOffset===25 &&
+    wall.data.topOffset===38 && render(true,1080,1800).filter(t=>/^([1-9]|10)$/.test(t.text) && t.x<90).length===10)
+  wall.onLayoutChanging(change('bottomOffset',0))
+  ok('允许关闭底部留白',wall.data.bottomOffset===0)
+  const today = page('today')
+  today.startMinuteTimer=()=>{}
+  today.onLoad({})
+  today.onShow()
+  const date='2026-09-12'
+  today.setSelectedDate(date)
+  const line=today.data.emptyDayLine
+  ok('空闲日默认展示鼓励语',today.data.isEmptyDay && today.data.emptyDayEncouragement && !!line)
+  today.setSelectedDate('2026-09-13')
+  ok('不同日期轮换文案',!!today.data.emptyDayLine && today.data.emptyDayLine!==line)
+  today.setSelectedDate(date)
+  today.refreshTimeline(true)
+  ok('回到同一天和分钟刷新不换句',line===today.data.emptyDayLine)
+  const settings=page('settings')
+  settings.onToggleEncouragement({detail:{value:false}})
+  theme.invalidateAppearanceCache()
+  today.onShow()
+  ok('切回今日页立即应用关闭设置，壁纸设置不变',!today.data.emptyDayEncouragement && theme.getAppearance().wallpaperFont===80)
+  settings.onToggleEncouragement({detail:{value:true}})
+  today.onShow()
+  ok('重新启用后恢复当日文案',today.data.emptyDayEncouragement && today.data.emptyDayLine===line)
+  theme.saveAppearance({wallpaperFont:100,wallpaperTop:24,wallpaperBottom:12})
+}
+
 async function run() {
+  checkWallpaperAndEmptyDay()
   checkBuildingTimes()
   const next = build.semesterAt(Date.parse('2027-02-10T00:00:00Z'))
   const fall = build.semesterAt(Date.parse('2027-09-10T00:00:00Z'))
@@ -184,6 +256,7 @@ async function run() {
     imported.data.courses.some(x=>x.name==='英语') && !JSON.stringify(imported.data).includes('私人便签'))
   const today = page('today')
   today.setSelectedDate('2026-09-26')
+  ok('有课程安排时不生成鼓励语', !today.data.isEmptyDay && !today.data.emptyDayLine)
   ok('今日页显示已移动的课', today.data.nodes.some(n=>n.title===c.name))
   const get=wx.getStorageSync
   let reads=0

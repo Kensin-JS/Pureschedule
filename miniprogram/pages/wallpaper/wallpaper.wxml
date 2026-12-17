@@ -8,7 +8,7 @@
 
   <view class="page-fg wp-fg">
     <!-- 1. 手机屏幕实时预览区 -->
-    <view class="wp-stage">
+    <view class="wp-stage {{expanded ? 'is-expanded' : ''}}" bindtap="onTogglePreview">
       <view class="wp-phone-frame {{isLightText ? 'is-dark' : ''}}" style="width: {{previewW}}px; height: {{previewH}}px;">
         <!-- 壁纸底图层 -->
         <view class="wp-canvas-bg" style="{{wpBgStyle}}">
@@ -17,71 +17,21 @@
           <view wx:if="{{bgMode === 'theme' && wpScrimOpacity > 0}}" class="wp-canvas-bg-scrim" style="opacity: {{wpScrimOpacity}};"></view>
         </view>
 
-        <!-- 课表内容层（受顶部留白控制） -->
-        <view class="wp-content-layer">
-          <view class="wp-top-spacer" style="height: {{topOffset}}%;"></view>
-
-          <view class="wp-sheet {{glassMode === 'full' ? 'is-glass-full' : ''}}">
-            <view class="wp-header-glass {{glassMode === 'header' ? 'is-glass-header' : ''}}">
-              <view class="wp-sheet-head">
-                <text class="wp-sheet-week">第 {{activeWeek}} 周</text>
-                <text class="wp-sheet-sem" wx:if="{{semesterName}}">{{semesterName}}</text>
-              </view>
-
-              <!-- 星期表头 -->
-              <view class="wp-weekday-row">
-                <view class="wp-sec-head"></view>
-                <view class="wp-day-head" wx:for="{{days}}" wx:key="label">
-                  <text class="wp-day-name">{{item.label}}</text>
-                  <text class="wp-day-date" wx:if="{{item.date}}">{{item.date}}</text>
-                </view>
-              </view>
-            </view>
-
-            <!-- 10 节次网格 + 课程卡 -->
-            <view class="wp-grid-body">
-              <view class="wp-sec-col">
-                <view class="wp-sec-cell" wx:for="{{sectionNos}}" wx:key="*this">
-                  <text class="wp-sec-num">{{item}}</text>
-                </view>
-              </view>
-
-              <view class="wp-cols-wrap">
-                <view class="wp-row-lines">
-                  <view class="wp-row-line" wx:for="{{sectionNos}}" wx:key="*this"></view>
-                </view>
-
-                <view class="wp-day-col" wx:for="{{dayColumns}}" wx:key="index" wx:for-item="col">
-                  <view
-                    class="wp-course-card {{item.active ? '' : 'is-inactive'}}"
-                    wx:for="{{col}}"
-                    wx:key="key"
-                    style="top: {{item.topPct}}%; height: {{item.heightPct}}%; background: {{item.bgColor}}; opacity: {{item.active ? cardOpacityNorm : 0.45}};"
-                  >
-                    <view class="wp-course-time" wx:if="{{item.cardTime}}">{{item.cardTime}}</view>
-                    <view class="wp-course-name">{{item.name}}</view>
-                    <view class="wp-course-loc" wx:if="{{item.location}}">{{item.location}}</view>
-                    <view class="wp-course-teacher" wx:if="{{showTeacher && item.teacher}}">{{item.teacher}}</view>
-                  </view>
-                </view>
-              </view>
-            </view>
-          </view>
-        </view>
-
-        <!-- 模拟锁屏蒙版（仅预览可见，导出不绘制） -->
-        <view class="wp-lock-overlay" wx:if="{{showLockMock}}">
-          <view class="wp-lock-top" style="height: {{topOffset}}%;">
-            <text class="wp-lock-date">12月5日 星期六</text>
+        <!-- 与导出共用排版，按手机屏幕等比例缩放。 -->
+        <canvas type="2d" class="wp-preview" id="wallpaperPreview" style="width: {{previewW}}px; height: {{previewH}}px;"></canvas>
+        <view class="wp-lock-overlay" wx:if="{{showLockMock}}" style="font-size: {{previewW}}px;">
+          <view class="wp-lock-top">
+            <text class="wp-lock-date">{{lockDate}}</text>
             <text class="wp-lock-time">09:41</text>
           </view>
           <view class="wp-lock-bottom">
-            <view class="wp-lock-btn"></view>
-            <view class="wp-lock-bar"></view>
-            <view class="wp-lock-btn"></view>
+            <view class="wp-lock-btn"><view class="wp-light"></view></view>
+            <view class="wp-lock-btn"><view class="wp-camera"></view></view>
           </view>
+          <view class="wp-lock-bar"></view>
         </view>
       </view>
+      <view class="wp-zoom-label">{{expanded ? '轻点收起' : '轻点放大预览'}}</view>
     </view>
 
     <!-- 2. 底部调节面板 -->
@@ -120,6 +70,11 @@
           <view class="wp-ctrl-label">显示教师姓名</view>
           <switch checked="{{showTeacher}}" color="{{activeTheme.primary}}" bindchange="onToggleTeacher" />
         </view>
+        <view class="wp-adjust">
+          <text class="wp-ctrl-label">课程字号</text>
+          <slider class="wp-range" data-key="fontScale" min="70" max="135" step="5" value="{{fontScale}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onLayoutChanging" bindchange="onLayoutChange" />
+          <text class="wp-value">{{fontScale}}%</text>
+        </view>
       </view>
 
       <!-- Tab 2: 外观与底色 -->
@@ -148,16 +103,22 @@
 
       <!-- Tab 3: 位置与锁屏预览 -->
       <view class="wp-tab-body" wx:else>
-        <view class="wp-slider-row">
-          <text class="wp-slider-label">顶部留白 {{topOffset}}%（避开锁屏时钟）</text>
-          <slider class="wp-slider" min="10" max="38" step="1" value="{{topOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onTopOffsetChanging" bindchange="onTopOffsetChange" />
+        <view class="wp-adjust">
+          <text class="wp-ctrl-label">顶部留白</text>
+          <slider class="wp-range" data-key="topOffset" min="10" max="38" step="1" value="{{topOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onLayoutChanging" bindchange="onLayoutChange" />
+          <text class="wp-value">{{topOffset}}%</text>
+        </view>
+        <view class="wp-adjust">
+          <text class="wp-ctrl-label">底部留白</text>
+          <slider class="wp-range" data-key="bottomOffset" min="0" max="25" step="1" value="{{bottomOffset}}" activeColor="{{activeTheme.primary}}" block-size="18" bindchanging="onLayoutChanging" bindchange="onLayoutChange" />
+          <text class="wp-value">{{bottomOffset}}%</text>
         </view>
         <view class="wp-info-row">
           <text class="wp-ctrl-label">壁纸尺寸</text>
-          <text class="wp-info-val">自适应当前屏幕（{{canvasW}}×{{canvasH}}）</text>
+          <text class="wp-info-val">{{canvasW}} × {{canvasH}} px</text>
         </view>
         <view class="wp-ctrl-row">
-          <view class="wp-ctrl-label">预览模拟锁屏时钟</view>
+          <view class="wp-ctrl-label">预览时钟、手电筒和相机</view>
           <switch checked="{{showLockMock}}" color="{{activeTheme.primary}}" bindchange="onToggleLockMock" />
         </view>
       </view>

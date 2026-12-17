@@ -98,9 +98,13 @@
 
       <!-- 空日程状态（无节点且无待定考试时，不显示孤立此刻线） -->
       <view class="empty-day-card {{dayTransition}}" wx:if="{{isEmptyDay}}">
-        <view class="empty-day-icon">○</view>
-        <view class="empty-day-title">今日暂无安排</view>
-        <view class="empty-day-sub">这一天没有课程与考试，可以记一条临时安排</view>
+        <view wx:if="{{emptyDayEncouragement}}" class="empty-sunrise" aria-hidden="true">
+          <view class="empty-sun"></view><view class="empty-horizon"></view>
+        </view>
+        <view wx:else class="empty-day-icon">○</view>
+        <view class="empty-day-title">{{isToday ? '今日暂无安排' : '这天暂无安排'}}</view>
+        <view class="empty-day-line" wx:if="{{emptyDayEncouragement}}">{{emptyDayLine}}</view>
+        <view class="empty-day-sub" wx:else>这一天没有课程与考试，可以记一条临时安排</view>
         <view class="empty-add-btn" hover-class="hover-dim" bindtap="onOpenAddTemp">+ 添加临时安排</view>
       </view>
 

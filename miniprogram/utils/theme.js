@@ -188,6 +188,10 @@ var DEFAULT_APPEARANCE = {
   bgOpacity: 100,
   bgScope: 'all',
   weekAnim: 'light',
+  emptyDayEncouragement: true,
+  wallpaperTop: 24,
+  wallpaperBottom: 12,
+  wallpaperFont: 100,
   darkMode: 'light',
 }
 
@@ -539,6 +543,10 @@ function normalizeAppearance(raw) {
   base.bgScrim = clampInt(raw.bgScrim, 0, 85, DEFAULT_APPEARANCE.bgScrim)
   base.bgOpacity = clampInt(raw.bgOpacity, 20, 100, DEFAULT_APPEARANCE.bgOpacity)
   base.bgScope = raw.bgScope === 'index' ? 'index' : 'all'
+  base.emptyDayEncouragement = raw.emptyDayEncouragement !== false
+  base.wallpaperTop = clampInt(raw.wallpaperTop, 10, 38, DEFAULT_APPEARANCE.wallpaperTop)
+  base.wallpaperBottom = clampInt(raw.wallpaperBottom, 0, 25, DEFAULT_APPEARANCE.wallpaperBottom)
+  base.wallpaperFont = clampInt(raw.wallpaperFont, 70, 135, DEFAULT_APPEARANCE.wallpaperFont)
   base.weekAnim = (raw.weekAnim === 'off' || raw.weekAnim === 'light' || raw.weekAnim === 'vivid')
     ? raw.weekAnim
     : DEFAULT_APPEARANCE.weekAnim

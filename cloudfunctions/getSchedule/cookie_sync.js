@@ -78,7 +78,7 @@ exports.handle = async function (ev, h) {
     var segs = raw.split(';')
     segs.forEach(function (seg) {
       var s = String(seg).trim()
-      if (s.indexOf('=') > 0) jar.update(s)
+      if (s.indexOf('=') > 0) jar.update(s, h.ENDPOINTS.electives)
     })
     if (jar.names().length === 0) {
       return { code: -1, msg: '未解析到有效的 Cookie，请粘贴形如 a=1; b=2 的整行内容' }

@@ -1,6 +1,6 @@
 'use strict'
 /**
- * 测试：v1.1.0 离线课表转递码（utils/transfer.js）、本地 Canvas 二维码（utils/qrcode.js）与单好友存储
+ * 测试：v1.1.0 离线课表转递码（pages/compare/transfer.js）、本地 Canvas 二维码（pages/compare/qrcode.js）与单好友存储
  */
 const path = require('path')
 const kit = require('./lib/kit.js')
@@ -8,8 +8,8 @@ const paths = require('./lib/paths.js')
 const createWxStub = require('./lib/wxstub.js').createWxStub
 
 const MINI_DIR = path.join(paths.PROJECT_ROOT, 'miniprogram')
-const TRANSFER_FILE = path.join(MINI_DIR, 'utils', 'transfer.js')
-const QRCODE_FILE = path.join(MINI_DIR, 'utils', 'qrcode.js')
+const TRANSFER_FILE = path.join(MINI_DIR, 'pages', 'compare', 'transfer.js')
+const QRCODE_FILE = path.join(MINI_DIR, 'pages', 'compare', 'qrcode.js')
 const LOCAL_STORE_FILE = path.join(MINI_DIR, 'utils', 'local_store.js')
 
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'

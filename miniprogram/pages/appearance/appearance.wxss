@@ -545,3 +545,12 @@
   color: #FFFFFF;
   font-weight: 600;
 }
+
+/* v1.4: restrained entrance and tactile feedback; respect motion preference. */
+.motion-on .modal-mask { animation: veil-in .18s ease-out both; }
+.motion-on .timeline-list { animation: content-in .24s cubic-bezier(.22,1,.36,1) both; }
+.motion-on button { transition: opacity .14s ease, transform .14s ease; }
+.motion-on button:active { transform: scale(.98); opacity: .86; }
+.motion-off view, .motion-off button { animation: none !important; transition: none !important; }
+@keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes content-in { from { opacity: .45; transform: translateY(8rpx); } to { opacity: 1; transform: translateY(0); } }

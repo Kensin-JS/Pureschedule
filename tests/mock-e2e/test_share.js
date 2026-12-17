@@ -43,7 +43,7 @@ function run() {
     '')
 
   const appJson = JSON.parse(fs.readFileSync(path.join(MINI_DIR, 'app.json'), 'utf8'))
-  const missingPages = (appJson.pages || []).filter(function (p) {
+  const missingPages = require('./lib/routes')(appJson).filter(function (p) {
     const js = fs.readFileSync(path.join(MINI_DIR, p + '.js'), 'utf8')
     return !/onShareAppMessage\s*:/.test(js) || !/onShareTimeline\s*:/.test(js)
   })

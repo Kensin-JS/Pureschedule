@@ -6,7 +6,7 @@ const store = require('../../miniprogram/utils/local_store')
 const sync = require('../../miniprogram/utils/sync')
 const build = require('../../miniprogram/utils/build')
 const metrics = require('../../miniprogram/utils/course_metrics')
-const transfer = require('../../miniprogram/utils/transfer')
+const transfer = require('../../miniprogram/pages/compare/transfer')
 const util = require('../../miniprogram/utils/schedule_util')
 let current
 global.Page = def => { current = def }
@@ -38,7 +38,67 @@ const a = { yearText: sem.yearText, term: 1, courseName: '高数', courseCode: '
 const b = Object.assign({}, a, {courseCode:'B', details:[]})
 const data = { schedule, grades: { courses: [a] }, gxk: { courses: [] }, exams: { exams: [{date:'2026-09-06'}] } }
 const ok = kit.ok
+function checkBuildingTimes() {
+  const morning = {...c, name:'大学英语读写I', campus:'湖光校区', location:'广学楼410(多)', sectionStart:3, sectionEnd:4}
+  const afternoon = {...c, name:'实验', location:'明德楼B5201', sectionStart:7, sectionEnd:8}
+  const regular = {...morning, name:'常规课', location:'主楼101', day:2}
+  const sample = {...schedule, courses:[morning, afternoon, regular]}
+  const grid = page('index')
+  grid.applyScheduleData(sample,'')
+  grid.switchWeek(1)
+  const [am, pm] = grid.data.dayColumns[0]
+  grid.onCourseTap(event({card:am}))
+  ok('广学楼卡片及详情按 10:05–11:35 连上', am.timing.cardTime === '10:05' &&
+    grid.data.detail.timing.endTime === '11:35' && grid.data.detail.timing.continuous)
+  ok('无校区的明德楼课程按 16:25–17:55 连上', pm.timing.cardTime === '16:25' &&
+    pm.timing.endTime === '17:55' && pm.timing.continuous)
+  const normal = grid.data.dayColumns[1][0].timing
+  ok('其他楼与左侧节次轴保持校历时间', !normal.cardTime && normal.startTime === '10:15' &&
+    normal.endTime === '11:50' && grid.data.sections[2].t1 === '10:15' && grid.data.sections[6].t1 === '16:30')
+  ok('其他校区同名楼、缺少教室、其他节次不提前',
+    !util.resolveCourseRange({...morning,campus:'阳江校区'}).cardTime &&
+    !util.resolveCourseRange({...morning,location:''}).cardTime &&
+    !util.resolveCourseRange({...c,location:'广学楼410'}).cardTime)
+  ok('第 4、8 节紧接前一节，跨节课程仅调整相应边界',
+    util.resolveCourseRange({...morning,sectionStart:4}).startTime === '10:50' &&
+    util.resolveCourseRange({...afternoon,sectionStart:8}).startTime === '17:10' &&
+    util.resolveCourseRange({...morning,sectionStart:1}).endTime === '11:35' &&
+    util.resolveCourseRange({...morning,sectionEnd:6}).endTime === '16:05')
+  const partner = {semester:sem, courses:[{...afternoon,location:'湖光校区 明德楼B5201'}]}
+  const timeline = util.buildDayTimeline({
+    dateStr:sem.startDate, todayStr:sem.startDate, nowMinutes:605,
+    mySchedule:{...sem,courses:[morning]}, compareMode:true, partnerSchedule:partner,
+    tempEvents:[{time:'10:06'}, {time:'11:35'}],
+  })
+  const [lesson, during, after, friend] = timeline.nodes
+  ok('今日页准点开始、连上 90 分钟，临时安排在下课时不再冲突',
+    lesson.isOngoing && lesson.remainMin === 90 && during.hasOverlap && !after.hasOverlap)
+  grid._partnerSchedule = partner
+  grid.setData({compareMode:true})
+  grid.buildGrid()
+  ok('双人课表与今日页好友课程时间一致', friend.timeText === '16:25-17:55' &&
+    grid.data.dayColumns[0].find(x=>x.owner==='partner').timing.cardTime === friend.startTime)
+  const wall = page('wallpaper')
+  wall.applySchedule(sample)
+  wall.setData({activeWeek:1})
+  wall.buildPreviewGrid()
+  const labels = []
+  const ctx = new Proxy({fillText:t=>labels.push(t), measureText:t=>({width:t.length*20})},
+    {get:(target,key)=>target[key] || (()=>{})})
+  wall.drawScheduleContent(ctx,1080,2340)
+  ok('壁纸预览和导出都标出提前上课时间', wall.data.dayColumns[0][0].cardTime === '10:05' &&
+    labels.includes('10:05') && labels.includes('16:25') && !labels.includes('10:15'))
+  grid.onMoveOnce()
+  grid.onOverrideLocationInput({detail:{value:'主楼101'}})
+  grid.onSaveOverride()
+  ok('单次换楼恢复校历时间', grid.data.dayColumns[0][0].timing.startTime === '10:15')
+  grid.switchWeek(2)
+  ok('其他周仍按原教学楼时间上课',grid.data.dayColumns[0][0].timing.cardTime === '10:05')
+  wx.removeStorageSync('courseOverrides')
+}
+
 async function run() {
+  checkBuildingTimes()
   const next = build.semesterAt(Date.parse('2027-02-10T00:00:00Z'))
   const fall = build.semesterAt(Date.parse('2027-09-10T00:00:00Z'))
   ok('春季与秋季自动切换', next.term === 2 && next.yearText === sem.yearText && fall.term === 1 && fall.year === '2027')
@@ -63,6 +123,7 @@ async function run() {
   ok('无编号的同名多条拒绝猜测', !sync.matchDetailCourse({...a,courseCode:''},[a,b],[a]))
   ok('无编号的唯一名称可回填', !!sync.matchDetailCourse({...a,courseCode:''},[a],[a]))
   wx.showActionSheet = o => o.success({tapIndex:1})
+  wx.showModal = o => o.success({confirm:true})
   const replaced = await sync.saveManualResult({code:0,data:{schedule,degraded:{grades:true,exams:true}}},'full')
   ok('更换账号不合并旧成绩和考试', !replaced.data.grades && !replaced.data.exams && !replaced.data.config.historySyncedAt)
   sync.saveCloudResult({code:0,data},'full')

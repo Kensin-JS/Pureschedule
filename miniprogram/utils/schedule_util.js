@@ -159,7 +159,8 @@ function filterUnscheduledForWeek(unscheduledList, rawWeek, totalWeeks) {
     var normText = normalizeDigits(u.weeksText || '').replace(/^\s+|\s+$/g, '')
     var matched = false
     if (normText) {
-      var parsed = build.parseWeeks(normText)
+      var parsedInfo = {}
+      var parsed = build.parseWeeks(normText, tw, parsedInfo)
       var nums = []
       for (j = 0; j < parsed.length; j++) {
         if (typeof parsed[j] === 'number' && !isNaN(parsed[j])) {
@@ -169,7 +170,8 @@ function filterUnscheduledForWeek(unscheduledList, rawWeek, totalWeeks) {
       if (nums.length > 0) {
         matched = nums.indexOf(rw) >= 0
       } else {
-        matched = true
+        // 保留教务的待定说明，已解析但整段越界或停课的周次不再展示。
+        matched = !parsedInfo.outOfRange
       }
     } else if (Array.isArray(u.weeks) && u.weeks.length > 0) {
       matched = u.weeks.indexOf(rw) >= 0
@@ -237,20 +239,39 @@ function parseExamTime(timeStr) {
   }
 }
 
-function resolveSectionRange(sectionTimes, secStart, secEnd) {
-  var s = parseInt(secStart, 10)
-  var e = parseInt(secEnd, 10)
+// 湖光校区广学楼、明德楼：每节 45 分钟，3–4、7–8 节之间不休息。
+// 左侧节次栏仍用校历时间，按调课后的实际地点单独解析每门课。
+var HUGUANG_TIMES = {
+  3: ['10:05', '10:50'], 4: ['10:50', '11:35'],
+  7: ['16:25', '17:10'], 8: ['17:10', '17:55'],
+}
+
+function usesHuguangTimes(course) {
+  var campus = String(course.campus || '').replace(/\s/g, '')
+  // 手动课程和好友转递码可能只有地点。
+  if (campus && campus !== '湖光校区' && campus !== '湖光') return false
+  var location = String(course.location || '').replace(/\s/g, '')
+  return /^[@＠]?(?:[（(【\[]?湖光(?:校区)?[）)】\]]?[-·/]?)?(广学楼|明德楼)/.test(location)
+}
+
+function resolveCourseRange(course, sectionTimes) {
+  var s = parseInt(course.sectionStart, 10)
+  var e = parseInt(course.sectionEnd, 10)
   if (isNaN(s) || s < 1) s = 1
   if (isNaN(e) || e < s) e = s
   var stMap = (sectionTimes && typeof sectionTimes === 'object') ? sectionTimes : build.SECTION_TIMES
-  var stPair = stMap[s] || (build.SECTION_TIMES && build.SECTION_TIMES[s]) || null
-  var enPair = stMap[e] || (build.SECTION_TIMES && build.SECTION_TIMES[e]) || null
+  var special = usesHuguangTimes(course)
+  var earlyStart = special && HUGUANG_TIMES[s]
+  var stPair = earlyStart || stMap[s] || build.SECTION_TIMES[s]
+  var enPair = (special && HUGUANG_TIMES[e]) || stMap[e] || build.SECTION_TIMES[e]
   var startMin = (stPair && stPair[0]) ? timeToMin(stPair[0]) : -1
   var endMin = (enPair && enPair[1]) ? timeToMin(enPair[1]) : -1
   if (startMin < 0 || endMin < 0) return null
   return {
     sectionStart: s,
     sectionEnd: e,
+    cardTime: earlyStart ? earlyStart[0] : '',
+    continuous: special && ((s === 3 && e === 4) || (s === 7 && e === 8)),
     startTime: minToTime(startMin),
     endTime: minToTime(endMin),
     startMin: startMin,
@@ -458,7 +479,7 @@ function buildDayTimeline(params) {
       var c = myCourses[i]
       if (!c || c.day !== weekday) continue
       if (!Array.isArray(c.weeks) || c.weeks.indexOf(myRawWeek) < 0) continue
-      var range = resolveSectionRange(mySt, c.sectionStart, c.sectionEnd)
+      var range = resolveCourseRange(c, mySt)
       if (!range) continue
       var ck = 'me|' + (c.name || '') + '|' + range.sectionStart + '|' + range.sectionEnd + '|' + (c.location || '')
       if (seenCourse[ck]) continue
@@ -506,7 +527,7 @@ function buildDayTimeline(params) {
         var pc = pCourses[i]
         if (!pc || pc.day !== weekday) continue
         if (!Array.isArray(pc.weeks) || pc.weeks.indexOf(pRawWeek) < 0) continue
-        var pRange = resolveSectionRange(build.SECTION_TIMES, pc.sectionStart, pc.sectionEnd)
+        var pRange = resolveCourseRange(pc, partnerSchedule.sectionTimes)
         if (!pRange) continue
         var pk = 'partner|' + (pc.name || '') + '|' + pRange.sectionStart + '|' + pRange.sectionEnd + '|' + (pc.location || '')
         if (seenPartner[pk]) continue
@@ -712,7 +733,7 @@ function markTime(nodes, dateStr, todayStr, nowMinutes) {
         }
       }
       nodes.splice(insertIdx, 0, {
-        kind: 'now',
+        kind: 'now', motionKey: 'clock',
         startMin: nowMinutes,
         endMin: nowMinutes,
         time: nowText,
@@ -832,8 +853,11 @@ function mergeCoursesWithUserEdits(baseCourses, customCourses, overrides, termKe
       var label = '第' + week + '周 · ' + item.name
       if (!change.hidden && dest && (!limit || dest <= limit)) {
         var move = Object.assign({}, item, {
-          day: change.day, sectionStart: change.sectionStart, sectionEnd: change.sectionEnd,
-          location: change.location, weeks: [dest], weeksText: dest + '周',
+          day: change.day !== undefined ? change.day : item.day,
+          sectionStart: change.sectionStart !== undefined ? change.sectionStart : item.sectionStart,
+          sectionEnd: change.sectionEnd !== undefined ? change.sectionEnd : item.sectionEnd,
+          location: change.location !== undefined ? change.location : item.location,
+          weeks: [dest], skippedWeeks: [], weeksText: dest + '周',
           onceKey: onceKey, sourceWeek: week, isOverridden: true,
         })
         result.push(move)
@@ -864,6 +888,7 @@ module.exports = {
   minToTime: minToTime,
   colorIndexOf: colorIndexOf,
   resolveScheduleTerm: resolveScheduleTerm,
+  resolveCourseRange: resolveCourseRange,
   filterUnscheduledForWeek: filterUnscheduledForWeek,
   parseExamTime: parseExamTime,
   buildDayTimeline: buildDayTimeline,

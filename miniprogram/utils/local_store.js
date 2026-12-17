@@ -493,7 +493,8 @@ function getRecurringEventsForDate(dateStr, rawWeek) {
   for (i = 0; i < list.length; i++) {
     var ev = list[i]
     if (ev.weekday !== weekday) continue
-    if (ev.startWeek > 0 && ev.endWeek > 0 && rw > 0) {
+    if (ev.startWeek > 0 && ev.endWeek > 0) {
+      if (!(rw > 0)) continue
       if (rw < ev.startWeek || rw > ev.endWeek) continue
     }
     var weekDesc = (ev.startWeek > 0 && ev.endWeek > 0)
@@ -624,8 +625,8 @@ function deleteCountdown(id) {
 }
 
 function clearAllCountdowns() {
-  if (!hasWxStorage()) return
-  try { wx.removeStorageSync(COUNTDOWNS_KEY) } catch (e) { /* 忽略 */ }
+  if (!hasWxStorage()) return false
+  try { wx.removeStorageSync(COUNTDOWNS_KEY); editVersion += 1; return true } catch (e) { return false }
 }
 
 // ── 课程便签（按课程名存储，重同步不丢失） ──
@@ -683,8 +684,8 @@ function saveCourseNote(courseName, noteText) {
 }
 
 function clearAllCourseNotes() {
-  if (!hasWxStorage()) return
-  try { wx.removeStorageSync(COURSE_NOTES_KEY) } catch (e) { /* 忽略 */ }
+  if (!hasWxStorage()) return false
+  try { wx.removeStorageSync(COURSE_NOTES_KEY); editVersion += 1; return true } catch (e) { return false }
 }
 
 // ── 自定义课程 ──
@@ -841,8 +842,8 @@ function deleteCustomCourse(id) {
 }
 
 function clearAllCustomCourses() {
-  if (!hasWxStorage()) return
-  try { wx.removeStorageSync(CUSTOM_COURSES_KEY) } catch (e) { /* 忽略 */ }
+  if (!hasWxStorage()) return false
+  try { wx.removeStorageSync(CUSTOM_COURSES_KEY); editVersion += 1; return true } catch (e) { return false }
 }
 
 // ── 教务调课 / 隐藏覆写 ──
@@ -951,8 +952,8 @@ function removeCourseOverride(slotKey) {
 }
 
 function clearAllCourseOverrides() {
-  if (!hasWxStorage()) return
-  try { wx.removeStorageSync(COURSE_OVERRIDES_KEY) } catch (e) { /* 忽略 */ }
+  if (!hasWxStorage()) return false
+  try { wx.removeStorageSync(COURSE_OVERRIDES_KEY); editVersion += 1; return true } catch (e) { return false }
 }
 
 // ── 公选 / 毕业目标学分（本地自填兜底） ──

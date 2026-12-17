@@ -8,7 +8,7 @@ const fs = require('fs')
 const kit = require('./lib/kit.js')
 const paths = require('./lib/paths.js')
 
-// 本脚本专门跑「cheerio 缺失 -> 正则降级」路径（线上若真装了 cheerio 则走另一条分支）
+// 本脚本专门跑「cheerio 缺失 -> 正则降级」路径（模拟显式启用但找不到可选依赖）
 process.env.KB_MOCK_CHEERIO = 'off'
 
 // ── 先捕获 console 输出（用于验证密码不外泄 + cheerio 降级提示）──
@@ -26,6 +26,7 @@ const captured = []
 
 const CF_DIR = paths.CF_DIR
 const OUT = paths.OUT_DIR
+process.env.KB_USE_CHEERIO = '1'
 const cf = require(path.join(CF_DIR, 'index.js'))
 const axiosStub = require('axios')
 

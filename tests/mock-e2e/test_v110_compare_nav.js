@@ -255,6 +255,7 @@ async function run() {
     syncedAt: '2026-12-01T00:00:00.000Z',
     config: {},
   })
+  sync.invalidateLocalData()
   const healed = sync.loadLocalData()
   kit.ok('C5b sync.loadLocalData() 脏缓存自愈删除 localData，仍保留 dailyTempEvents 与 partnerSchedule',
     healed === null
@@ -296,7 +297,7 @@ async function run() {
     '')
 
   // ── 4b. index.js 未登录比对空闲回归 + weekOfDate DST 安全回归 + compare.js 多学期零课切换回归 ──
-  wxStub.removeStorageSync('localData')
+  sync.clearLocalData()
   const noStartPartner = {
     nickname: '无起始日好友',
     semester: { yearText: '2026-2027', term: 1, name: '2026-2027学年第1学期', startDate: '', totalWeeks: 19 },
@@ -447,7 +448,7 @@ async function run() {
     Array.isArray(appJson.pages)
       && appJson.pages[0] === 'pages/index/index'
       && appJson.pages.indexOf('pages/today/today') >= 0
-      && appJson.pages.indexOf('pages/compare/compare') >= 0
+      && require('./lib/routes')(appJson).indexOf('pages/compare/compare') >= 0
       && appJson.pages.indexOf('pages/settings/settings') >= 0
       && JSON.stringify(tabPaths) === '["pages/today/today","pages/index/index","pages/settings/settings"]'
       && JSON.stringify(tabTexts) === '["今日","周课表","设置"]'
@@ -485,8 +486,8 @@ async function run() {
   const strictEs5Rel = [
     'utils/schedule_util.js',
     'utils/local_store.js',
-    'utils/transfer.js',
-    'utils/qrcode.js',
+    'pages/compare/transfer.js',
+    'pages/compare/qrcode.js',
     'pages/today/today.js',
     'pages/compare/compare.js',
     'utils/theme.js',
@@ -556,8 +557,8 @@ async function run() {
   const noAdJs = [
     'pages/today/today.js',
     'pages/compare/compare.js',
-    'utils/transfer.js',
-    'utils/qrcode.js',
+    'pages/compare/transfer.js',
+    'pages/compare/qrcode.js',
     'pages/index/index.js',
   ]
   const noAdWxml = [

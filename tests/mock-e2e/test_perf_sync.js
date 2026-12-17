@@ -63,7 +63,7 @@ async function run() {
   const badTkRes = await cf.main({ action: 'syncWithTicket', sessionTicket: 'invalid-ticket', scope: 'current' })
   kit.ok('P2.1 syncWithTicket 无效票据返回 code=1002', badTkRes.code === 1002, 'code=' + badTkRes.code)
 
-  const expiredTicket = internal.encryptMfaTicket({
+  const expiredTicket = ((payload) => require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => internal.encryptMfaTicket(payload)))({
     kind: 'jwSession',
     cookieEntries: [{ name: 'WFWSESSID', value: 'MOCK', path: '/' }],
     issuedAt: Date.now() - internal.SESSION_TICKET_TTL - 10000,
@@ -106,6 +106,7 @@ async function run() {
   const wxStub = createWxStub({
     callFunction: function (o) { return cloudHandler(o) },
   })
+  wxStub.showActionSheet = function (o) { o.success({ tapIndex: 0 }) }
   wxStub.showLoading = function () {}
   wxStub.hideLoading = function () {}
   wxStub.showModal = function (o) {
@@ -140,6 +141,7 @@ async function run() {
     campus: '湖光校区',
   })
   wxStub.setStorageSync('localData', seeded)
+  sync.invalidateLocalData()
 
   // 再做一次 current 同步（只抓本学期，但应保留历史 terms / 历史 exams / 旧课程 details / historySyncedAt）
   const curSync = await sync.syncViaCloud(FAKE_USER, FAKE_PWD, 'current')
@@ -186,6 +188,7 @@ async function run() {
   const localForPatch = sync.loadLocalData()
   localForPatch.grades.courses.forEach(function (c) { if (c.yearText === '2025-2026') delete c.details })
   wxStub.setStorageSync('localData', localForPatch)
+  sync.invalidateLocalData()
   const gdOk = await sync.fetchTermGradeDetailsViaTicket('2025-2026', '2')
   const patchedLocal = sync.loadLocalData()
   const patchedCourse = patchedLocal.grades.courses.find(function (c) { return c.yearText === '2025-2026' && c.courseCode === 'CS101' })
@@ -296,7 +299,7 @@ async function run() {
     internal.SESSION_TICKET_TTL === 7 * 24 * 60 * 60 * 1000,
     'ttl=' + internal.SESSION_TICKET_TTL)
 
-  const twoDaysAgoTicket = internal.encryptMfaTicket({
+  const twoDaysAgoTicket = ((payload) => require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => internal.encryptMfaTicket(payload)))({
     kind: 'jwSession',
     cookieEntries: [{ name: 'WFWSESSID', value: 'MOCKWFWSESSION456', path: '/' }],
     issuedAt: Date.now() - 2 * 24 * 60 * 60 * 1000,

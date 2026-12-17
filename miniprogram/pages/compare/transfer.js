@@ -1,5 +1,5 @@
 // utils/transfer.js —— 纯离线课表转递码 PSKB1:... 编解码（字典去重 + 周次位掩码 + 纯 ES5 LZ77 + CRC-16 + Base64Url）
-var scheduleUtil = require('./schedule_util.js')
+var scheduleUtil = require('../../utils/schedule_util.js')
 
 var PREFIX = 'PSKB1:'
 var FORMAT_VERSION = 1
@@ -10,7 +10,7 @@ var MAX_DECOMPRESSED_BYTES = 65536
 var B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 var B64_REV = (function () {
-  var map = {}
+  var map = Object.create(null)
   var i
   for (i = 0; i < B64_ALPHABET.length; i++) {
     map[B64_ALPHABET.charAt(i)] = i
@@ -323,7 +323,7 @@ function decodeCourseType(code) {
 function formatRangeCompact(weeks) {
   if (!Array.isArray(weeks) || weeks.length === 0) return ''
   var uniq = []
-  var seen = {}
+  var seen = Object.create(null)
   var i
   for (i = 0; i < weeks.length; i++) {
     var w = parseInt(weeks[i], 10)
@@ -396,11 +396,11 @@ function encodeTransferCode(payload) {
   }
 
   var courseNames = []
-  var nameMap = {}
+  var nameMap = Object.create(null)
   var locations = []
-  var locMap = {}
+  var locMap = Object.create(null)
   var teachers = []
-  var teacherMap = {}
+  var teacherMap = Object.create(null)
 
   function intern(arr, map, s) {
     var key = trimStr(s)

@@ -10,7 +10,7 @@
  *   ④b  node server/test_week_parser_spec.js        parseWeeks 参考规格对照（贴 summary）
  *   ⑤   node --check 全部 miniprogram / cloudfunctions 下的 .js   语法检查
  *   ⑥   node tools/sim-smoke.js                     模拟器冒烟（只连本机 IDE 端口 9421）
- *   ⑦   隐私 grep：miniprogram/ cloudfunctions/ tests/ 下 *.js *.wxml *.json *.html
+ *   ⑦   全仓隐私扫描，包括 server、tools、测试、Markdown 和根目录配置
  *   ⑧   产物一致性：miniprogram/data/snapshot.js + server/public/exams.json + grades.json
  *
  * 用法（项目根目录）：
@@ -19,17 +19,8 @@
  *   --skip-sim  跳过 ⑥ sim-smoke（不连 IDE 端口）
  *   --json      只输出 JSON（results + summary），供巡检面板解析
  *
- * 隐私 grep 说明（重要，脚本内不写任何真实身份字面量）：
- *   内置的是**通用正则骨架**（12 位纯数字 / 11 位纯数字，覆盖学号/手机号形态）。
- *   需要更精确的模式时，从环境变量 KB_PRIVACY_PATTERNS 或项目根的 .privacy-patterns
- *   读取（两者格式一致：JSON 数组，或每行一个正则）。读取后会**覆盖**内置骨架，例如：
- *     # .privacy-patterns（每行一个正则）
- *     \b2024\d{8}\b
- *     陈某某
- *   也可用环境变量一次注入：$env:KB_PRIVACY_PATTERNS='["\b\d{12}\b","张三"]'
- *
- * 默认排除：tests/mock-e2e/（HANDOVER §8.8 明确为「假身份，含隐私字段以验证脱敏」的
- * mock fixtures）。可用 KB_PRIVACY_EXCLUDE 追加排除项（逗号或换行分隔）。
+ * 可在根目录 .privacy-patterns 或 KB_PRIVACY_PATTERNS 中追加正则，不能覆盖内置规则。
+ * 本地项目配置只豁免相应的应用标识，公开工程无此豁免。
  *
  * sim-smoke 说明：只连接本机开发者工具自动化端口（默认 9421）。端口未开 → SKIP，不算 FAIL。
  *
@@ -238,86 +229,11 @@ async function checkSimSmoke(args) {
 // ---------------------------------------------------------------------------
 // ⑦ 隐私 grep
 // ---------------------------------------------------------------------------
-const SCAN_ROOTS = ['miniprogram', 'cloudfunctions', 'tests'];
-const SCAN_EXTS = { '.js': true, '.wxml': true, '.json': true, '.html': true };
-const DEFAULT_EXCLUDES = ['tests/mock-e2e'];
-
-// 内置通用正则骨架（不含任何真实身份字面量）
-const DEFAULT_PRIVACY_PATTERNS = [
-  { name: '12 位纯数字（学号形态）', re: /\b\d{12}\b/ },
-  { name: '11 位纯数字（手机号形态）', re: /\b\d{11}\b/ },
-];
-
-function parsePatternText(raw) {
-  const s = String(raw).trim();
-  if (s.charAt(0) === '[') {
-    try {
-      const arr = JSON.parse(s);
-      if (Array.isArray(arr)) return arr.map(String);
-    } catch (_) { /* 回退按行解析 */ }
-  }
-  return s.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
-}
-
-function loadPrivacyPatterns() {
-  let raw = process.env.KB_PRIVACY_PATTERNS;
-  if (!raw) {
-    const f = path.join(ROOT, '.privacy-patterns');
-    if (fs.existsSync(f)) raw = fs.readFileSync(f, 'utf8');
-  }
-  if (!raw) return DEFAULT_PRIVACY_PATTERNS;
-  return parsePatternText(raw).map(function (s, i) {
-    try { return { name: 'pattern#' + (i + 1), re: new RegExp(s) }; }
-    catch (e) { return { name: 'pattern#' + (i + 1) + '(非法)', re: null }; }
-  }).filter(function (p) { return p.re !== null; });
-}
-
-function loadExcludes() {
-  const list = DEFAULT_EXCLUDES.slice();
-  const extra = process.env.KB_PRIVACY_EXCLUDE;
-  if (extra) {
-    extra.split(/[,\n]/).map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (s) { list.push(s); });
-  }
-  return list;
-}
-
-function isExcluded(rel, excludes) {
-  const r = rel.split(path.sep).join('/');
-  if (r.split('/').indexOf('node_modules') !== -1) return true;
-  return excludes.some(function (ex) {
-    const e = String(ex).replace(/^\/+|\/+$/g, '');
-    if (!e) return false;
-    return r === e || r.indexOf(e + '/') === 0 || r.indexOf('/' + e + '/') !== -1;
-  });
-}
-
 function checkPrivacy() {
-  const patterns = loadPrivacyPatterns();
-  const excludes = loadExcludes();
-  const hits = [];
-  let files = 0;
-  SCAN_ROOTS.forEach(function (root) {
-    walkFiles(path.join(ROOT, root), function (file) {
-      if (!SCAN_EXTS[path.extname(file).toLowerCase()]) return;
-      const rel = path.relative(ROOT, file).split(path.sep).join('/');
-      if (isExcluded(rel, excludes)) return;
-      files++;
-      let lines;
-      try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/); } catch (_) { return; }
-      lines.forEach(function (line, i) {
-        for (const p of patterns) {
-          if (p.re.test(line)) { hits.push(rel + ':' + (i + 1)); break; }
-        }
-      });
-    });
-  });
-  hits.sort();
-  const ok = hits.length === 0;
-  const shown = hits.slice(0, 20).join('  ');
-  const detail = ok
-    ? '扫描 ' + files + ' 个文件，0 命中（内置骨架 ' + patterns.length + ' 条）'
-    : '命中 ' + hits.length + ' 处：' + shown + (hits.length > 20 ? ' …' : '');
-  record('7', '隐私 grep (miniprogram/ cloudfunctions/ tests/)', ok ? 'PASS' : 'FAIL', detail);
+  const { scan } = require('./privacy')
+  const result = scan(ROOT, { publicTree: !fs.existsSync(path.join(ROOT, '.private-project')) })
+  record('7', '全仓隐私扫描', result.hits.length ? 'FAIL' : 'PASS',
+    result.files + ' 个文件，' + result.hits.length + ' 处命中 ' + result.hits.slice(0, 20).join(' '))
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +306,8 @@ async function main() {
   checkWeekCurrent();
   checkWeekSpec();
   checkNodeSyntax();
+  const check = runNode('tools/verify-client.js');
+  record('5b', '页面路由、事件和分包引用', check.status === 0 ? 'PASS' : 'FAIL', combined(check).trim().slice(0, 480));
   await checkSimSmoke(args);
   checkPrivacy();
   checkArtifacts();

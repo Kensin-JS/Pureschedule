@@ -8,9 +8,9 @@ var ad = require('../../utils/ad.js')
 var localStore = require('../../utils/local_store.js')
 
 var WEEK_ANIM_OPTIONS = [
-  { id: 'off', label: '关闭', desc: '已关闭，切周立即切换无过渡' },
-  { id: 'light', label: '轻柔', desc: '小幅快速滑入，兼顾顺滑与跟手' },
-  { id: 'vivid', label: '灵动', desc: '较大幅度平滑过渡，方向感更明显' },
+  { id: 'off', label: '关闭', desc: '立即切换，不播放过渡动画' },
+  { id: 'light', label: '轻柔', desc: '切换周次与日期时轻轻滑入' },
+  { id: 'vivid', label: '灵动', desc: '切换方向更明显，弹窗轻快展开' },
 ]
 
 function weekAnimDescOf(mode) {

@@ -125,7 +125,7 @@ async function run() {
       && cdItems[2].title === '开学日' && cdItems[2].isPast === true,
     JSON.stringify(cdItems.map(function (x) { return x.title + ':' + x.daysLeft })))
 
-  // V2.3 上课中（10:15-11:50 在 10:41）进行中状态与进度计算（不落到卡片下方）
+  // V2.3 广学楼 3–4 节连上，10:41 已过 36 分钟
   const ongoingTl = su.buildDayTimeline({
     dateStr: '2026-12-09',
     todayStr: '2026-12-09',
@@ -141,14 +141,14 @@ async function run() {
     tempEvents: [],
   })
   const ongoingCourse = ongoingTl.nodes[0]
-  kit.ok('V2.3 课程进行中 (10:15-11:50 @ 10:41) 高亮课程节点与剩余时长且不生成底部红线',
+  kit.ok('V2.3 广学楼进行中 (10:05-11:35 @ 10:41) 高亮课程节点与剩余时长且不生成底部红线',
     ongoingTl.hasOngoing === true
       && ongoingTl.nowLineIndex === -1
       && ongoingTl.nodes.length === 1
       && !!ongoingCourse && ongoingCourse.isOngoing === true
-      && ongoingCourse.progressPct === 27
-      && ongoingCourse.remainMin === 69
-      && ongoingCourse.ongoingLabel === '此刻 10:41 · 剩1小时9分',
+      && ongoingCourse.progressPct === 40
+      && ongoingCourse.remainMin === 54
+      && ongoingCourse.ongoingLabel === '此刻 10:41 · 剩54分钟',
     JSON.stringify(ongoingCourse))
 
   // ── 3. 课程便签、自定义课程与教务调课/隐藏覆写 ──

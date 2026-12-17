@@ -430,3 +430,7 @@
   background: var(--theme-primary-container, #D8E7FF);
   border-radius: 999rpx;
 }
+
+.motion-on button, .motion-on .btn-view { transition: opacity .14s ease, transform .14s ease; }
+.motion-on button:active, .motion-on .btn-view:active { opacity: .85; transform: scale(.98); }
+.motion-off view, .motion-off button { animation: none !important; transition: none !important; }

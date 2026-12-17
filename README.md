@@ -10,6 +10,15 @@
 
 ---
 
+## v1.4.0 更新
+
+- 湖光校区广学楼、明德楼的指定连堂课显示提前上课时间。切换日期和展开详情增加过渡动画，可在「设置 → 课表与页面动画」关闭。
+- 换号前二次确认，取消后保留旧资料。确认后清除原账号在本机的课程、日程、便签、好友和目标等资料。旧请求不能再覆盖新账号数据。
+- 修正单双周、学期开始前的日程与单次调课。减少成绩搜索、课表切换和壁纸导出时的重复工作。
+- 保留三个主标签页，其他页面按需加载，原分享路径不变。
+- 云函数要求微信可信调用身份和独立的服务端环境变量 `KB_MFA_KEY`，请使用密码学安全随机源生成至少 32 字节的密钥。旧版会话失效后需重新登录。不要将密钥写入仓库或客户端。
+- 公开源码中的 `project.config.json` 和 `miniprogram/config.local.js` 仅含占位配置。授权部署者应单独配置，遵守本仓库许可。
+
 ## v1.3.0 更新
 
 - **单次调课与停课**　点选周课表中当周的课程，可调整某一次课的周次、星期、节次或地点，也可停课。进入「学期统计」即可撤销。
@@ -27,7 +36,7 @@
 - **成绩全学年、搜索筛选、趋势图与 GPA 模拟（v1.2.0）**：`pages/grades/` 默认一次性列出全部学年成绩（支持下拉筛选），新增跨全学期关键词搜索、必修/选修/不及格筛选与排序、Canvas 2D 学期 GPA 折线趋势图以及 GPA 模拟试算器。
 - **公选目标学分进度与培养方案抓取（v1.2.0）**：`pages/gxk/` 新增公选课目标学分与毕业总学分进度条（支持教务 `N255076` / `N105515` 在线抓取与本地自填双层兜底）。
 - **原生三页签导航与「今日」时间轴日程（v1.1.0）**：`app.json` 升级原生底部 `tabBar`（「今日」｜「周课表」｜「设置」，选中色随全局主题联动）；`pages/today/` 自动聚合当日课程、考试与个人临时安排，支持日期切换、实时此刻线、本周无固定时段实践课提示及未登录离线使用；`local_store.js` 将个人临时日程与好友课表独立隔离存储。
-- **双人课表比对 & 纯离线转递码（v1.1.0）**：`pages/compare/` 支持输入展示昵称后将当前学期编码为纯离线 `PSKB1:...` 转递码（字典去重 + 周次位掩码 + 纯 JS LZ77 + CRC-16 + Base64Url，`utils/transfer.js`）并生成本地 Canvas 二维码（`utils/qrcode.js`）；支持剪贴板识别与 `wx.scanCode` 扫码导入 1 位好友，在「周课表」与「今日」页一键切换双色对比「我 vs Ta」并计算共同空闲时段（`utils/schedule_util.js`）。
+- **双人课表比对 & 纯离线转递码（v1.1.0）**：`pages/compare/` 支持输入展示昵称后将当前学期编码为纯离线 `PSKB1:...` 转递码（字典去重 + 周次位掩码 + 纯 JS LZ77 + CRC-16 + Base64Url，`pages/compare/transfer.js`）并生成本地 Canvas 二维码（`pages/compare/qrcode.js`）；支持剪贴板识别与 `wx.scanCode` 扫码导入 1 位好友，在「周课表」与「今日」页一键切换双色对比「我 vs Ta」并计算共同空闲时段（`utils/schedule_util.js`）。
 - **课表壁纸导出、切周动画与广告位封装（v1.0.9）**：新增 `pages/wallpaper/` 支持整周课表壁纸实时预览（版面内容、主题/纯白/深色底色、卡片不透明度、锁屏时间留白）与 Canvas 2D 高清保存相册；首页新增「关闭 / 轻柔 / 灵动」三档切周动画与边界回弹；`utils/ad.js` 封装设置页 Banner 与激励视频控制器（含 24h 补偿凭证与无填充临时放行；开源仓库广告位 ID 已脱敏置空）。
 - **全站转发与朋友圈分享（v1.0.8）**：全站页面统一接入右上角转发给朋友与分享到朋友圈（`utils/share.js`），统一落地首页 `/pages/index/index`，并使用无隐私空课表封面图（`share-card.png`）与 1:1 居中徽标图（`share-timeline.png`）；设置页与关于页新增「分享给好友」快捷按钮，云函数同步补充脱敏网关 5xx 诊断日志（`formatGatewayDiag`）。
 - **多方式同步与高可用容错**：支持**账号密码登录**（兼容教务二次认证 MFA）、**短信验证码登录**（含图形验证码）与**电脑浏览器 Cookie 导入同步**；内置教务强制确认拦截智能提示与统一认证网关 502 自动重试。
@@ -52,9 +61,9 @@
 ## 目录结构
 
 ```text
-├── miniprogram/                 # 微信小程序前端（严格 ES5 规范）
+├── miniprogram/                 # 微信小程序前端（新增模块采用 ES5）
 │   ├── pages/                   # today / index / compare / wallpaper / grades / gxk / exams / classroom / appearance / login / cookieimport / settings / about
-│   ├── utils/                   # build.js / sync.js / theme.js / share.js / ad.js / schedule_util.js / local_store.js / transfer.js / qrcode.js / cas.js / cookie.js / changelog.js
+│   ├── utils/                   # build.js / sync.js / theme.js / share.js / ad.js / schedule_util.js / local_store.js / cas.js / cookie.js / changelog.js
 │   ├── theme.json               # 微信原生浅/深色窗口配置
 │   ├── data/snapshot.js         # 空占位快照（不含任何个人数据）
 │   └── images/                  # 应用 Logo、TabBar 图标与分享封面图
@@ -71,7 +80,7 @@
 
 修改 `miniprogram/utils/build.js` 后运行 `node tools/sync-build.js` 生成云函数副本，用 `node tools/sync-build.js --check` 检查一致性。离线套件的模拟时钟与 2026 年秋季样本对齐，另有跨学期用例。
 
-在仓库根目录执行（需 Node.js 16+）：
+在仓库根目录执行（本地工具使用 Node.js 22.14+，建议 24。执行 npm ci 可启用 Acorn 语法检查）：
 
 ```bash
 # 运行一键离线巡检（含 Mock 端到端、构建一致性、隐私护栏等）

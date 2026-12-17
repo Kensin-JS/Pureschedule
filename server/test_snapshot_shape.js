@@ -44,8 +44,8 @@ const DATA_KEYS = ['schedule', 'grades', 'gxk', 'exams'];
 const MAX_BYTES = 2 * 1024;
 // 隐私字段名（按字段名递归判定，避免短串误报）
 const BANNED_KEYS = ['sjhm', 'zjhm', 'xh', 'xm', 'studentId', 'student', 'classGroup'];
-// 隐私字符串值（开发者本人的学号 / 姓名 / 班级 / 学院等，绝不允许出现在包内）
-const BANNED_VALUES = [];
+// 私有正则只从本机忽略文件或环境变量读取，不打印命中值。
+const PRIVATE_RULES = require('../tools/privacy').rules(path.resolve(__dirname, '..'));
 // 长数字串（手机号 / 学号形态）
 const LONG_DIGITS = /\b\d{11,}\b/;
 
@@ -70,17 +70,13 @@ function main() {
   }
 
   // ── 字符串值护栏：原始文本中不得出现隐私取值 / 长数字串 ──
-  const valueHits = BANNED_VALUES.filter(function (v) { return raw.indexOf(v) !== -1; });
-  if (valueHits.length === 0) {
-    pass('隐私字符串值', '未出现 ' + BANNED_VALUES.join('/'));
-  } else {
-    fail('隐私字符串值', '出现被禁值：' + valueHits.join('/'));
-  }
+  if (PRIVATE_RULES.some(re => re.test(raw))) fail('隐私字符串值', '命中私有规则')
+  else pass('隐私字符串值', '未命中私有规则')
   const longDigitHits = raw.match(LONG_DIGITS) || [];
   if (longDigitHits.length === 0) {
     pass('不含长数字串(手机号/学号)', '未命中 11 位以上连续数字');
   } else {
-    fail('不含长数字串(手机号/学号)', '命中 ' + longDigitHits.length + ' 处，如 ' + longDigitHits[0]);
+    fail('不含长数字串(手机号/学号)', '命中 ' + longDigitHits.length + ' 处');
   }
 
   // ── 加载快照数据 ──

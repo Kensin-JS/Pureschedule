@@ -152,3 +152,12 @@ button.retry-btn::after {
 .theme-root.theme-dark textarea {
   color: var(--theme-text, #EEF2F7);
 }
+
+/* 通用交互反馈仅作用于可点按的内容，关闭动画时不建立动画层。 */
+.motion-on .menu-row, .motion-on .seg-item, .motion-on .sheet-btn {
+  transition: background-color .16s ease, opacity .14s ease, transform .14s ease;
+}
+.motion-on .menu-row:active { opacity: .7; transform: translateX(4rpx); }
+.motion-on .sheet-btn:active, .motion-on .seg-item:active { transform: scale(.96); }
+.motion-on .menu-card { animation: menu-arrive .24s cubic-bezier(.22,1,.36,1) backwards; }
+@keyframes menu-arrive { from { opacity: .55; transform: translateY(10rpx); } to { opacity: 1; transform: translateY(0); } }

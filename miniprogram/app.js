@@ -2,8 +2,7 @@
 App({
   globalData: {
     // 云开发环境 ID（wx.cloud.init 显式指定，防止多环境混乱）
-    // 注意：必须是云控制台里的真实环境 ID（cloud1-xxxxxxxx），不是环境名称 'cloud1'
-    cloudEnv: 'YOUR_CLOUD_ENV_ID',
+    cloudEnv: require('./config.local.js').cloudEnv,
     // 本地开发代理地址（开发调试用；主数据链路已改走云函数）
     proxyBase: 'http://127.0.0.1:8787',
     // 云能力是否就绪：init 成功才置 true；未初始化/初始化失败保持 false，供业务侧判断兜底

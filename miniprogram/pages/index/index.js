@@ -530,6 +530,7 @@ Page({
         half: '',
         name: c.name,
         location: c.location || '',
+        timing: scheduleUtil.resolveCourseRange(c, data.sectionTimes),
         teacher: c.teacher || '',
         teacherTitle: c.teacherTitle || '',
         credit: c.credit,
@@ -596,6 +597,7 @@ Page({
           half: '',
           name: pc.name || '',
           location: pc.location || '',
+          timing: scheduleUtil.resolveCourseRange(pc, partner.sectionTimes),
           teacher: pc.teacher || '',
           teacherTitle: '',
           credit: pc.credit,
@@ -765,7 +767,9 @@ Page({
 
   // ── 课程详情弹层 ──
   onCourseTap(e) {
-    const card = e.currentTarget.dataset.card
+    var dataset = e.currentTarget.dataset
+    var column = (this.data.dayColumns || [])[dataset.day] || []
+    var card = column[dataset.index] || dataset.card
     if (!card) return
     var list = (this.data.dayColumns[card.dayIdx] || []).filter(function (item) {
       return item.owner === card.owner && item.active && item.sectionStart <= card.visEnd && card.sectionStart <= item.visEnd
@@ -1227,10 +1231,14 @@ Page({
   },
 
   // ── 同步课表：小程序内登录教务直抓（未登录引导去登录页）──
+  onPullDownRefresh: function () {
+    this.onSyncSchedule().then(function () { wx.stopPullDownRefresh() })
+  },
+
   onSyncSchedule: function () {
     var that = this
     // runSyncFlow 在用户取消/失败时 reject，这里兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '课表', function () { that.loadSchedule() }).catch(function () {})
+    return sync.runSyncFlow(this, '课表', function () { that.loadSchedule() }).catch(function () {})
   },
 
   // ── 设置页入口（tabBar 页面必须使用 switchTab）──

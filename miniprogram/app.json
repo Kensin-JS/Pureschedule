@@ -2,17 +2,7 @@
   "pages": [
     "pages/index/index",
     "pages/today/today",
-    "pages/compare/compare",
-    "pages/grades/grades",
-    "pages/gxk/gxk",
-    "pages/exams/exams",
-    "pages/login/login",
-    "pages/cookieimport/cookieimport",
-    "pages/settings/settings",
-    "pages/appearance/appearance",
-    "pages/wallpaper/wallpaper",
-    "pages/about/about",
-    "pages/classroom/classroom"
+    "pages/settings/settings"
   ],
   "tabBar": {
     "color": "#5B6678",
@@ -51,5 +41,67 @@
   "darkmode": true,
   "themeLocation": "theme.json",
   "sitemapLocation": "sitemap.json",
-  "lazyCodeLoading": "requiredComponents"
+  "lazyCodeLoading": "requiredComponents",
+  "subpackages": [
+    {
+      "root": "pages/compare",
+      "pages": [
+        "compare"
+      ]
+    },
+    {
+      "root": "pages/grades",
+      "pages": [
+        "grades"
+      ]
+    },
+    {
+      "root": "pages/gxk",
+      "pages": [
+        "gxk"
+      ]
+    },
+    {
+      "root": "pages/exams",
+      "pages": [
+        "exams"
+      ]
+    },
+    {
+      "root": "pages/login",
+      "pages": [
+        "login"
+      ]
+    },
+    {
+      "root": "pages/cookieimport",
+      "pages": [
+        "cookieimport"
+      ]
+    },
+    {
+      "root": "pages/appearance",
+      "pages": [
+        "appearance"
+      ]
+    },
+    {
+      "root": "pages/wallpaper",
+      "pages": [
+        "wallpaper"
+      ]
+    },
+    {
+      "root": "pages/about",
+      "pages": [
+        "about"
+      ]
+    },
+    {
+      "root": "pages/classroom",
+      "pages": [
+        "classroom"
+      ]
+    }
+  ]
 }

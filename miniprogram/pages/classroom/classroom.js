@@ -604,17 +604,16 @@ Page({
       }
       var d = res.data || {}
       var more = self._filterRoomsByClient(Array.isArray(d.rooms) ? d.rooms : [], params)
-      var merged = self.data.rooms.concat(more)
       var curPage = d.currentPage || nextPage
       var totPage = d.totalPage || self.data.totalPage
       var useClientCount = !!(params.clientFilterNoBuilding || params.clientFilterBuilding || params.clientFilterCategory)
       var patch = {
-        rooms: merged,
         currentPage: curPage,
         totalPage: totPage,
         hasMore: curPage < totPage,
       }
-      if (useClientCount) patch.totalCount = merged.length
+      more.forEach(function (room, index) { patch["rooms[" + (self.data.rooms.length + index) + "]"] = room })
+      if (useClientCount) patch.totalCount = self.data.rooms.length + more.length
       self.setData(patch)
     })
   },

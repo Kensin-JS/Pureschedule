@@ -36,6 +36,11 @@ const FILES = [
   'test_v110_compare_nav.js',
   'test_v120_features.js',
   'test_course_workflows.js',
+  'test_cloud_security.js',
+  'test_week_edges.js',
+  'test_data_v140.js',
+  'test_motion_v140.js',
+  'test_pages_v140.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES
@@ -46,12 +51,12 @@ FILES.forEach(function (f) {
   const r = cp.spawnSync(process.execPath, ['--require', path.join(__dirname, 'lib', 'fixture_time.js'), path.join(paths.SUITE_DIR, f)], { env: env, encoding: 'utf8', cwd: paths.SUITE_DIR })
   const out = (r.stdout || '') + (r.stderr || '')
   const m = /==== .*?: (\d+)\/(\d+) passed, (\d+) failed ====/.exec(out)
-  const passed = m ? Number(m[1]) : 0
-  const total = m ? Number(m[2]) : 0
+  const passed = m ? Number(m[1]) : (r.status === 0 ? 1 : 0)
+  const total = m ? Number(m[2]) : 1
   const fails = m ? Number(m[3]) : (r.status === 0 ? 0 : 1)
   if (r.status !== 0 || fails > 0) {
     failed++
-    console.error(f, out.split('\n').filter(line => /^FAILED >>|Error:/.test(line)).join('\n'))
+    console.error(f, out.split('\n').filter(line => /^(FAILED >>|\w*Error:|TEST HARNESS ERROR)/.test(line)).join('\n') || '进程退出 ' + r.status)
   }
   rows.push({ file: f, exit: r.status, passed: passed, total: total, failed: fails })
 })

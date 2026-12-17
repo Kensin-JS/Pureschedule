@@ -797,3 +797,7 @@
 .goal-tabs .selected { color: var(--theme-primary, #1A64B8); background: var(--theme-surface, #fff); border-radius: 18rpx; font-weight: 600; }
 .goal-input { min-width: 0; flex: 1; }
 .goal-result { padding: 22rpx 0; font-weight: 600; font-size: 29rpx; color: var(--theme-primary, #1A64B8); }
+
+.motion-on button, .motion-on .btn-view { transition: opacity .14s ease, transform .14s ease; }
+.motion-on button:active, .motion-on .btn-view:active { opacity: .85; transform: scale(.98); }
+.motion-off view, .motion-off button { animation: none !important; transition: none !important; }

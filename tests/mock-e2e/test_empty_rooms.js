@@ -177,7 +177,7 @@ async function run() {
   const badTicket = await cf.main({ action: 'queryRooms', sessionTicket: 'tampered.invalid.ticket', weeks: [1], days: [1], sections: [1] })
   kit.ok('E7.2 篡改 sessionTicket 返回 code===1002', badTicket.code === 1002, '实际=' + JSON.stringify(badTicket))
 
-  const expiredTicket = internal.encryptMfaTicket({
+  const expiredTicket = ((payload) => require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => internal.encryptMfaTicket(payload)))({
     kind: 'jwSession',
     cookieEntries: [['WFWSESSID', 'MOCKWFWSESSION456']],
     issuedAt: Date.now() - internal.SESSION_TICKET_TTL - 5000,

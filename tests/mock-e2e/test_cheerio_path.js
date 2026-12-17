@@ -1,7 +1,6 @@
 'use strict'
 /**
- * 测试 6：云函数的 **cheerio 分支**（线上 package.json 钉了 cheerio@1.0.0-rc.12，
- * 部署后 require('cheerio') 会成功 —— 所以线上真正走的是这条分支，不是正则兜底）。
+ * 测试 6：显式启用可选 cheerio 解析器，线上默认使用内置解析器。
  *
  * 本脚本：
  *  1) 用迷你 cheerio 桩让 CF 走 cheerio 分支；
@@ -28,6 +27,7 @@ const captured = []
 
 const CF_DIR = paths.CF_DIR
 const OUT = paths.OUT_DIR
+process.env.KB_USE_CHEERIO = '1'
 const cf = require(path.join(CF_DIR, 'index.js'))
 const axiosStub = require('axios')
 
@@ -36,7 +36,7 @@ const FAKE_PWD = 'MockPass!2026'
 const CHEERIO_ONLY_TIP = '模拟：账号被锁定'  // 正则兜底列表里**没有**这条
 
 async function run() {
-  kit.out('=== 测试 6：cheerio 分支（线上真实分支）===')
+  kit.out('=== 测试 6：cheerio 分支（可选）===')
   kit.info('cheerio 解析位置: ' + require.resolve('cheerio'))
 
   const res = await cf.main({ action: 'sync', username: FAKE_USER, password: FAKE_PWD })

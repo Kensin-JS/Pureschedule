@@ -56,6 +56,7 @@ function getKeepAliveAgents() {
 }
 
 function withKeepAlive(cfg) {
+  require('./http_policy').configure(cfg, TIMEOUT)
   const agents = getKeepAliveAgents()
   if (agents) {
     cfg.httpAgent = agents.httpAgent
@@ -76,22 +77,13 @@ function releaseKeepAliveAgents() {
   }
 }
 
-/**
- * cheerio 是可选的「增强解析器」：只在 parseLoginFields / extractLoginError 里用于取隐藏域与错误文案。
- * 事实口径（不要与历史注释混淆）：
- *   - package.json 现在只声明 axios，不再声明 cheerio —— 云端只需装一个包，装依赖失败的面更小；
- *     所以 require('cheerio') 在云端必然抛异常，实际走的永远是内置正则解析路径。
- *   - 正则兜底路径与 cheerio 路径输出等价（mock 实测逐字段相同），功能不受影响。
- *   - 真正的失败条件只有一个：cheerio 加载抛异常——已被下面的 try/catch 兜住，不会拖垮整个云函数。
- * 历史留档：曾 pin cheerio@1.0.0-rc.12，而 ^1.0.0-rc.12 会解析到 1.2.0，其子依赖 undici 在 Node16 上
- * 抛 `ReferenceError: ReadableStream is not defined`（正是线上 errCode -504002 的根因）。
- * 依赖已移除，风险不复存在；但仍保留容错加载 —— 万一以后加回依赖，行为不变。
- */
+// 云端默认用内置解析器，避免 Node 16 加载不兼容的可选依赖。
+// 仅在明确启用时尝试 cheerio，离线套件会对照验证两条解析路径。
 let cheerio = null
 try {
-  cheerio = require('cheerio')
+  if (process.env.KB_USE_CHEERIO === '1') cheerio = require('cheerio')
 } catch (e) {
-  console.warn('[getSchedule] cheerio 不可用，降级为正则解析：' + (e && e.message))
+  console.warn('[getSchedule] cheerio 不可用，降级为正则解析')
 }
 
 // 云函数运行时若还是老 Node（<10），全局 URL 不存在，退回 require('url').URL
@@ -371,18 +363,18 @@ function pathnameOf(reqUrl) {
 function createJar() {
   const store = Object.create(null)
   function allEntries() {
-    return Object.keys(store).map(function (k) { return store[k] })
+    return Object.keys(store).map(function (k) { return store[k] }).filter(function(e) { return !e.expiresAt || e.expiresAt > Date.now() })
   }
   function matchedEntries(reqUrl) {
-    const entries = allEntries()
+    const entries = allEntries().filter(function(e) { return !e.expiresAt || e.expiresAt > Date.now() })
     if (!reqUrl) return entries
     const reqPath = pathnameOf(reqUrl)
-    const matched = entries.filter(function (e) { return pathMatches(reqPath, e.path) })
+    const matched = entries.filter(function (e) { const u = new URL(reqUrl); return (!e.domain || u.hostname === e.domain || (!e.hostOnly && u.hostname.endsWith('.' + e.domain))) && (!e.secure || u.protocol === 'https:') && pathMatches(reqPath, e.path) })
     matched.sort(function (a, b) { return b.path.length - a.path.length })
     return matched
   }
   return {
-    update: function (setCookie) {
+    update: function (setCookie, sourceUrl) {
       const changed = []
       if (!setCookie) return changed
       const raw = Array.isArray(setCookie) ? setCookie : [setCookie]
@@ -402,10 +394,20 @@ function createJar() {
           const value = pair.slice(eq + 1).trim()
           const pm = /;\s*path\s*=\s*([^;]+)/i.exec(attrs)
           const cookiePath = normalizeCookiePath(pm ? pm[1] : '/')
-          const key = cookiePath + '\0' + name
+          const dm = /;\s*domain\s*=\s*([^;]+)/i.exec(attrs)
+          const origin = sourceUrl ? new URL(sourceUrl) : null
+          const domain = dm ? dm[1].trim().replace(/^\./, '').toLowerCase() : (origin ? origin.hostname : '')
+          if (dm && origin && origin.hostname !== domain && !origin.hostname.endsWith('.' + domain)) return
+          const secure = /;\s*secure(?:;|$)/i.test(attrs)
+          const key = domain + '\0' + cookiePath + '\0' + name
+          if (/;\s*max-age\s*=\s*-?0(?:;|$)/i.test(attrs) || /;\s*max-age\s*=\s*-\d+/i.test(attrs)) { delete store[key]; return }
+          const age = /;\s*max-age\s*=\s*(-?\d+)/i.exec(attrs)
+          const exp = /;\s*expires\s*=\s*([^;]+)/i.exec(attrs)
+          const expiresAt = age ? Date.now() + Number(age[1]) * 1000 : (exp ? Date.parse(exp[1]) : 0)
+          if (expiresAt && expiresAt <= Date.now()) { delete store[key]; return }
           const prev = store[key]
+          store[key] = { name: name, value: value, path: cookiePath, domain: domain, hostOnly: !dm, secure: secure, expiresAt: expiresAt }
           if (!prev || prev.value !== value) {
-            store[key] = { name: name, value: value, path: cookiePath }
             if (changed.indexOf(name) < 0) changed.push(name)
           }
         })
@@ -444,7 +446,7 @@ function createJar() {
     },
     toEntries: function () {
       return allEntries().map(function (e) {
-        return { name: e.name, value: e.value, path: e.path }
+        return Object.assign({}, e)
       })
     },
   }
@@ -473,7 +475,7 @@ function hostOf(url) {
 /** 诊断 URL 脱敏：剔除 ticket/ST/TGT 参数并截断至 160 字符 */
 function sanitizeDiagUrl(u) {
   if (!u) return ''
-  return String(u).replace(/[?&](ticket|ST|TGT)=[^&]*/gi, '').slice(0, 160)
+  return String(u).split(/[?#]/)[0].slice(0, 160)
 }
 
 /** 从 Set-Cookie 提取脱敏元信息（仅 name、值长度、Path，绝不记录值） */
@@ -539,7 +541,7 @@ async function followRedirects(startUrl, options) {
     }
     if (options.budget) options.budget.check()
     const setCookies = res.headers && res.headers['set-cookie']
-    const appliedNames = jar.update(setCookies)
+    const appliedNames = jar.update(setCookies, url)
     hopTrail.push({
       hop: hop,
       status: res.status,
@@ -552,7 +554,7 @@ async function followRedirects(startUrl, options) {
       cookieTrail.push({
         hop: hop,
         status: res.status,
-        location: String((res.headers && res.headers.location) || '').slice(0, 120),
+        location: sanitizeDiagUrl((res.headers && res.headers.location) || ''),
         setCookies: appliedNames.map(function (name) {
           return { name: name, len: String(snap[name] == null ? '' : snap[name]).length }
         }),
@@ -681,6 +683,7 @@ async function postJwJson(url, body, jar, budget) {
   }
   if (budget) budget.check()
 
+  if (jar) jar.update(res.headers && res.headers['set-cookie'], url)
   if (res.status === 403) throw new Error('教务接口拒绝访问(403)，登录态可能已失效，请重新登录')
   if (res.status >= 300 && res.status < 400) {
     throw new Error('教务接口被重定向(HTTP ' + res.status + ')，登录态可能已失效，请重新登录')
@@ -768,9 +771,10 @@ async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
     return tb - ta
   })
   let cursor = 0
+  let expired = false
   const concurrency = Math.min(6, tasks.length)
   async function worker() {
-    while (cursor < tasks.length) {
+    while (!expired && cursor < tasks.length) {
       if (budget && budget.elapsed() > 36000) break
       const it = tasks[cursor++]
       const url = JW_BASE + '/cjcx/cjcx_cxCjxqGjh.html?time=' + Date.now() + '&gnmkdm=N305005'
@@ -803,6 +807,8 @@ async function fetchGradeDetails(rawGrades, jar, budget, optFilter) {
             'Cookie': jar.header(url),
           },
         }))
+        if (res && jar) jar.update(res.headers && res.headers['set-cookie'], url)
+        if (res && (res.status === 403 || res.status === 901 || (res.status >= 300 && res.status < 400) || looksLikeLoginForm(String(res.data || '')))) { expired = true; break }
         if (res && res.status === 200) {
           const items = parseGradeDetailHtml(res.data)
           if (items.length > 0) it.cjfx = items
@@ -822,6 +828,7 @@ function parseJsonBody(text) {
   const s = String(text || '').replace(/^\uFEFF/, '').trim()
   if (!s) return null
   try { return JSON.parse(s) } catch (e) { /* 继续兜底 */ }
+  if (/<(?:!doctype|html|script|body|head)\b/i.test(s)) return null
   const i = s.indexOf('{')
   const j = s.lastIndexOf('}')
   if (i >= 0 && j > i) { try { return JSON.parse(s.slice(i, j + 1)) } catch (e) { /* 继续 */ } }
@@ -1099,7 +1106,7 @@ async function postForm(url, form, jar, budget, referer, timeoutMs, opts) {
         data: typeof res.data === 'string' ? res.data : JSON.stringify(res.data || ''),
       }
     }
-    if (jar) jar.update(res.headers && res.headers['set-cookie'])
+    if (jar) jar.update(res.headers && res.headers['set-cookie'], url)
     return {
       status: res.status,
       headers: res.headers || {},
@@ -1302,43 +1309,9 @@ async function noticeTrustDevice(jar, page, trustDevice, budget) {
   }
 }
 
-/** MFA 票据密钥：优先环境变量 KB_MFA_KEY，否则 sha256('kb-miniprogram-mfa-ticket-v1') 前 16 字节 */
-function mfaTicketKey() {
-  const env = process.env.KB_MFA_KEY
-  if (env && String(env).length) {
-    const raw = Buffer.from(String(env), 'utf8')
-    return raw.length >= 16 ? raw.slice(0, 16) : crypto.createHash('sha256').update(raw).digest().slice(0, 16)
-  }
-  return crypto.createHash('sha256').update('kb-miniprogram-mfa-ticket-v1').digest().slice(0, 16)
-}
-
-/** 加密 MFA 票据：AES-128-CBC，输出 base64(iv+cipher)。票据内容绝不包含密码 */
-function encryptMfaTicket(payload) {
-  const iv = crypto.randomBytes(16)
-  const cipher = crypto.createCipheriv('aes-128-cbc', mfaTicketKey(), iv)
-  const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload), 'utf8')), cipher.final()])
-  return Buffer.concat([iv, body]).toString('base64')
-}
-
-/** 解密并校验票据；支持可选 maxAgeMs（缺省 MFA_TICKET_TTL）；无效/被篡改/过期一律返回 null */
-function decryptMfaTicket(ticket, maxAgeMs) {
-  try {
-    const raw = Buffer.from(String(ticket || ''), 'base64')
-    if (raw.length <= 16) return null
-    const iv = raw.slice(0, 16)
-    const body = raw.slice(16)
-    const decipher = crypto.createDecipheriv('aes-128-cbc', mfaTicketKey(), iv)
-    const out = Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
-    const payload = JSON.parse(out)
-    if (!payload || typeof payload !== 'object') return null
-    if (typeof payload.issuedAt !== 'number') return null
-    const ttl = (typeof maxAgeMs === 'number' && maxAgeMs > 0) ? maxAgeMs : MFA_TICKET_TTL
-    if (Date.now() - payload.issuedAt > ttl) return null
-    return payload
-  } catch (e) {
-    return null
-  }
-}
+const security = require('./security')
+function encryptMfaTicket(payload) { return security.encrypt(payload) }
+function decryptMfaTicket(ticket, maxAgeMs, kind) { return security.decrypt(ticket, maxAgeMs || MFA_TICKET_TTL, kind) }
 
 /** 构造加密教务会话票据（仅含 Path 隔离的 cookieEntries 与 issuedAt，绝不含学号/姓名/密码） */
 function buildSessionTicket(jar) {
@@ -1361,7 +1334,7 @@ function restoreJar(cookies, cookieEntries) {
   if (Array.isArray(cookieEntries) && cookieEntries.length > 0) {
     cookieEntries.forEach(function (e) {
       if (!e || !e.name) return
-      jar.update(e.name + '=' + (e.value == null ? '' : e.value) + '; Path=' + (e.path || '/'))
+      jar.update(e.name + '=' + (e.value == null ? '' : e.value) + '; Path=' + (e.path || '/') + (e.domain && !e.hostOnly ? '; Domain=' + e.domain : '') + (e.secure ? '; Secure' : '') + (e.expiresAt ? '; Expires=' + new Date(e.expiresAt).toUTCString() : ''), e.domain ? 'https://' + e.domain + (e.path || '/') : undefined)
     })
     return jar
   }
@@ -1402,7 +1375,8 @@ function sanitizeVisibleText(html, maxLen) {
 function maskDiagSnippet(text) {
   return String(text || '')
     .replace(/("(?:xh|xm|xh_id|sjhm|zjhm|userName|username|idNo)"\s*:\s*")[^"]*"/gi, '$1***"')
-    .replace(/\b\d{10,12}\b/g, '***')
+    .replace(/\b(?:\d{10,12}|\d{17}[0-9Xx])\b/g, '***')
+    .replace(/(?:ticket|ST|TGT)(?:=|%3D)[^&\s'"]+/gi, 'ticket=***')
 }
 
 function extractLandingScriptHint(html) {
@@ -1431,7 +1405,7 @@ function buildLandingDiag(body, jar, setCookieNames, landingUrl) {
     jarNames: jar ? jar.names() : [],
     // 落地页 URL 脱敏：去掉 query 中的票据值，截断 120 字符
     landingUrl: landingUrl
-      ? String(landingUrl).replace(/[?&](ticket|ST|TGT)=[^&]*/gi, '').slice(0, 120)
+      ? sanitizeDiagUrl(landingUrl).slice(0, 120)
       : '',
     setCookieOnPost: setCookieNames || [],
   }
@@ -1584,7 +1558,7 @@ async function probeSession(jar, budget, landingBody, landingUrl, opts) {
     probeContentType = String((res.headers && res.headers['content-type']) || '').slice(0, 80)
     const sc = res.headers && res.headers['set-cookie']
     if (sc) {
-      if (jar && typeof jar.update === 'function') jar.update(sc)
+      if (jar && typeof jar.update === 'function') jar.update(sc, ENDPOINTS.electives)
       const lines = Array.isArray(sc) ? sc : [sc]
       lines.forEach(function (v) {
         splitSetCookieLine(v).forEach(function (line) {
@@ -1909,7 +1883,7 @@ async function silentRenewJwSession(jar, budget) {
         return { ok: false, reason: 'login_page' }
       }
     }
-  } catch (e) { /* 忽略，尝试下一步 */ }
+  } catch (e) { return { ok: false, reason: 'network' } }
   if (budget && budget.remaining() > 10000) {
     try {
       const dl = await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
@@ -1917,7 +1891,7 @@ async function silentRenewJwSession(jar, budget) {
       if (looksLikeLoginForm(dlBody) || parseReAuthPage(dlBody) || /authserver\/login/i.test(String((dl && dl.url) || ''))) {
         return { ok: false, reason: 'login_page' }
       }
-    } catch (e) { /* 忽略，由调用方重探判结果 */ }
+    } catch (e) { return { ok: false, reason: 'network' } }
   }
   return { ok: true }
 }
@@ -2003,6 +1977,17 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
   let termInfo = null
   let gradesErr = null
   let examsErr = null
+  // Grade details start as soon as the grade list arrives, while exams and term metadata continue.
+  async function fetchGrades() {
+    const payload = await postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
+    const items = itemsOf(payload)
+    if (!skipGradeDetails && items.length) {
+      await timedStep(budget, 'gradeDetails', function () {
+        return fetchGradeDetails(items, jar, budget, isCurrent ? { currentOnly: true } : null)
+      })
+    }
+    return { items: items, err: null }
+  }
 
   if (parallelAll) {
     const all = await timedStep(budget, 'fetchAll', function () {
@@ -2010,8 +1995,7 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
         postJwJson(ENDPOINTS.electives, electivesBody, jar, budget)
           .then(function (p) { return { items: itemsOf(p), err: null } })
           .catch(function (e) { return { items: null, err: e } }),
-        postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
+        fetchGrades()
           .catch(function (e) { return { items: null, err: e } }),
         postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
           .then(function (p) { return { items: itemsOf(p), err: null } })
@@ -2049,8 +2033,7 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
 
     const pair = await timedStep(budget, 'fetchParallel', function () {
       return Promise.all([
-        postJwJson(ENDPOINTS.grades, QUERY_BODY, jar, budget)
-          .then(function (p) { return { items: itemsOf(p), err: null } })
+        fetchGrades()
           .catch(function (e) { return { items: null, err: e } }),
         postJwJson(ENDPOINTS.exams, examsBody, jar, budget)
           .then(function (p) { return { items: itemsOf(p), err: null } })
@@ -2072,13 +2055,6 @@ async function fetchAndBuild(jar, budget, password, schedulePayload, opts) {
   if (examsErr) console.warn('[getSchedule] 考试抓取失败（降级为空）:', examsErr.message)
 
   const degraded = { grades: !!gradesErr, exams: !!examsErr }
-
-  // 拉取每门课的平时/期末/占比分项明细（带预算守卫，单门异常静默跳过；skipGradeDetails=true 时移出主路径提速）
-  if (!skipGradeDetails && Array.isArray(rawGrades) && rawGrades.length > 0) {
-    await timedStep(budget, 'gradeDetails', function () {
-      return fetchGradeDetails(rawGrades, jar, budget, isCurrent ? { currentOnly: true } : null)
-    })
-  }
 
   // 真实学期起始日/总周数（N2154）覆盖内置 SEMESTER 常量；termInfo=null 时 build 内部回落内置
   const built = build.buildAll(rawSchedule, rawGrades, rawExams, termInfo)
@@ -2193,7 +2169,7 @@ async function handleMfaAction(action, ev, username, password) {
     }
 
     if (action === 'mfaLogin') {
-      const ticket = decryptMfaTicket(ev.mfaTicket)
+      const ticket = decryptMfaTicket(ev.mfaTicket, MFA_TICKET_TTL, 'mfa')
       if (!ticket) {
         return { code: -1, msg: '验证码会话已过期，请重新登录' }
       }
@@ -2216,7 +2192,7 @@ async function handleMfaAction(action, ev, username, password) {
     }
 
     if (action === 'resendMfa') {
-      const ticket = decryptMfaTicket(ev.mfaTicket)
+      const ticket = decryptMfaTicket(ev.mfaTicket, MFA_TICKET_TTL, 'mfa')
       if (!ticket) {
         return { code: -1, msg: '验证码会话已过期，请重新登录' }
       }
@@ -2280,7 +2256,7 @@ async function fetchCaptchaImage(jar, budget, referer) {
   }
   if (budget) budget.check()
   if (jar && res.headers && res.headers['set-cookie']) {
-    jar.update(res.headers['set-cookie'])
+    jar.update(res.headers['set-cookie'], url)
   }
   if (!res || res.status !== 200 || !res.data) {
     throw new Error('获取图形验证码失败（HTTP ' + (res ? res.status : 0) + '）')
@@ -2351,7 +2327,7 @@ async function handleSmsAction(action, ev) {
       const captcha = String(ev.captcha || '').trim()
       if (!mobile) return { code: -1, msg: '请输入手机号或学号' }
       if (!captcha) return { code: -1, msg: '请输入图形验证码' }
-      const ticket = decryptMfaTicket(ev.smsTicket)
+      const ticket = decryptMfaTicket(ev.smsTicket, MFA_TICKET_TTL, 'sms')
       if (!ticket || ticket.kind !== 'sms') {
         return { code: -1, msg: '验证码会话已过期，请刷新图形验证码重试' }
       }
@@ -2415,7 +2391,7 @@ async function handleSmsAction(action, ev) {
       if (!mobile) return { code: -1, msg: '请输入手机号或学号' }
       if (!captcha) return { code: -1, msg: '请输入图形验证码' }
       if (!dynamicCode) return { code: -1, msg: '请输入短信验证码' }
-      const ticket = decryptMfaTicket(ev.smsTicket)
+      const ticket = decryptMfaTicket(ev.smsTicket, MFA_TICKET_TTL, 'sms')
       if (!ticket || ticket.kind !== 'sms') {
         return { code: -1, msg: '验证码会话已过期，请刷新图形验证码重试' }
       }
@@ -2733,7 +2709,7 @@ async function fetchRoomMetaPage(jar, budget) {
 
 /** 空教室查询 action 处理：roomMeta / queryRooms */
 async function handleRoomAction(action, ev) {
-  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession')
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
     return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
   }
@@ -2984,7 +2960,7 @@ async function getJwPageWith901(url, jar, budget) {
 
 /** 复用 7 天会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail）或 N255076/N105515（creditProgress） */
 async function handleSyncWithTicket(ev) {
-  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL)
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession')
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
     return { code: 1002, msg: '登录态已过期，请重新登录', data: null }
   }
@@ -3188,7 +3164,7 @@ async function handleSyncWithTicket(ev) {
   }
 }
 
-exports.main = async function (event, context) {
+async function main(event, context) {
   build.refreshSemester()
   _activeMainCount++
   try {
@@ -3328,4 +3304,23 @@ exports._internal = {
   silentRenewJwSession: silentRenewJwSession,
   renewJwViaCas: renewJwViaCas,
   withSilentRenewal: withSilentRenewal,
+}
+
+// 只使用运行环境注入的微信身份，忽略所有来自请求体的身份字段。
+let cloud
+exports.main = async function (event, context) {
+  try {
+    if (!cloud) {
+      const sdk = require('wx-server-sdk')
+      sdk.init({ env: sdk.DYNAMIC_CURRENT_ENV })
+      cloud = sdk
+    }
+    const id = cloud.getWXContext().OPENID
+    if (!id) return { code: -1, msg: '缺少可信调用身份' }
+    return await security.run(id, () => main(event, context))
+  } catch (err) {
+    // 不向客户端和日志透传 SDK 异常里的请求参数、密钥和身份。
+    console.warn('[getSchedule] 安全配置或执行异常')
+    return { code: -1, msg: '云函数安全配置或请求失败' }
+  }
 }

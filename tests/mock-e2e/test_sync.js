@@ -14,6 +14,7 @@ const SYNC_FILE = paths.SYNC_FILE
 const CF_DIR = paths.CF_DIR
 const MOCKDATA = paths.MOCKDATA
 
+process.env.KB_MFA_KEY = process.env.KB_MFA_KEY || require('crypto').randomBytes(32).toString('base64')
 const FAKE_USER = '202600000000'
 const FAKE_PWD = 'MockPass!2026'
 const FORBIDDEN_KEYS = ['sjhm', 'zjhm', 'xh', 'xm']
@@ -30,6 +31,7 @@ let cloudImpl = function (o) {
     .then(function (r) { return { result: r } })
 }
 const wxStub = createWxStub({ callFunction: function (o) { return cloudImpl(o) } })
+wxStub.showActionSheet = function (opt) { opt.success({ tapIndex: 0 }) }
 global.wx = wxStub
 
 // sync.js 未导出 isValidSchedule；在**内存中**追加导出（不改项目文件）以便直接断言
@@ -93,6 +95,7 @@ async function run() {
     schedule: built.schedule, grades: { foo: 1 }, gxk: null, exams: null,
     syncedAt: '2026-12-01T00:00:00.000Z', config: { semesterStartDate: null, semesterTotalWeeks: null },
   })
+  sync.invalidateLocalData() // 模拟进程重启后从存储读取外部注入的脏数据
   const d = sync.loadLocalData()
   kit.ok('D1 脏 grades 对象被归一为 null', d !== null && d.grades === null, '实际=' + JSON.stringify(d && d.grades))
   kit.ok('D2 好课表不受牵连(仍4条)', d && d.schedule && d.schedule.courses.length === 4, '实际=' + (d && d.schedule ? d.schedule.courses.length : 'n/a'))

@@ -273,7 +273,7 @@ async function run() {
 
   const appJson = JSON.parse(fs.readFileSync(path.join(paths.PROJECT_ROOT, 'miniprogram', 'app.json'), 'utf8'))
   kit.ok('T5.3 app.json 已注册 pages/appearance/appearance',
-    Array.isArray(appJson.pages) && appJson.pages.indexOf('pages/appearance/appearance') >= 0, '')
+    Array.isArray(appJson.pages) && require('./lib/routes')(appJson).indexOf('pages/appearance/appearance') >= 0, '')
 
   const clPath = path.join(paths.PROJECT_ROOT, 'miniprogram', 'utils', 'changelog.js')
   const clSrc = fs.readFileSync(clPath, 'utf8')

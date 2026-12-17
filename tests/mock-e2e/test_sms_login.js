@@ -63,7 +63,7 @@ async function run() {
     !!(r1.data && typeof r1.data.captchaImage === 'string' && r1.data.captchaImage.indexOf('data:image/jpeg;base64,') === 0),
     '实际=' + JSON.stringify(r1.data && r1.data.captchaImage))
   const ticket1 = r1.data && r1.data.smsTicket
-  const dec1 = cf._internal.decryptMfaTicket(ticket1)
+  const dec1 = require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => cf._internal.decryptMfaTicket(ticket1))
   kit.ok('SM1.3 smsTicket 可解密且 kind===sms、含 execution 与 cookieEntries',
     !!(dec1 && dec1.kind === 'sms' && dec1.execution === 'e1s1' && Array.isArray(dec1.cookieEntries) && dec1.cookieEntries.length > 0),
     'dec=' + JSON.stringify(dec1 && { kind: dec1.kind, execution: dec1.execution, n: dec1.cookieEntries && dec1.cookieEntries.length }))

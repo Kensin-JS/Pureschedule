@@ -104,7 +104,7 @@ async function run() {
       && ad.isValidUnitId(MOCK_REWARDED_UNIT_ID) === true
       && ad.isValidUnitId('') === false
       && ad.isValidUnitId('invalid') === false,
-    'banner=' + ad.BANNER_UNIT_ID + ' rewarded=' + ad.WALLPAPER_REWARDED_UNIT_ID + ' support=' + ad.SUPPORT_REWARDED_UNIT_ID)
+    '广告配置类型或校验失败')
 
   // 1) 用户取消说明弹窗：不展示广告、不触发导出
   resetMockAd('resolve')

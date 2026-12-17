@@ -5,3 +5,6 @@ global.Date = class FixtureDate extends Clock {
   constructor(...args) { super(...(args.length ? args : [Clock.now() + delta])) }
   static now() { return Clock.now() + delta }
 }
+
+// 隔离的离线测试凭据，不读生产配置。
+process.env.KB_MFA_KEY = require('crypto').randomBytes(32).toString('base64')

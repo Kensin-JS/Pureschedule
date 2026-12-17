@@ -31,8 +31,12 @@ function buildThemeCards(activeId, customPrimary) {
       active: p.id === activeId,
     })
   }
-  var customTheme = theme.buildCustomTheme(customPrimary)
-  out.push({
+  out.push(customCard(theme.buildCustomTheme(customPrimary), activeId))
+  return out
+}
+
+function customCard(customTheme, activeId) {
+  return {
     id: 'custom',
     name: '自定义',
     primary: customTheme.primary,
@@ -44,8 +48,7 @@ function buildThemeCards(activeId, customPrimary) {
       customTheme.palette[2],
     ],
     active: activeId === 'custom',
-  })
-  return out
+  }
 }
 
 function buildBgCards(ap, isDark) {
@@ -167,21 +170,22 @@ Page({
   },
 
   applyLiveCustomHex: function (hex, hslOverride) {
-    var ap = theme.getAppearance()
-    var isDark = theme.resolveIsDark(ap)
+    var isDark = !!this.data.isDark
     var baseCustom = theme.buildCustomTheme(hex)
     var effectiveCustom = isDark ? theme.buildDarkTheme(baseCustom) : baseCustom
     var hsl = hslOverride || theme.hexToHsl(baseCustom.primary)
     var themeStyle = theme.buildThemeStyle(effectiveCustom, this.data.hasCustomBg, isDark)
-    this.setData({
+    var patch = {
       activeTheme: effectiveCustom,
       themeStyle: themeStyle,
       previewBlocks: buildPreviewBlocks(effectiveCustom),
-      themeCards: buildThemeCards('custom', baseCustom.primary),
       customHsl: hsl,
       hexInput: baseCustom.primary,
       'appearance.customPrimary': baseCustom.primary,
-    })
+    }
+    var last = (this.data.themeCards || []).length - 1
+    if (last >= 0) patch['themeCards[' + last + ']'] = customCard(baseCustom, 'custom')
+    this.setData(patch)
   },
 
   onSelectDarkMode: function (e) {
@@ -206,6 +210,9 @@ Page({
   },
 
   onHslChanging: function (e) {
+    var now = Date.now()
+    if (this._hslPreviewAt && now - this._hslPreviewAt < 50) return
+    this._hslPreviewAt = now
     var ch = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.channel
     var val = parseInt(e && e.detail && e.detail.value, 10)
     if (!ch || isNaN(val)) return

@@ -246,11 +246,13 @@ Page({
     const localData = sync.loadLocalData()
     const gradesData = (localData && localData.grades) || null
     const prog = buildGxkProgress(stats, rawGroups, targets, cp, gradesData)
+    var displayGroups = prog.groups
+    delete prog.groups
     this.setData({
       loading: false,
       sourceBadge: badge || '',
       stats: stats,
-      groups: prog.groups,
+      groups: displayGroups,
       progress: prog,
     })
   },
@@ -261,8 +263,10 @@ Page({
     var localData = sync.loadLocalData()
     var gradesData = (localData && localData.grades) || null
     var prog = buildGxkProgress(this.data.stats, this.data.groups, targets, cp, gradesData)
+    var displayGroups = prog.groups
+    delete prog.groups
     this.setData({
-      groups: prog.groups,
+      groups: displayGroups,
       progress: prog,
     })
   },

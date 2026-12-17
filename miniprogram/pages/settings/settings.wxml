@@ -1,5 +1,5 @@
 <!-- pages/settings/settings.wxml —— 设置页 -->
-<view class="settings-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+<view class="settings-page theme-root {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -79,7 +79,7 @@
     <view class="row-divider"></view>
     <view class="menu-row readonly-row">
       <view class="row-main">
-        <view class="row-label">课表切周动画</view>
+        <view class="row-label">课表与页面动画</view>
         <view class="row-sub">{{weekAnimDesc}}</view>
       </view>
       <view class="seg-group">

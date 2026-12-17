@@ -1,5 +1,5 @@
 <!-- pages/today/today.wxml —— 今日日程时间轴 -->
-<view class="today-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+<view class="today-page theme-root {{weekAnim === 'vivid' ? 'motion-vivid' : ''}} {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -8,7 +8,7 @@
   <view class="page-fg">
 
     <!-- 顶部栏：日期步进 + 日期选择器 + 回到今天 + 添加临时 + 比对切换 -->
-    <view class="top-bar">
+    <view class="top-bar {{weekAnim === 'vivid' ? 'vivid-day' : ''}}">
       <view class="date-row">
         <view class="nav-btn-row">
           <view class="step-btn" hover-class="hover-dim" bindtap="onPrevDay">‹</view>
@@ -97,7 +97,7 @@
       </view>
 
       <!-- 空日程状态（无节点且无待定考试时，不显示孤立此刻线） -->
-      <view class="empty-day-card" wx:if="{{isEmptyDay}}">
+      <view class="empty-day-card {{dayTransition}}" wx:if="{{isEmptyDay}}">
         <view class="empty-day-icon">○</view>
         <view class="empty-day-title">今日暂无安排</view>
         <view class="empty-day-sub">这一天没有课程与考试，可以记一条临时安排</view>
@@ -105,8 +105,8 @@
       </view>
 
       <!-- 紧凑时间轴 -->
-      <view class="timeline-list" wx:elif="{{nodes.length > 0}}">
-        <block wx:for="{{nodes}}" wx:key="index" wx:for-index="idx">
+      <view class="timeline-list {{dayTransition}}" wx:elif="{{nodes.length > 0}}">
+        <block wx:for="{{nodes}}" wx:key="motionKey" wx:for-index="idx">
 
           <!-- 实时此刻线 -->
           <view class="now-row" wx:if="{{item.kind === 'now'}}">

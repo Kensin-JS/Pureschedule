@@ -1,4 +1,5 @@
 {
   "navigationBarTitleText": "成绩查询",
-  "usingComponents": {}
+  "usingComponents": {},
+  "enablePullDownRefresh": true
 }

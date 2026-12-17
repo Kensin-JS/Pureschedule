@@ -1,12 +1,13 @@
 {
   "name": "getSchedule",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "获取广海课表数据",
   "main": "index.js",
   "engines": {
-    "node": "16"
+    "node": ">=16.13"
   },
   "dependencies": {
-    "axios": "^1.6.0"
+    "axios": "1.22.0",
+    "wx-server-sdk": "3.0.4"
   }
 }

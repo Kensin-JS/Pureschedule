@@ -1,0 +1,11 @@
+{
+  "name": "pureschedule-checks",
+  "version": "1.4.0",
+  "private": true,
+  "scripts": {
+    "test": "node tools/patrol.js --skip-sim"
+  },
+  "devDependencies": {
+    "acorn": "8.19.2"
+  }
+}

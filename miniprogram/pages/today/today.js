@@ -110,7 +110,9 @@ Page({
       partnerNickname: (partner && partner.nickname) ? partner.nickname : '',
       compareMode: nextCompareMode,
     })
-    this.refreshTimeline()
+    var sig = [nextCompareMode, partner && partner.importedAt, partner && partner.nickname, this.data.themeId, this.data.themeStyle, this.data.isDark].join('|')
+    this.refreshTimeline(this._viewSignature === sig && this._daySource && this._daySource.compareMode === nextCompareMode, { partner: partner })
+    this._viewSignature = sig
     this.startMinuteTimer()
   },
 
@@ -146,7 +148,7 @@ Page({
     }
   },
 
-  refreshTimeline: function (tick) {
+  refreshTimeline: function (tick, source) {
     var now = getNowInfo()
     var dateStr = this.data.selectedDate || now.todayStr
     build.refreshSemester()
@@ -172,7 +174,7 @@ Page({
         events: localStore.getEffectiveTempEventsForDate(dateStr, week),
         notes: localStore.loadAllCourseNotes(),
         countdowns: scheduleUtil.computeCountdownItems(localStore.loadCountdowns(), now.todayStr),
-        partner: localStore.getPartnerSchedule(),
+        partner: source ? source.partner : localStore.getPartnerSchedule(),
       }
     }
     if (tick === true && cached.baseNodes) {
@@ -207,9 +209,13 @@ Page({
     })
 
     var tlNodes = tl.nodes || []
+    var seen = Object.create(null)
     var ni
     for (ni = 0; ni < tlNodes.length; ni++) {
       var nd = tlNodes[ni]
+      var nodeId = [nd.kind, nd.owner || '', nd.id || '', nd.title || '', nd.startMin, nd.endMin, nd.location || ''].join('|')
+      seen[nodeId] = (seen[nodeId] || 0) + 1
+      nd.motionKey = nodeId + '|' + seen[nodeId]
       if (nd && nd.kind === 'course' && nd.owner === 'me') {
         var noteObj = notesMap[String(nd.title || '').replace(/^\s+|\s+$/g, '')]
         nd.hasNote = !!(noteObj && noteObj.note)
@@ -238,6 +244,7 @@ Page({
     var unsched = tl.unscheduledWeek || { items: [], count: 0 }
     var isEmptyDay = nodes.length === 0 && unplacedExams.length === 0
 
+    cached.compareMode = compareMode
     cached.baseNodes = nodes.map(function (n) { return Object.assign({}, n) })
     scheduleUtil.markTime(nodes, dateStr, now.todayStr, now.nowMinutes)
     this.setData({
@@ -264,7 +271,9 @@ Page({
 
   setSelectedDate: function (dateStr) {
     if (!scheduleUtil.parseLocalDate(dateStr)) return
+    this._dayPhase = !this._dayPhase
     this.setData({
+      dayTransition: this.data.weekAnim === 'off' ? '' : ('day-' + (dateStr < this.data.selectedDate ? 'prev' : 'next') + (this._dayPhase ? '-a' : '-b')),
       selectedDate: dateStr,
       unscheduledExpanded: false,
     })
@@ -290,14 +299,7 @@ Page({
 
   onBackToday: function () {
     var now = getNowInfo()
-    this.setData({
-      todayStr: now.todayStr,
-      nowMinutes: now.nowMinutes,
-      nowText: now.nowText,
-      selectedDate: now.todayStr,
-      unscheduledExpanded: false,
-    })
-    this.refreshTimeline()
+    this.setSelectedDate(now.todayStr)
   },
 
   onToggleCompare: function () {

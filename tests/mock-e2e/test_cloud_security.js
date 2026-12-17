@@ -1,0 +1,22 @@
+const assert = require('assert')
+const crypto = require('crypto')
+process.env.KB_MFA_KEY = crypto.randomBytes(32).toString('base64')
+const security = require('../../cloudfunctions/getSchedule/security')
+let ticket
+security.run('alice', () => { ticket = security.encrypt({kind:'jwSession',issuedAt:Date.now()}); assert(security.decrypt(ticket,7000,'jwSession')); assert.strictEqual(security.decrypt(ticket,7000,'sms'),null); assert.strictEqual(security.decrypt(ticket.slice(0,-4)+'AAAA',7000,'jwSession'),null) })
+security.run('bob', () => assert.strictEqual(security.decrypt(ticket,7000,'jwSession'),null))
+security.run('alice', () => { const t=security.encrypt({kind:'jwSession',issuedAt:Date.now(),originIssuedAt:Date.now()-10000}); assert.strictEqual(security.decrypt(t,7000,'jwSession'),null); delete process.env.KB_MFA_KEY; assert.throws(()=>security.encrypt({issuedAt:Date.now()})) })
+for (const url of ['http://jw.gdou.edu.cn/','https://evil.example/','https://jw.gdou.edu.cn:444/']) assert.throws(()=>security.validateUrl(url))
+security.validateUrl('https://jw.gdou.edu.cn/')
+process.env.KB_MFA_KEY = crypto.randomBytes(32).toString('base64')
+const policy = require('../../cloudfunctions/getSchedule/http_policy')
+security.run('alice', () => {
+  security.state().deadline = Date.now() + 2200
+  const cfg = policy.configure({url:'https://jw.gdou.edu.cn/', timeout:10000},10000)
+  assert(cfg.timeout > 0 && cfg.timeout <= 1700)
+  assert.strictEqual(cfg.maxContentLength,4*1024*1024)
+  assert.strictEqual(cfg.maxRedirects,0)
+  security.state().deadline = Date.now()
+  assert.throws(() => policy.configure({url:'https://jw.gdou.edu.cn/'},10000))
+})
+console.log('cloud security: passed')

@@ -1,3 +1,4 @@
+var clientConfig = require('../config.local.js')
 // utils/ad.js —— 全站广告位配置与激励视频控制器（严格 ES5）
 //
 // 注意事项（微信官方文档约束）：
@@ -6,9 +7,9 @@
 // 2. 同一激励视频实例只能绑定一次 onLoad / onError / onClose 监听，避免重复回调。
 // 3. Banner 广告无填充（1004）或加载失败时不要用 wx:if 移除 <ad> 节点，只收起外层装饰容器。
 
-var BANNER_UNIT_ID = '' // 开源版已脱敏置空：部署时请替换为自己的「设置」页底部 Banner 广告位 ID（如 'adunit-xxxxxxxx'）
-var WALLPAPER_REWARDED_UNIT_ID = '' // 开源版已脱敏置空：部署时请替换为自己的壁纸导出激励视频广告位 ID
-var SUPPORT_REWARDED_UNIT_ID = '' // 开源版已脱敏置空：部署时请替换为自己的「关于 → 支持开发者」激励视频广告位 ID
+var BANNER_UNIT_ID = clientConfig.BANNER_UNIT_ID // 「设置」页底部 Banner 广告位 ID
+var WALLPAPER_REWARDED_UNIT_ID = clientConfig.WALLPAPER_REWARDED_UNIT_ID
+var SUPPORT_REWARDED_UNIT_ID = clientConfig.SUPPORT_REWARDED_UNIT_ID // 「关于 → 支持开发者」自愿激励视频广告位 ID（可按需替换为独立广告位）
 
 var CREDIT_KEY_PREFIX = 'ad_reward_credit_'
 var CREDIT_TTL_MS = 24 * 60 * 60 * 1000

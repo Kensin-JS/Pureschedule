@@ -18,6 +18,11 @@ Page({
     statusText: '',
   },
 
+  onUnload: function () {
+    this._closed = true
+    clearTimeout(this._backTimer)
+  },
+
   onLoad: function (options) {
     theme.applyPageTheme(this, 'cookieimport')
     this._syncScope = (options && options.scope === 'full') ? 'full' : 'current'
@@ -49,6 +54,7 @@ Page({
     var scope = that._syncScope || 'current'
     that.setData({ loading: true, statusText: '正在用 Cookie 同步数据…' })
     var call
+    var startEpoch = sync.getAccountEpoch()
     try {
       call = wx.cloud.callFunction({
         name: 'getSchedule',
@@ -61,6 +67,11 @@ Page({
       return
     }
     Promise.resolve(call).then(function (res) {
+      if (that._closed) return
+      if (startEpoch !== sync.getAccountEpoch()) {
+        that.setData({ loading: false, cookie: '', statusText: '登录状态已更改，请重试' })
+        return
+      }
       var r = res && res.result
       that.setData({ loading: false, cookie: '' })
       if (!r || typeof r !== 'object') {
@@ -96,7 +107,9 @@ Page({
             + parts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试',
         })
         wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
-        setTimeout(function () {
+        clearTimeout(that._backTimer)
+        that._backTimer = setTimeout(function () {
+          if (that._closed) return
           wx.navigateBack({
             fail: function () {
               wx.switchTab({
@@ -111,7 +124,9 @@ Page({
 
       that.setData({ statusText: '同步完成（' + that.fmtCount(payload) + '）' })
       wx.showToast({ title: '同步完成', icon: 'success' })
-      setTimeout(function () {
+      clearTimeout(that._backTimer)
+      that._backTimer = setTimeout(function () {
+        if (that._closed) return
         wx.navigateBack({
           fail: function () {
             wx.switchTab({

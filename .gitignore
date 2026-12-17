@@ -17,3 +17,8 @@ tests/mock-e2e/out/
 *.log
 .DS_Store
 Thumbs.db
+
+.privacy-patterns
+.env*
+*.pem
+*.key

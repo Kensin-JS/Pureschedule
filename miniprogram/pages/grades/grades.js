@@ -449,9 +449,11 @@ Page({
       ? (this.rawCourses || []).filter((c) => c && c.yearText === this.data.selYear)
       : []
     const yGpa = this.data.selYear ? weightedGpa(yearList) : { avgGp: sub.avgGp }
+    this._visibleCourses = list
     this.setData({
       rows: list.map(function (c, i) {
-        const row = Object.assign({}, c)
+        var row = {}
+        ;["courseName", "yearText", "term", "credit", "nature", "score", "gp"].forEach(function (key) { row[key] = c[key] })
         row.rowKey = `${c && c.courseCode ? c.courseCode : 'c'}_${i}`
         row.scoreColor = scoreColor(c && c.score)
         row.isNumScore = !isNaN(toNum(c && c.score))
@@ -491,10 +493,15 @@ Page({
 
   onKeywordInput: function (e) {
     this.setData({ keyword: (e && e.detail && e.detail.value) || '' })
-    this.applyFilter()
+    clearTimeout(this._searchTimer)
+    var that = this
+    this._searchTimer = setTimeout(function () { that.applyFilter() }, 150)
   },
 
+  onUnload: function () { clearTimeout(this._searchTimer); this._detailVersion = (this._detailVersion || 0) + 1 },
+
   onClearKeyword: function () {
+    clearTimeout(this._searchTimer)
     this.setData({ keyword: '' })
     this.applyFilter()
   },
@@ -720,10 +727,14 @@ Page({
   noop: function () {},
 
   /* 同步成绩：小程序内登录教务直抓（未登录引导去登录页） */
+  onPullDownRefresh: function () {
+    this.onSyncGrades().then(function () { wx.stopPullDownRefresh() })
+  },
+
   onSyncGrades() {
     var that = this
     // runSyncFlow 在用户取消/失败时 reject，兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '成绩', function () { that.loadGrades() }).catch(function () {})
+    return sync.runSyncFlow(this, '成绩', function () { that.loadGrades() }).catch(function () {})
   },
 
   /* 补全全部历史成绩分项明细 */
@@ -764,7 +775,7 @@ Page({
   /* 详情弹层：只展示 build 实际产出的字段；恒为「—」的字段（学时/考试性质/重修）已移除 */
   onShowDetail(e) {
     const idx = parseInt(e.currentTarget.dataset.idx, 10)
-    var c = (this.data.rows || [])[idx]
+    var c = (this._visibleCourses || this.data.rows || [])[idx]
     if (!c) return
     this._detailCourse = c
     this._detailVersion = (this._detailVersion || 0) + 1

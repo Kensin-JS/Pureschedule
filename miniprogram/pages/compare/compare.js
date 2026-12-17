@@ -4,8 +4,8 @@ var sync = require('../../utils/sync.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 var localStore = require('../../utils/local_store.js')
-var transfer = require('../../utils/transfer.js')
-var qrcode = require('../../utils/qrcode.js')
+var transfer = require('./transfer.js')
+var qrcode = require('./qrcode.js')
 
 function trimStr(val) {
   return String(val == null ? '' : val).replace(/^\s+|\s+$/g, '')
@@ -46,6 +46,11 @@ Page({
     hasPartner: false,
     partnerInfo: null,
     importCode: '',
+  },
+
+  onUnload: function () {
+    this._closed = true
+    clearTimeout(this._backTimer)
   },
 
   onLoad: function (options) {
@@ -416,7 +421,10 @@ Page({
     localStore.requestCompareAutoEnable()
     this.refreshState()
     wx.showToast({ title: '已导入 ' + saved.nickname, icon: 'success' })
-    setTimeout(function () {
+    var that = this
+    clearTimeout(that._backTimer)
+    that._backTimer = setTimeout(function () {
+      if (that._closed) return
       wx.navigateBack({
         delta: 1,
         fail: function () {

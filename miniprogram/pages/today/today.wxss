@@ -1161,3 +1161,64 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+/* v1.4: restrained entrance and tactile feedback; respect motion preference. */
+.motion-on .modal-mask { animation: veil-in .18s ease-out both; }
+.motion-on .timeline-list { animation: content-in .24s cubic-bezier(.22,1,.36,1) both; }
+.motion-on button { transition: opacity .14s ease, transform .14s ease; }
+.motion-on button:active { transform: scale(.98); opacity: .86; }
+.motion-off view, .motion-off button { animation: none !important; transition: none !important; }
+@keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes content-in { from { opacity: .45; transform: translateY(8rpx); } to { opacity: 1; transform: translateY(0); } }
+
+/* Keep every action reachable on compact screens and with enlarged text. */
+.sheet-card, .detail-card { max-height: 82vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.motion-on .sheet-card, .motion-on .detail-card { animation: content-in .22s cubic-bezier(.22,1,.36,1) both; }
+
+/* 日期方向跟随时间前后，连续点按也会重新触发。 */
+.motion-on .step-btn, .motion-on .pill-btn { transition: transform .14s ease-out; }
+.motion-on .step-btn:active, .motion-on .pill-btn:active { transform: scale(.94); }
+.motion-on .vivid-day .step-btn:active { transform: scale(.88); }
+.motion-on .now-line { transform-origin: left center; animation: now-reveal .32s ease-out; }
+@keyframes now-reveal { from { transform: scaleX(.35); opacity: .4; } to { transform: scaleX(1); opacity: 1; } }
+.motion-on .day-next-a { animation: day-next-a .2s cubic-bezier(.2,.8,.2,1) both; }
+.motion-vivid .day-next-a { animation-duration: .29s; }
+@keyframes day-next-a {
+  from { opacity: .42; transform: translateX(28rpx); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.motion-on .day-next-b { animation: day-next-b .2s cubic-bezier(.2,.8,.2,1) both; }
+.motion-vivid .day-next-b { animation-duration: .29s; }
+@keyframes day-next-b {
+  from { opacity: .42; transform: translateX(28rpx); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.motion-on .day-prev-a { animation: day-prev-a .2s cubic-bezier(.2,.8,.2,1) both; }
+.motion-vivid .day-prev-a { animation-duration: .29s; }
+@keyframes day-prev-a {
+  from { opacity: .42; transform: translateX(-28rpx); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.motion-on .day-prev-b { animation: day-prev-b .2s cubic-bezier(.2,.8,.2,1) both; }
+.motion-vivid .day-prev-b { animation-duration: .29s; }
+@keyframes day-prev-b {
+  from { opacity: .42; transform: translateX(-28rpx); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.sheet-card .sheet-actions {
+  position: sticky;
+  bottom: -1rpx;
+  padding: 14rpx 0 16rpx;
+  margin-bottom: -16rpx;
+  background: var(--theme-surface, #fff);
+  border-top: 1rpx solid var(--theme-divider, #e8edf3);
+  z-index: 2;
+}
+@media (max-height: 680px) {
+  .sheet-card { padding-top: 24rpx; padding-bottom: 16rpx; }
+  .sheet-card .sheet-title { margin-bottom: 10rpx; }
+  .sheet-card .form-row { padding: 8rpx 0; }
+  .sheet-card .form-field { margin-top: 12rpx; }
+  .sheet-card .sheet-actions { margin-top: 16rpx; }
+}

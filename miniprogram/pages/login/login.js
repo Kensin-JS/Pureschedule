@@ -68,6 +68,10 @@ Page({
   },
 
   onUnload: function () {
+    this._closed = true
+    if (this._mfaResolve) this._mfaResolve('')
+    this._mfaResolve = null
+    clearTimeout(this._backTimer)
     // 页面销毁时清内存中的密码、验证码及定时器引用
     this.stopMfaCountdown()
     this.stopSmsCountdown()
@@ -107,6 +111,7 @@ Page({
     var that = this
     that.setData({ smsCaptchaLoading: true })
     sync.smsInitViaCloud().then(function (r) {
+      if (that._closed) return
       if (!r || !r.ok || !r.data) {
         that.setData({
           smsCaptchaLoading: false,
@@ -161,6 +166,7 @@ Page({
     }
     that.setData({ smsSending: true, statusText: '正在发送短信验证码…' })
     sync.smsSendViaCloud(mobile, captcha, ticket).then(function (r) {
+      if (that._closed) return
       that.setData({ smsSending: false })
       if (r && r.ok) {
         var d = r.data || {}
@@ -232,7 +238,9 @@ Page({
         + degradedParts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试'
       that.setData(clearPatch)
       wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
-      setTimeout(function () {
+      clearTimeout(that._backTimer)
+      that._backTimer = setTimeout(function () {
+        if (that._closed) return
         wx.navigateBack({
           fail: function () {
             wx.switchTab({
@@ -247,7 +255,9 @@ Page({
     clearPatch.statusText = '同步完成（' + that.fmtCount(r.data) + '）'
     that.setData(clearPatch)
     wx.showToast({ title: '同步完成', icon: 'success' })
-    setTimeout(function () {
+    clearTimeout(that._backTimer)
+    that._backTimer = setTimeout(function () {
+      if (that._closed) return
       wx.navigateBack({
         fail: function () {
           wx.switchTab({
@@ -277,6 +287,7 @@ Page({
     sync.smsLoginViaCloud(mobile, captcha, code, ticket, function (hint, info) {
       return that.askMfaCode(hint, info)
     }, that._syncScope || 'current').then(function (r) {
+      if (that._closed) return
       that.handleSyncResult(r)
     }).catch(function (err) {
       var msg = (err && err.message) || '同步失败'
@@ -334,6 +345,7 @@ Page({
 
     that.setData({ loading: true, statusText: '正在登录教务并抓取数据…' })
     sync.syncViaCloudMfa(username, password, function (hint, info) { return that.askMfaCode(hint, info) }, function () { return that.resendMfa() }, that._syncScope || 'current').then(function (r) {
+      if (that._closed) return
       that.handleSyncResult(r)
     }).catch(function (err) {
       var msg = (err && err.message) || '同步失败'
@@ -350,6 +362,7 @@ Page({
    * 限流时「重发」进入倒计时，倒计时期间点「重发」只提示「请稍候」。
    */
   askMfaCode: function (hint, info) {
+    if (this._closed) return Promise.resolve('')
     var that = this
     var d = info || {}
     var rateLimited = !!d.rateLimited
@@ -449,6 +462,7 @@ Page({
       return Promise.resolve({ ok: false, msg: (e && e.message) || '重发失败' })
     }
     return Promise.resolve(call).then(function (res) {
+      if (that._closed) return { ok: false, cancelled: true }
       var r = res && res.result
       if (!r || typeof r !== 'object') {
         wx.showToast({ title: '重发失败', icon: 'none' })

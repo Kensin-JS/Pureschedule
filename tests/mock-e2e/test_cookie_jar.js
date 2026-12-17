@@ -48,7 +48,7 @@ async function run() {
 
   // 场景 4：Expires 里的逗号不能被误切
   const jar4 = createJar()
-  jar4.update('sid=1; Expires=Wed, 21 Oct 2026 07:10:00 GMT; Path=/')
+  jar4.update('sid=1; Expires=' + new Date(Date.now() + 86400000).toUTCString() + '; Path=/')
   kit.ok('C2.3 Expires 日期里的逗号不触发误切', jar4.toObject().sid === '1',
     '实际=' + JSON.stringify(jar4.toObject().sid))
 
@@ -91,6 +91,19 @@ async function run() {
     JSON.stringify(jar6.namesFor('https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/')) === JSON.stringify(['WFWSESSID']),
     'namesFor=' + JSON.stringify(jar6.namesFor('https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/')))
 
+  const scoped = createJar()
+  scoped.update('sid=one; Path=/; Secure', 'https://wfw.gdou.edu.cn/login')
+  kit.ok('C5.1 host-only Cookie 不跨域', scoped.header('https://jw.gdou.edu.cn/') === '')
+  kit.ok('C5.2 Secure Cookie 不通过 HTTP 发送', scoped.header('http://wfw.gdou.edu.cn/') === '')
+  scoped.update('evil=value; Domain=evil.example; Path=/', 'https://wfw.gdou.edu.cn/')
+  kit.ok('C5.3 拒绝来源之外 Domain', !scoped.has('evil'))
+  scoped.update('sid=one; Path=/; Max-Age=0', 'https://wfw.gdou.edu.cn/')
+  kit.ok('C5.4 Max-Age=0 删除 Cookie', !scoped.has('sid'))
+  scoped.update('past=value; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT', 'https://wfw.gdou.edu.cn/')
+  kit.ok('C5.5 过期 Cookie 不保存', !scoped.has('past'))
+  scoped.update('sid=one; Path=/; Secure', 'https://wfw.gdou.edu.cn/')
+  scoped.update('sid=one; Path=/', 'https://wfw.gdou.edu.cn/')
+  kit.ok('C5.6 同值更新仍刷新属性', scoped.header('http://wfw.gdou.edu.cn/') === 'sid=one')
   kit.finish('测试 cookie-jar')
 }
 

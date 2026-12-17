@@ -27,6 +27,45 @@ var CREDIT_PROGRESS_KEY = 'creditProgressCache'
 // 版本变了说明别处（登录页云同步 / 其它页同步）刚写过新缓存 → 重新读缓存渲染。
 // （页面只在 onLoad 读数据，navigateBack 不重跑 onLoad，没有版本号会一直显示旧缓存）
 var dataVersion = 0
+var requestEpoch = 0
+var cachedLocal = null
+var activeSync = null
+var personalKeys = ['dailyTempEvents', 'dailyRecurringEvents', 'importantCountdowns', 'courseNotes',
+  'customCourses', 'courseOverrides', 'gxkCreditTargets', 'partnerSchedule', 'compareAutoEnable', CREDIT_PROGRESS_KEY, ROOM_META_KEY]
+function invalidateLocalData() { cachedLocal = null }
+function advanceAccount() {
+  requestEpoch += 1
+  activeSync = null
+  invalidateLocalData()
+}
+
+// 仅对内容完全相同的本学期列表去重，读取旧版结构时也保持原有接口。
+function diskPayload(payload) {
+  var disk = cloneData(payload)
+  var schedule = disk.schedule
+  if (!schedule || !Array.isArray(schedule.terms)) return disk
+  var sem = schedule.semester || {}
+  schedule.terms.forEach(function (term) {
+    if (!term || term.key !== sem.yearText + '-' + sem.term) return
+    if (Array.isArray(term.courses) && JSON.stringify(term.courses) === JSON.stringify(schedule.courses)) {
+      delete term.courses
+      term.sameCourses = true
+    }
+  })
+  return disk
+}
+function restoreCourses(d) {
+  var s = d.schedule
+  if (Array.isArray(s.terms)) s.terms.forEach(function (term) {
+    if (term && term.sameCourses === true) {
+      term.courses = s.courses
+      delete term.sameCourses
+    }
+  })
+  return d
+}
+function cloneData(value) { return value == null ? value : JSON.parse(JSON.stringify(value)) }
+function staleResult() { return { ok: false, stale: true, msg: "账号或缓存已变化，请重试" } }
 
 /** 当前本地缓存版本号（进程内单调递增） */
 function getDataVersion() {
@@ -55,15 +94,17 @@ function isValidGrades(g) {
 function loadLocalData() {
   try {
     if (typeof wx === 'undefined' || !wx.getStorageSync) return null
+    if (cachedLocal) return cloneData(cachedLocal)
     var d = wx.getStorageSync(LOCAL_KEY)
     if (!d || typeof d !== 'object') return null
     if (!isValidSchedule(d.schedule)) {
       // 自愈：清掉脏缓存，避免「空壳」常驻
-      try { wx.removeStorageSync(LOCAL_KEY) } catch (e2) { /* 忽略 */ }
+      try { wx.removeStorageSync(LOCAL_KEY); dataVersion += 1 } catch (e2) { /* 忽略 */ }
       return null
     }
     if (d.grades !== null && !isValidGrades(d.grades)) d.grades = null
-    return d
+    cachedLocal = restoreCourses(d)
+    return cloneData(cachedLocal)
   } catch (e) { /* storage 异常按无缓存处理 */ }
   return null
 }
@@ -130,7 +171,8 @@ function saveLocalData(built, termInfo, degraded) {
       exams: !!(degraded && degraded.exams),
     },
   }
-  wx.setStorageSync(LOCAL_KEY, payload)
+  wx.setStorageSync(LOCAL_KEY, diskPayload(payload))
+  cachedLocal = cloneData(payload)
   dataVersion += 1
   return payload
 }
@@ -166,7 +208,7 @@ function examTermKey(x) {
 }
 
 function buildExamTermsList(examsArr) {
-  var seen = {}
+  var seen = Object.create(null)
   var out = []
   var list = Array.isArray(examsArr) ? examsArr : []
   for (var i = 0; i < list.length; i++) {
@@ -270,7 +312,7 @@ function mergeLocalData(existingLocal, newData, scope) {
     // 1. 合并 schedule.terms
     if (nextSchedule && existing.schedule && Array.isArray(existing.schedule.terms) && existing.schedule.terms.length > 0) {
       var newTerms = Array.isArray(nextSchedule.terms) ? nextSchedule.terms.slice() : []
-      var seenTerms = {}
+      var seenTerms = Object.create(null)
       for (var ti = 0; ti < newTerms.length; ti++) {
         if (newTerms[ti] && newTerms[ti].key) seenTerms[newTerms[ti].key] = true
       }
@@ -289,7 +331,7 @@ function mergeLocalData(existingLocal, newData, scope) {
 
     // 2. 合并 exams.exams 并重建 exams.terms
     if (nextExams && Array.isArray(nextExams.exams)) {
-      var replacedMap = {}
+      var replacedMap = Object.create(null)
       var curSem = (nextSchedule && nextSchedule.semester) || build.CURRENT_TERM || {}
       var curSemYear = curSem.yearText || curSem.xnmc || ''
       var curSemTerm = curSem.term != null ? String(curSem.term) : (curSem.xqmc || '')
@@ -383,6 +425,7 @@ function patchCourseDetails(yearText, term, fetchedCourses) {
 
 /** 清空本地缓存（登出或设置页清缓存时用；递增 dataVersion 让首页返回时自动刷新为空态） */
 function clearLocalData() {
+  advanceAccount()
   var cleared = true
   ;[LOCAL_KEY, SESSION_TICKET_KEY, ROOM_META_KEY, CREDIT_PROGRESS_KEY].forEach(function (key) {
     try { wx.removeStorageSync(key) } catch (e) { cleared = false }
@@ -399,19 +442,22 @@ function loadSessionTicket() {
   } catch (e) { return '' }
 }
 
-function saveSessionTicket(ticket) {
+function saveSessionTicket(ticket, renewing) {
   if (!ticket || typeof ticket !== 'string') return
   try {
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
       wx.setStorageSync(SESSION_TICKET_KEY, ticket)
+      if (!renewing) advanceAccount()
     }
   } catch (e) { /* 忽略 */ }
 }
 
-function clearSessionTicket() {
+function clearSessionTicket(expected) {
+  if (expected && expected !== loadSessionTicket()) return false
   try {
     if (typeof wx !== 'undefined' && wx.removeStorageSync) {
       wx.removeStorageSync(SESSION_TICKET_KEY)
+      advanceAccount()
     }
   } catch (e) { /* 忽略 */ }
 }
@@ -432,7 +478,7 @@ function loadRoomMeta() {
     var bLen = Array.isArray(m.buildings) ? m.buildings.length : 0
     var cLen = Array.isArray(m.categories) ? m.categories.length : 0
     if (bLen <= 1 && cLen <= 1) return null
-    return m
+    return cloneData(m)
   } catch (e) { return null }
 }
 
@@ -440,7 +486,7 @@ function saveRoomMeta(meta) {
   if (!hasUsefulRoomMeta(meta)) return
   try {
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
-      wx.setStorageSync(ROOM_META_KEY, meta)
+      wx.setStorageSync(ROOM_META_KEY, cloneData(meta))
     }
   } catch (e) { /* 忽略 */ }
 }
@@ -523,7 +569,7 @@ function runSyncFlow(page, kindLabel, reloadFn, opt) {
   if (typeof wx !== 'undefined' && wx.showLoading) {
     wx.showLoading({ title: '正在快速同步…', mask: true })
   }
-  return syncViaTicket(scope).then(function (r) {
+  return module.exports.syncViaTicket(scope).then(function (r) {
     if (typeof wx !== 'undefined' && wx.hideLoading) wx.hideLoading()
     if (r && r.ok) {
       if (typeof wx !== 'undefined' && wx.showToast) {
@@ -662,30 +708,66 @@ function saveCloudResult(r, scope, replaceAccount) {
     syncScope: merged.syncScope,
   }
   var payload
+  var rollback = []
   try {
+    if (replaceAccount) {
+      personalKeys.concat([SESSION_TICKET_KEY]).forEach(function (key) {
+        var value = wx.getStorageSync(key)
+        if (value !== '' && value != null) rollback.push({ key: key, value: value })
+      })
+      rollback.forEach(function (item) { wx.removeStorageSync(item.key) })
+    }
     payload = saveLocalData(merged, termInfo, { grades: degradedGrades, exams: degradedExams })
   } catch (e) {
-    return { ok: false, msg: '未能写入课表，请检查本地存储空间' }
+    var restored = true
+    rollback.forEach(function (item) {
+      try { wx.setStorageSync(item.key, item.value) } catch (restoreError) { restored = false }
+    })
+    return { ok: false, msg: restored ? '未能写入课表，请检查本地存储空间' : '切换失败，旧资料恢复不完整，请检查存储空间' }
   }
-  if (replaceAccount) {
-    clearSessionTicket()
-    try { wx.removeStorageSync(CREDIT_PROGRESS_KEY) } catch (e2) {}
-    try { wx.removeStorageSync(ROOM_META_KEY) } catch (e3) {}
-  }
-  if (data.sessionTicket) {
-    saveSessionTicket(data.sessionTicket)
-  }
+  if (replaceAccount) advanceAccount()
+  if (data.sessionTicket) saveSessionTicket(data.sessionTicket, true)
   // degraded 透传给调用方（登录页据此弹提示）：ok=true 也可能带降级标记
   return { ok: true, data: payload, degraded: { grades: degradedGrades, exams: degradedExams } }
 }
 
+function hasPersonalData() {
+  return personalKeys.some(function (key) {
+    try { var value = wx.getStorageSync(key); return !!value && (typeof value !== 'object' || Object.keys(value).length > 0) } catch (e) { return false }
+  })
+}
+
 // 新登录没有可靠的学生标识。已有数据时显式区分同一账号和更换账号。
 function saveManualResult(result, scope) {
-  if (!result || result.code !== 0 || !loadLocalData()) return saveCloudResult(result, scope)
+  if (!result || result.code !== 0 || !isValidSchedule(result.data && result.data.schedule)) return saveCloudResult(result, scope)
+  function commitLogin() {
+    var saved = saveCloudResult(result, scope, false)
+    if (saved.ok) {
+      advanceAccount()
+      if (!result.data.sessionTicket) clearSessionTicket()
+    }
+    return saved
+  }
+  if (!loadLocalData() && !hasPersonalData()) return commitLogin()
+  var epoch = requestEpoch
   return new Promise(function (resolve) {
     wx.showActionSheet({
-      itemList: ['同一账号，保留历史数据', '更换账号，替换教务缓存'],
-      success: function (choice) { resolve(saveCloudResult(result, scope, choice.tapIndex === 1)) },
+      itemList: ['同一账号，保留历史数据', '更换账号，清除原账号本机资料（不可恢复）'],
+      success: function (choice) {
+        if (epoch !== requestEpoch) return resolve(staleResult())
+        if (choice.tapIndex !== 1) return resolve(commitLogin())
+        wx.showModal({
+          title: '确认更换账号',
+          content: '将清除本机原账号的教务缓存、学分目标、好友课表、个人日程、倒数日、自建课程、调课和课程便签，且不可恢复。取消会保留原资料。',
+          confirmText: '确认清除', cancelText: '取消',
+          success: function (answer) {
+            if (!answer.confirm) return resolve({ ok: false, msg: '未保存，原有缓存已保留' })
+            if (epoch !== requestEpoch) return resolve(staleResult())
+            resolve(saveCloudResult(result, scope, true))
+          },
+          fail: function () { resolve({ ok: false, msg: '未保存，原有缓存已保留' }) }
+        })
+      },
       fail: function () { resolve({ ok: false, msg: '未保存，原有缓存已保留' }) },
     })
   })
@@ -702,6 +784,7 @@ function syncViaCloud(username, password, scope) {
   var reqData = { action: 'sync', username: username, password: password }
   if (explicitScope) reqData.scope = explicitScope
   if (explicitScope === 'current') reqData.skipGradeDetails = true
+  var epoch = requestEpoch
   var call
   try {
     // Promise 风格：不传 success/fail 回调
@@ -713,7 +796,8 @@ function syncViaCloud(username, password, scope) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
-    return saveCloudResult(res && res.result, explicitScope || 'current')
+    if (epoch !== requestEpoch) return staleResult()
+    return saveManualResult(res && res.result, explicitScope || 'current')
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
     // 常见部署问题给可操作提示
@@ -740,6 +824,7 @@ function syncViaCloudMfa(username, password, onNeedMfa, onResend, scope) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
   var syncScope = scope === 'full' ? 'full' : 'current'
+  var epoch = requestEpoch
   var call
   try {
     call = wx.cloud.callFunction({
@@ -750,6 +835,7 @@ function syncViaCloudMfa(username, password, onNeedMfa, onResend, scope) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
@@ -770,6 +856,7 @@ function syncViaCloudMfa(username, password, onNeedMfa, onResend, scope) {
         if (!mfaCode) {
           return { ok: false, msg: '已取消二次认证' }
         }
+        if (epoch !== requestEpoch) return staleResult()
         return callMfaLogin(username, password, data.mfaTicket, mfaCode, syncScope)
       })
     }
@@ -794,6 +881,7 @@ function callMfaLogin(username, password, mfaTicket, mfaCode, scope) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
   var syncScope = scope === 'full' ? 'full' : 'current'
+  var epoch = requestEpoch
   var call
   try {
     call = wx.cloud.callFunction({
@@ -811,6 +899,7 @@ function callMfaLogin(username, password, mfaTicket, mfaCode, scope) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     return saveManualResult(res && res.result, syncScope)
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
@@ -881,6 +970,7 @@ function smsInitViaCloud() {
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
+  var epoch = requestEpoch
   var call
   try {
     call = wx.cloud.callFunction({
@@ -891,6 +981,7 @@ function smsInitViaCloud() {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
@@ -918,6 +1009,7 @@ function smsSendViaCloud(mobile, captcha, smsTicket) {
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
+  var epoch = requestEpoch
   var call
   try {
     call = wx.cloud.callFunction({
@@ -928,6 +1020,7 @@ function smsSendViaCloud(mobile, captcha, smsTicket) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
@@ -960,6 +1053,7 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
   var syncScope = scope === 'full' ? 'full' : 'current'
+  var epoch = requestEpoch
   var call
   try {
     call = wx.cloud.callFunction({
@@ -978,6 +1072,7 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
@@ -996,6 +1091,7 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
         if (!mfaCode) {
           return { ok: false, msg: '已取消二次认证' }
         }
+        if (epoch !== requestEpoch) return staleResult()
         return callMfaLogin(mobile, '', data.mfaTicket, mfaCode, syncScope)
       })
     }
@@ -1021,6 +1117,8 @@ function fetchRoomMetaViaCloud() {
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
   }
+  var epoch = requestEpoch
+  var requestTicket = loadSessionTicket()
   var call
   try {
     call = wx.cloud.callFunction({
@@ -1031,16 +1129,18 @@ function fetchRoomMetaViaCloud() {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
     if (r.code === 1002) {
-      clearSessionTicket()
+      if (requestTicket !== loadSessionTicket()) return staleResult()
+      clearSessionTicket(requestTicket)
       return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
     }
     if (r.code === 0 && r.data) {
-      if (r.data.sessionTicket) saveSessionTicket(r.data.sessionTicket)
+      if (r.data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(r.data.sessionTicket, true)
       if (r.data.meta) saveRoomMeta(r.data.meta)
       return { ok: true, data: r.data }
     }
@@ -1079,6 +1179,8 @@ function queryEmptyRoomsViaCloud(params) {
     page: p.page || 1,
     pageSize: p.pageSize || 50,
   }
+  var epoch = requestEpoch
+  var requestTicket = loadSessionTicket()
   var call
   try {
     call = wx.cloud.callFunction({
@@ -1089,16 +1191,18 @@ function queryEmptyRoomsViaCloud(params) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
     if (r.code === 1002) {
-      clearSessionTicket()
+      if (requestTicket !== loadSessionTicket()) return staleResult()
+      clearSessionTicket(requestTicket)
       return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
     }
     if (r.code === 0 && r.data) {
-      if (r.data.sessionTicket) saveSessionTicket(r.data.sessionTicket)
+      if (r.data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(r.data.sessionTicket, true)
       if (r.data.meta) saveRoomMeta(r.data.meta)
       return { ok: true, data: r.data }
     }
@@ -1119,6 +1223,8 @@ function syncViaTicket(scope) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
   }
   var syncScope = scope === 'full' ? 'full' : 'current'
+  var epoch = requestEpoch
+  var requestTicket = loadSessionTicket()
   var call
   try {
     call = wx.cloud.callFunction({
@@ -1134,14 +1240,17 @@ function syncViaTicket(scope) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
     }
     if (r.code === 1002) {
-      clearSessionTicket()
+      if (requestTicket !== loadSessionTicket()) return staleResult()
+      clearSessionTicket(requestTicket)
       return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
     }
+    if (r.data && requestTicket !== loadSessionTicket()) r.data.sessionTicket = ''
     return saveCloudResult(r, syncScope)
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
@@ -1161,6 +1270,8 @@ function fetchTermGradeDetailsViaTicket(yearText, term) {
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
   }
+  var epoch = requestEpoch
+  var requestTicket = loadSessionTicket()
   var call
   try {
     call = wx.cloud.callFunction({
@@ -1177,19 +1288,21 @@ function fetchTermGradeDetailsViaTicket(yearText, term) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
     if (r.code === 1002) {
-      clearSessionTicket()
+      if (requestTicket !== loadSessionTicket()) return staleResult()
+      clearSessionTicket(requestTicket)
       return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
     }
     if (r.code !== 0) {
       return { ok: false, msg: r.msg || '获取成绩明细失败，请重试' }
     }
     var data = r.data || {}
-    if (data.sessionTicket) saveSessionTicket(data.sessionTicket)
+    if (data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(data.sessionTicket, true)
     var courses = Array.isArray(data.courses) ? data.courses : []
     patchCourseDetails(yearText, term, courses)
     return { ok: true, courses: courses }
@@ -1203,7 +1316,7 @@ function loadCreditProgress() {
   try {
     if (typeof wx === 'undefined' || !wx.getStorageSync) return null
     var d = wx.getStorageSync(CREDIT_PROGRESS_KEY)
-    return (d && typeof d === 'object' && typeof d.source === 'string' && (d.source.indexOf('N255076') >= 0 || d.source.indexOf('N105515') >= 0)) ? d : null
+    return (d && typeof d === 'object' && typeof d.source === 'string' && (d.source.indexOf('N255076') >= 0 || d.source.indexOf('N105515') >= 0)) ? cloneData(d) : null
   } catch (e) {
     return null
   }
@@ -1222,7 +1335,7 @@ function saveCreditProgress(cpData) {
   if (!cpData || typeof cpData !== 'object') return
   try {
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
-      wx.setStorageSync(CREDIT_PROGRESS_KEY, cpData)
+      wx.setStorageSync(CREDIT_PROGRESS_KEY, cloneData(cpData))
       return true
     }
   } catch (e) { return false }
@@ -1238,6 +1351,8 @@ function fetchCreditProgressViaTicket() {
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
     return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
   }
+  var epoch = requestEpoch
+  var requestTicket = loadSessionTicket()
   var call
   try {
     call = wx.cloud.callFunction({
@@ -1252,19 +1367,21 @@ function fetchCreditProgressViaTicket() {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
       return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
     if (r.code === 1002) {
-      clearSessionTicket()
+      if (requestTicket !== loadSessionTicket()) return staleResult()
+      clearSessionTicket(requestTicket)
       return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
     }
     if (r.code !== 0) {
       return { ok: false, msg: r.msg || '获取培养方案学分失败，请重试' }
     }
     var data = r.data || {}
-    if (data.sessionTicket) saveSessionTicket(data.sessionTicket)
+    if (data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(data.sessionTicket, true)
     var cp = data.creditProgress || null
     if (!cp) {
       return {
@@ -1323,9 +1440,25 @@ module.exports = {
   smsLoginViaCloud: smsLoginViaCloud,
   fetchRoomMetaViaCloud: fetchRoomMetaViaCloud,
   queryEmptyRoomsViaCloud: queryEmptyRoomsViaCloud,
+  invalidateLocalData: invalidateLocalData,
+  getAccountEpoch: function () { return requestEpoch },
   getDataVersion: getDataVersion,
   isValidSchedule: isValidSchedule,
   LOCAL_KEY: LOCAL_KEY,
   SESSION_TICKET_KEY: SESSION_TICKET_KEY,
   ROOM_META_KEY: ROOM_META_KEY,
 }
+
+// 同步入口共享互斥；MFA 内部续请求仍属于同一操作。
+;['syncViaCloud', 'syncViaCloudMfa', 'smsLoginViaCloud', 'syncViaTicket'].forEach(function (name) {
+  var original = module.exports[name]
+  module.exports[name] = function () {
+    if (activeSync) return Promise.resolve({ ok: false, busy: true, msg: '正在同步，请稍候' })
+    var token = {}
+    activeSync = token
+    function release() { if (activeSync === token) activeSync = null }
+    var operation
+    try { operation = original.apply(null, arguments) } catch (e) { release(); return Promise.resolve({ ok: false, msg: e.message || '同步失败' }) }
+    return Promise.resolve(operation).then(function (result) { release(); return result }, function (error) { release(); throw error })
+  }
+})

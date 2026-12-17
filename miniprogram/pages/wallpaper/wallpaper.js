@@ -2,6 +2,7 @@
 var localStore = require('../../utils/local_store.js')
 var sync = require('../../utils/sync.js')
 var build = require('../../utils/build.js')
+var scheduleUtil = require('../../utils/schedule_util.js')
 var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 var ad = require('../../utils/ad.js')
@@ -225,6 +226,9 @@ Page({
   },
 
   onUnload: function () {
+    this._sampleToken = (this._sampleToken || 0) + 1
+    if (this._exportCanvas) this._exportCanvas.width = this._exportCanvas.height = 1
+    this._exportCanvas = null
     if (this._rewardedAd) {
       this._rewardedAd.destroy()
       this._rewardedAd = null
@@ -316,17 +320,27 @@ Page({
 
   sampleImageLuminance: function (imagePath, mediaOp, scrimOp) {
     var that = this
-    if (!imagePath) return
+    if (!imagePath || this.data.exporting) return
+    var sampleKey = [imagePath, mediaOp, scrimOp].join("|")
+    if (this._sampling === sampleKey) return
+    if (this._sampleCache && this._sampleCache.key === sampleKey) {
+      this.setData({ isLightText: this._sampleCache.value }); return
+    }
+    this._sampling = sampleKey
+    var token = this._sampleToken = (this._sampleToken || 0) + 1
     var query = wx.createSelectorQuery().in(this)
     query.select('#wallpaperCanvas').fields({ node: true, size: true }).exec(function (res) {
       var canvas = res && res[0] && res[0].node
-      if (!canvas) return
+      if (token !== that._sampleToken) return
+      if (!canvas || that.data.exporting) { that._sampling = null; return }
       var sampleSize = 32
       canvas.width = sampleSize
       canvas.height = sampleSize
       var ctx = canvas.getContext('2d')
       var img = canvas.createImage()
       img.onload = function () {
+        if (token !== that._sampleToken || that.data.exporting) return
+        that._sampling = null
         if (that.data.bgMode !== 'theme' || that.data.wpBgImage !== imagePath) return
         ctx.clearRect(0, 0, sampleSize, sampleSize)
         ctx.drawImage(img, 0, 0, sampleSize, sampleSize)
@@ -340,8 +354,15 @@ Page({
           }
           var avgLum = count > 0 ? (totalLum / count) : 200
           var finalLum = effectiveLuminance(avgLum, mediaOp, scrimOp)
+          that._sampleCache = { key: sampleKey, value: finalLum < 150 }
           that.setData({ isLightText: finalLum < 150 })
-        } catch (e) { /* 忽略跨域或读取失败 */ }
+          canvas.width = canvas.height = 1
+        } catch (e) { /* 忽略跨域或读取失败 */ } finally { canvas.width = canvas.height = 1 }
+      }
+      img.onerror = function () {
+        if (token !== that._sampleToken) return
+        that._sampling = null
+        if (!that.data.exporting) canvas.width = canvas.height = 1
       }
       img.src = imagePath
     })
@@ -397,6 +418,7 @@ Page({
     var key = (matched && matched.key) || (sem.yearText && sem.term ? sem.yearText + '-' + sem.term : '')
     courses = localStore.effectiveCourses(courses, key, totalWeeks).courses
     this._courses = courses
+    this._sectionTimes = data && data.sectionTimes
     this._startDate = startDate
     this._totalWeeks = totalWeeks
 
@@ -479,8 +501,10 @@ Page({
       if (seen[key]) continue
       seen[key] = true
 
+      var timing = scheduleUtil.resolveCourseRange(c, this._sectionTimes)
       cols[dayIdx].push({
         key: key,
+        cardTime: timing ? timing.cardTime : '',
         name: c.name || '',
         location: c.location || '',
         teacher: c.teacher || '',
@@ -610,6 +634,8 @@ Page({
   doExportWallpaper: function () {
     if (this.data.exporting) return
     var that = this
+    this._sampleToken = (this._sampleToken || 0) + 1
+    this._sampling = null
     this.setData({ exporting: true })
     wx.showLoading({ title: '正在生成...', mask: true })
 
@@ -620,6 +646,7 @@ Page({
         that.finishExportError('画布初始化失败')
         return
       }
+      that._exportCanvas = canvas
       var cw = that.data.canvasW
       var ch = that.data.canvasH
       canvas.width = cw
@@ -641,6 +668,8 @@ Page({
           fileType: 'png',
           quality: 1,
           success: function (imgRes) {
+            canvas.width = canvas.height = 1
+            that._exportCanvas = null
             that.saveToPhotosAlbum(imgRes.tempFilePath)
           },
           fail: function () {
@@ -652,6 +681,8 @@ Page({
   },
 
   finishExportError: function (msg) {
+    if (this._exportCanvas) this._exportCanvas.width = this._exportCanvas.height = 1
+    this._exportCanvas = null
     wx.hideLoading()
     this.setData({ exporting: false })
     wx.showToast({ title: msg || '导出失败', icon: 'none' })
@@ -876,9 +907,15 @@ Page({
         ctx.clip()
 
         ctx.fillStyle = '#FFFFFF'
+        ctx.textBaseline = 'top'
+        if (item.cardTime) {
+          ctx.font = 'bold ' + subSize + 'px sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText(item.cardTime, x + w / 2, textY)
+          textY += subSize + 6
+        }
         ctx.font = 'bold ' + nameSize + 'px sans-serif'
         ctx.textAlign = 'left'
-        ctx.textBaseline = 'top'
         var nameLines = wrapTextLines(ctx, item.name, maxTextW, 3)
         var li
         for (li = 0; li < nameLines.length; li++) {

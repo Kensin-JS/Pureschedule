@@ -263,7 +263,7 @@ async function run() {
   kit.ok('M1.6 返回 mfaTicket（非空字符串）', !!(r1.data && typeof r1.data.mfaTicket === 'string' && r1.data.mfaTicket.length > 0), '实际=' + JSON.stringify(r1.data && r1.data.mfaTicket).slice(0, 40))
   kit.ok('M1.7 prelogin 返回值不含明文密码', JSON.stringify(r1).indexOf(FAKE_PWD) < 0, '')
   const ticket = r1.data && r1.data.mfaTicket
-  const decTicket = cf._internal.decryptMfaTicket(ticket)
+  const decTicket = require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => cf._internal.decryptMfaTicket(ticket))
   kit.ok('M1.8 mfaTicket 解密后 cookies 非空且含桩 set-cookie 的 JSESSIONID',
     !!(decTicket && decTicket.cookies && decTicket.cookies.JSESSIONID),
     'cookies=' + JSON.stringify(decTicket && decTicket.cookies))
@@ -315,7 +315,7 @@ async function run() {
   kit.ok('M4.1 票据 base64 解码后不含密码明文字节',
     raw.indexOf(Buffer.from(FAKE_PWD, 'utf8')) < 0,
     '解码长度=' + raw.length)
-  const dec = cf._internal.decryptMfaTicket(ticket)
+  const dec = require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => cf._internal.decryptMfaTicket(ticket))
   kit.ok('M4.2 票据可解密且不含 password 键',
     !!dec && !('password' in dec) && !('pwd' in dec),
     '解密键=' + JSON.stringify(dec && Object.keys(dec)))
@@ -387,7 +387,7 @@ async function run() {
   kit.ok('M11.3 data.retryAfterSec===99（解析自 returnMessage）', !!(r11.data && r11.data.retryAfterSec === 99), '实际=' + JSON.stringify(r11.data && r11.data.retryAfterSec))
   kit.ok('M11.4 data.mfaTicket 非空', !!(r11.data && typeof r11.data.mfaTicket === 'string' && r11.data.mfaTicket.length > 0), '实际=' + JSON.stringify(r11.data && r11.data.mfaTicket).slice(0, 40))
   kit.ok('M11.5 msg 含「等待 99 秒」', /等待 99 秒/.test(r11.msg || ''), '实际 msg=' + JSON.stringify(r11.msg))
-  const dec11 = cf._internal.decryptMfaTicket(r11.data && r11.data.mfaTicket)
+  const dec11 = require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => cf._internal.decryptMfaTicket(r11.data && r11.data.mfaTicket))
   kit.ok('M11.6 限流票据可解密且带 cookie 快照', !!(dec11 && dec11.cookies && dec11.cookies.JSESSIONID),
     'cookies=' + JSON.stringify(dec11 && dec11.cookies))
 
@@ -457,7 +457,7 @@ async function run() {
   reset()
   state.mode = 'reauth4'
   const r16p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
-  const dec16 = cf._internal.decryptMfaTicket(r16p.data && r16p.data.mfaTicket)
+  const dec16 = require('../../cloudfunctions/getSchedule/security').run('mock-test-user', () => cf._internal.decryptMfaTicket(r16p.data && r16p.data.mfaTicket))
   const hasAuthEntry16 = !!(dec16 && Array.isArray(dec16.cookieEntries) && dec16.cookieEntries.some(function (e) {
     return e.name === 'JSESSIONID' && e.path === '/authserver'
   }))

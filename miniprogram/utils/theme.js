@@ -548,18 +548,25 @@ function normalizeAppearance(raw) {
   return base
 }
 
+var appearanceCache = null
+
+function invalidateAppearanceCache() { appearanceCache = null }
+
 function getAppearance() {
+  if (appearanceCache) return cloneObj(appearanceCache)
   try {
     if (typeof wx !== 'undefined' && typeof wx.getStorageSync === 'function') {
       var stored = wx.getStorageSync(APPEARANCE_KEY)
       if (stored && typeof stored === 'object') {
-        return normalizeAppearance(stored)
+        appearanceCache = normalizeAppearance(stored)
+        return cloneObj(appearanceCache)
       }
     }
   } catch (e) {
     /* 容错回退默认配置 */
   }
-  return cloneObj(DEFAULT_APPEARANCE)
+  appearanceCache = cloneObj(DEFAULT_APPEARANCE)
+  return cloneObj(appearanceCache)
 }
 
 function saveAppearance(patch) {
@@ -580,6 +587,7 @@ function saveAppearance(patch) {
     if (typeof wx !== 'undefined' && wx.showToast) wx.showToast({ title: '外观未保存，请检查存储空间', icon: 'none' })
     return null
   }
+  appearanceCache = cloneObj(next)
   if (current.bgImage && current.bgImage !== next.bgImage) removeCustomBgFile(current.bgImage)
   return next
 }
@@ -766,11 +774,12 @@ function buildThemeStyle(theme, hasCustomBg, isDark) {
     + ';'
 }
 
-function buildThemeData(pageName) {
-  var ap = getAppearance()
+function buildThemeData(pageName, appearance, result) {
+  var ap = appearance || getAppearance()
   var baseTheme = getThemeById(ap.themeId, ap)
   var isDark = resolveIsDark(ap)
   var theme = isDark ? buildDarkTheme(baseTheme) : baseTheme
+  if (result) result.theme = theme
   var preset = ap.bgType === 'gradient' ? getBgPresetById(ap.bgPresetId) : null
   var validImage = ap.bgType === 'image' && !!ap.bgImage
   var validGradient = ap.bgType === 'gradient' && !!preset
@@ -845,11 +854,15 @@ function applyTabBarTheme(themeObj, isDark) {
 
 function applyPageTheme(page, pageName) {
   var ap = getAppearance()
-  var baseTheme = getThemeById(ap.themeId, ap)
-  var data = buildThemeData(pageName)
-  var effectiveTheme = data.isDark ? buildDarkTheme(baseTheme) : baseTheme
+  var result = {}
+  var data = buildThemeData(pageName, ap, result)
+  var effectiveTheme = result.theme
   if (page && typeof page.setData === 'function') {
-    page.setData(data)
+    var patch = {}
+    Object.keys(data).forEach(function (key) {
+      if (!page.data || page.data[key] !== data[key]) patch[key] = data[key]
+    })
+    if (Object.keys(patch).length) page.setData(patch)
   }
   applyNavBarTheme(data.isDark)
   if (pageName === 'today' || pageName === 'index' || pageName === 'settings') {
@@ -870,6 +883,7 @@ module.exports = {
   getActiveTheme: getActiveTheme,
   getBgPresetById: getBgPresetById,
   getAppearance: getAppearance,
+  invalidateAppearanceCache: invalidateAppearanceCache,
   saveAppearance: saveAppearance,
   resetAppearance: resetAppearance,
   saveCustomBgTempFile: saveCustomBgTempFile,

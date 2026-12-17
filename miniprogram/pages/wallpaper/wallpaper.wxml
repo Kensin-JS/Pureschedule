@@ -1,5 +1,5 @@
 <!-- pages/wallpaper/wallpaper.wxml —— 整周课表壁纸预览与高清导出 -->
-<view class="wp-page theme-root {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+<view class="wp-page theme-root {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
   <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
     <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
     <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
@@ -58,6 +58,7 @@
                     wx:key="key"
                     style="top: {{item.topPct}}%; height: {{item.heightPct}}%; background: {{item.bgColor}}; opacity: {{item.active ? cardOpacityNorm : 0.45}};"
                   >
+                    <view class="wp-course-time" wx:if="{{item.cardTime}}">{{item.cardTime}}</view>
                     <view class="wp-course-name">{{item.name}}</view>
                     <view class="wp-course-loc" wx:if="{{item.location}}">{{item.location}}</view>
                     <view class="wp-course-teacher" wx:if="{{showTeacher && item.teacher}}">{{item.teacher}}</view>
@@ -169,5 +170,5 @@
   </view>
 
   <!-- 离屏高清 Canvas 2D -->
-  <canvas type="2d" id="wallpaperCanvas" class="wp-hidden-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
+  <canvas type="2d" id="wallpaperCanvas" class="wp-hidden-canvas" style="width: 1px; height: 1px;"></canvas>
 </view>

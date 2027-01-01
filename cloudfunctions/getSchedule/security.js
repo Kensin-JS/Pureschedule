@@ -19,7 +19,7 @@ function encrypt(value) {
   const body = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()])
   return ['v2', kind, iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join('.')
 }
-function decrypt(ticket, ttl, expected) {
+function decrypt(ticket, ttl, expected, maxAbsoluteTtl) {
   try {
     const s = identity(), parts = String(ticket).split('.')
     if (parts.length !== 5 || parts[0] !== 'v2' || (expected && parts[1] !== expected)) return null
@@ -30,7 +30,8 @@ function decrypt(ticket, ttl, expected) {
     decipher.setAAD(Buffer.from('v2|' + parts[1] + '|' + s.id)); decipher.setAuthTag(tag)
     const p = JSON.parse(Buffer.concat([decipher.update(Buffer.from(parts[4], 'base64')), decipher.final()]).toString())
     const now = Date.now()
-    if (p.kind !== parts[1] || !Number.isFinite(p.issuedAt) || !Number.isFinite(p.originIssuedAt) || p.issuedAt > now + 60000 || p.originIssuedAt > p.issuedAt || now - p.issuedAt > ttl || now - p.originIssuedAt > ttl) return null
+    const absTtl = (typeof maxAbsoluteTtl === 'number' && maxAbsoluteTtl > 0) ? maxAbsoluteTtl : ttl
+    if (p.kind !== parts[1] || !Number.isFinite(p.issuedAt) || !Number.isFinite(p.originIssuedAt) || p.issuedAt > now + 60000 || p.originIssuedAt > p.issuedAt || now - p.issuedAt > ttl || now - p.originIssuedAt > absTtl) return null
     if (p.kind === 'jwSession') s.originIssuedAt = p.originIssuedAt
     return p
   } catch (_) { return null }

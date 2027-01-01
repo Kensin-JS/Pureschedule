@@ -119,6 +119,38 @@
   color: rgba(255, 255, 255, 0.88);
 }
 
+.exam-past-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 18rpx;
+  padding: 14rpx 22rpx;
+  border-radius: 16rpx;
+  background: var(--theme-tint, #EFF3F9);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+}
+
+.exam-past-toggle-text {
+  font-size: 23rpx;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.exam-past-toggle-arrow {
+  font-size: 20rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.exam-empty-hint {
+  padding: 60rpx 20rpx;
+  text-align: center;
+}
+
+.exam-empty-hint-text {
+  font-size: 26rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
 /* —— 考试卡片 —— */
 .exam-card {
   position: relative;

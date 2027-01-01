@@ -1,0 +1,17 @@
+{
+  "name": "chaoxing",
+  "version": "1.0.0",
+  "description": "学习通登录与图书馆研习室查询、预约与预约码",
+  "main": "index.js",
+  "engines": {
+    "node": ">=16.13"
+  },
+  "dependencies": {
+    "axios": "1.22.0",
+    "sax": "1.6.2",
+    "wx-server-sdk": "3.0.4"
+  },
+  "overrides": {
+    "sax": "1.6.2"
+  }
+}

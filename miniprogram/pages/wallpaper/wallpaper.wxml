@@ -122,6 +122,9 @@
           <view class="wp-ctrl-label">预览时钟、手电筒和相机</view>
           <switch checked="{{showLockMock}}" color="{{activeTheme.primary}}" bindchange="onToggleLockMock" />
         </view>
+        <view class="wp-reset-row">
+          <view class="wp-reset-btn" hover-class="hover-dim" bindtap="onResetLayout">一键恢复默认排版</view>
+        </view>
       </view>
 
       <!-- 底部导出按钮 -->

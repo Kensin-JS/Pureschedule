@@ -1,0 +1,158 @@
+/* pages/reserve/libcookie.wxss —— 研习室 Cookie 导入页（沿用 Cookie 导入页视觉） */
+.ci-page {
+  min-height: 100vh;
+  padding: 36rpx 24rpx 48rpx;
+  box-sizing: border-box;
+}
+
+.ci-card {
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 28rpx;
+  padding: 40rpx 32rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+}
+
+.ci-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+}
+
+.ci-sub {
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.6;
+}
+
+.ci-steps {
+  margin-top: 28rpx;
+  background: var(--theme-tint, #EFF3F9);
+  border-radius: 18rpx;
+  padding: 22rpx 24rpx;
+}
+
+.ci-step {
+  font-size: 24rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.9;
+}
+
+.ci-step-no {
+  font-weight: 700;
+  color: var(--theme-primary, #1A64B8);
+}
+
+.form-item {
+  margin-top: 32rpx;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.form-textarea {
+  width: 100%;
+  min-height: 180rpx;
+  padding: 20rpx 24rpx;
+  box-sizing: border-box;
+  border-radius: 18rpx;
+  background: var(--theme-tint, #EFF3F9);
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: var(--theme-text, #1A1F29);
+}
+
+button.ci-btn:not([size='mini']) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 44rpx;
+  margin-left: 0;
+  margin-right: 0;
+  width: 100%;
+  min-height: 0;
+  height: 92rpx;
+  line-height: 92rpx;
+  padding: 0;
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  box-shadow: 0 6rpx 16rpx rgba(26, 100, 184, 0.24);
+}
+
+button.ci-btn::after {
+  border: none;
+}
+
+.ci-btn-loading {
+  opacity: 0.65;
+}
+
+.ci-btn[disabled] {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  opacity: 0.65;
+}
+
+.status-line {
+  margin-top: 28rpx;
+  padding: 16rpx 28rpx;
+  border-radius: 18rpx;
+  text-align: center;
+  font-size: 25rpx;
+  line-height: 1.6;
+  color: #92400E;
+  background: #FEF3C7;
+}
+
+.theme-root.theme-dark .status-line {
+  color: #FDE68A;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 24rpx;
+  padding: 16rpx 22rpx;
+  border-radius: 18rpx;
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.saved-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.saved-clear {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #B91C1C;
+}
+
+.theme-root.theme-dark .saved-clear {
+  color: #FCA5A5;
+}
+
+.ci-note {
+  margin-top: 32rpx;
+  padding: 0 40rpx;
+  text-align: center;
+  font-size: 22rpx;
+  line-height: 1.6;
+  color: var(--theme-text-muted, #8A94A6);
+}

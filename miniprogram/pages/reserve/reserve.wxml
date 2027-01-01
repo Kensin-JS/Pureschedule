@@ -1,0 +1,292 @@
+<!-- pages/reserve/reserve.wxml —— 图书馆研习室：超星官方时段、预约表单与预约码 + 本地课表空闲匹配 -->
+<view class="container theme-root {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
+
+    <view class="hero-card">
+      <view class="hero-icon-box">
+        <image class="hero-icon" src="/images/ic-reserve.png" mode="aspectFit" />
+      </view>
+      <view class="hero-main">
+        <view class="hero-kicker">湖光校区 · 图书馆</view>
+        <view class="hero-title">图书馆预约</view>
+        <view class="hero-sub">2–4 楼研习室 · 5–7 楼研讨室 · 超星智慧预约</view>
+      </view>
+      <view class="hero-refresh {{loadingOverview || boardLoading || historyLoading ? 'is-loading' : ''}}" hover-class="hover-dim" bindtap="onRefresh">
+        {{loadingOverview || boardLoading || historyLoading ? '更新中' : '刷新'}}
+      </view>
+    </view>
+
+    <view class="state-card" wx:if="{{view === 'no_auth' || view === 'auth'}}">
+      <image class="state-icon" src="/images/ic-reserve.png" mode="aspectFit" />
+      <view class="state-title">{{view === 'auth' ? '学习通连接已失效' : '连接学习通查看研习室'}}</view>
+      <view class="state-desc">{{view === 'auth' ? viewMessage : '用学习通账号密码登录，或手动导入浏览器 Cookie。登录后可查询时段，确认后按房间要求继续预约。'}}</view>
+      <view class="state-actions">
+        <view class="btn-primary" hover-class="hover-dim" bindtap="onGoImport">{{view === 'auth' ? '重新登录学习通' : '登录学习通'}}</view>
+        <view wx:if="{{view === 'auth'}}" class="btn-tonal" hover-class="hover-dim" bindtap="onRetryAuth">再试一次</view>
+      </view>
+      <view class="state-alt" bindtap="onGoCookieImport">手动导入 Cookie</view>
+      <view class="state-note">连接后可查看 2–4 楼研习室与 5–7 楼研讨室的官方开放时段、已约满情况和自己的预约记录</view>
+    </view>
+
+    <view class="state-card" wx:elif="{{view === 'loading'}}">
+      <view class="state-spinner"></view>
+      <view class="state-title">正在读取研习室…</view>
+      <view class="state-desc">{{loadingDesc}}</view>
+    </view>
+
+    <view class="state-card" wx:elif="{{view === 'error'}}">
+      <view class="state-title">暂时无法读取研习室</view>
+      <view class="state-desc">{{viewMessage}}</view>
+      <view class="state-actions">
+        <view class="btn-primary" hover-class="hover-dim" bindtap="onRefresh">重试</view>
+        <view class="btn-tonal" hover-class="hover-dim" bindtap="onGoImport">重新登录学习通</view>
+      </view>
+      <view class="state-note">请确认已部署最新版 chaoxing 云函数，并检查网络后重试</view>
+    </view>
+
+    <block wx:elif="{{view === 'ready'}}">
+      <view wx:if="{{overviewError && overviewReady}}" class="banner banner-warn">{{overviewError}}</view>
+
+      <view class="mode-tabs">
+        <view class="mode-tab {{mode === 'slots' ? 'is-active' : ''}}" data-mode="slots" bindtap="onSwitchMode">空闲时段</view>
+        <view class="mode-tab {{mode === 'history' ? 'is-active' : ''}}" data-mode="history" bindtap="onSwitchMode">我的预约</view>
+      </view>
+
+      <block wx:if="{{mode === 'slots'}}">
+        <view wx:if="{{!overviewReady}}" class="state-card state-card-inline">
+          <view class="state-title">暂时读不到房间</view>
+          <view class="state-desc">{{overviewError || '请稍后重试'}}</view>
+          <view class="state-actions">
+            <view class="btn-primary" hover-class="hover-dim" bindtap="onRefresh">重试</view>
+          </view>
+        </view>
+        <block wx:else>
+        <view class="summary-card">
+          <view class="summary-line">{{dateRangeText}}</view>
+          <view class="summary-sub" wx:if="{{ruleText || officialTimeText}}">
+            <text wx:if="{{ruleText}}">{{ruleText}}</text>
+            <text wx:if="{{ruleText && officialTimeText}}"> · </text>
+            <text wx:if="{{officialTimeText}}">{{officialTimeText}}</text>
+          </view>
+        </view>
+
+        <scroll-view class="date-scroll" scroll-x="true" enhanced="true" show-scrollbar="false">
+          <view class="date-row">
+            <view wx:for="{{dateTabs}}" wx:key="date" class="date-chip {{item.selected ? 'is-selected' : ''}}" data-date="{{item.date}}" bindtap="onSelectDate">
+              <text class="date-md">{{item.monthDay}}</text>
+              <text class="date-wd">{{item.isToday ? '今天' : item.weekdayLabel}}</text>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="room-row">
+          <view wx:for="{{rooms}}" wx:key="key" class="room-chip {{item.selected ? 'is-selected' : ''}}" data-id="{{item.id}}" data-group="{{item.group}}" bindtap="onSelectRoom">
+            <text class="room-name">{{item.name}}</text>
+            <text class="room-time" wx:if="{{item.openText}}">{{item.openText}}</text>
+          </view>
+        </view>
+
+        <view class="card busy-card">
+          <view class="card-head">
+            <text class="card-title">当天课表与安排</text>
+            <text class="card-hint">{{hasSchedule ? '已合并课程、考试与临时安排' : '未同步课表，仅显示考试与临时安排'}}</text>
+          </view>
+          <view wx:if="{{busyItems.length === 0}}" class="empty-line">当天没有本地课程、考试或临时安排</view>
+          <view wx:else class="busy-list">
+            <view wx:for="{{busyItems}}" wx:key="index" class="busy-item">
+              <text class="busy-time">{{item.timeText}}</text>
+              <text class="busy-tag busy-{{item.kindClass}}">{{item.kindLabel}}</text>
+              <text class="busy-title">{{item.title}}</text>
+              <text class="busy-loc" wx:if="{{item.location}}">{{item.location}}</text>
+            </view>
+          </view>
+          <view wx:if="{{unplacedExamCount > 0}}" class="card-note">另有 {{unplacedExamCount}} 场考试未确定时间</view>
+          <view wx:if="{{unscheduledCount > 0}}" class="card-note">另有 {{unscheduledCount}} 门课未排入本学期课表</view>
+        </view>
+
+        <view wx:if="{{dataStale}}" class="banner banner-warn">
+          <text>{{staleText}}</text>
+          <text class="banner-link" bindtap="onRefresh">立即刷新</text>
+        </view>
+
+        <view class="card recommend-card" wx:if="{{!dataStale}}">
+          <view class="card-head">
+            <text class="card-title">可安排时段</text>
+            <text class="card-hint" wx:if="{{selectedRoomName}}">{{selectedRoomName}}</text>
+          </view>
+          <view wx:if="{{!boardReady}}" class="empty-line">{{boardError ? boardError : '正在读取官方时段…'}}</view>
+          <block wx:elif="{{hasRecommendations}}">
+            <view class="rec-row">
+              <view wx:for="{{recommendations}}" wx:key="timeText" class="rec-chip" hover-class="hover-dim" data-start="{{item.start}}" bindtap="onBookSlot">{{item.timeText}}</view>
+            </view>
+            <view class="card-note">这些时段与你的安排不冲突，点击时段继续预约。</view>
+          </block>
+          <view wx:elif="{{recommendEmptyText}}" class="empty-line">{{recommendEmptyText}}</view>
+          <view wx:else class="empty-line">暂无可推荐时段</view>
+        </view>
+
+        <view class="card slots-card">
+          <view class="card-head">
+            <text class="card-title">官方时段</text>
+            <text class="card-hint">{{selectedRoomName}}<text wx:if="{{boardUpdatedText}}"> · {{boardUpdatedText}}</text></text>
+          </view>
+          <view wx:if="{{boardLoading && !boardReady}}" class="loading-row">
+            <view class="state-spinner state-spinner-sm"></view>
+            <text>正在读取官方时段…</text>
+          </view>
+          <view wx:elif="{{boardError && !boardReady}}" class="empty-line error-line">{{boardError}}</view>
+          <view wx:elif="{{!boardError && slots.length === 0}}" class="empty-line">该日暂无可显示的开放时段</view>
+          <block wx:else>
+            <view wx:if="{{boardError}}" class="card-note error-line">{{boardError}}</view>
+            <view wx:if="{{boardLoading}}" class="card-note">正在更新官方时段…</view>
+            <view class="slot-grid">
+              <view wx:for="{{slots}}" wx:key="timeText" class="slot-item tone-{{item.tone}} {{item.recommended ? 'is-recommended' : ''}}" data-start="{{item.start}}" bindtap="onBookSlot" hover-class="{{item.status === 'available' ? 'hover-dim' : 'none'}}">
+                <view class="slot-head">
+                  <text class="slot-time">{{item.timeText}}</text>
+                  <text class="slot-badge">{{item.statusLabel}}</text>
+                </view>
+                <view wx:if="{{item.recommended}}" class="slot-flag">推荐</view>
+                <view wx:if="{{item.conflictText}}" class="slot-meta slot-conflict">课表冲突：{{item.conflictText}}</view>
+                <view wx:if="{{item.reasonText}}" class="slot-meta">{{item.reasonText}}</view>
+              </view>
+            </view>
+            <view class="legend-row">
+              <text>可预约 = 官方页面当前可选</text>
+              <text>已约满 / 不可预约 = 官方页面灰色时段</text>
+            </view>
+          </block>
+        </view>
+
+        <view class="foot-note">点击可预约时段核对信息，在本页填写表单并提交预约；预约成功后可查看预约码，时段也会同步到今日日程与周课表。签到等现场操作请以学习通和图书馆规则为准。</view>
+        </block>
+      </block>
+
+      <block wx:else>
+        <view wx:if="{{bookingNotice}}" class="banner booking-notice">{{bookingNotice}}</view>
+        <view class="card history-card">
+          <view class="card-head">
+            <text class="card-title">我的预约记录</text>
+            <text class="card-hint" wx:if="{{historySummary}}">{{historySummary}}</text>
+          </view>
+          <view wx:if="{{historyLoading && !historyLoaded}}" class="loading-row">
+            <view class="state-spinner state-spinner-sm"></view>
+            <text>正在读取预约记录…</text>
+          </view>
+          <view wx:elif="{{historyError && historyRows.length === 0}}" class="empty-line error-line">{{historyError}}</view>
+          <block wx:else>
+            <view wx:if="{{historyError}}" class="card-note error-line">{{historyError}}</view>
+            <view wx:if="{{historyRows.length === 0}}" class="empty-line">{{historyLoaded ? '暂无预约记录' : '正在准备预约记录…'}}</view>
+            <view wx:else class="history-list">
+              <view wx:for="{{historyRows}}" wx:key="key" class="history-item {{item.cancelled ? 'is-cancelled' : ''}}">
+                <view class="history-main">
+                  <text class="history-group" wx:if="{{item.groupLabel}}">{{item.groupLabel}}</text>
+                  <text class="history-name">{{item.name}}</text>
+                  <text class="history-time">{{item.dateText}} {{item.timeText}}</text>
+                </view>
+                <view class="history-side">
+                  <text class="history-status history-tone-{{item.tone}}">{{item.statusLabel}}</text>
+                  <text wx:if="{{item.canQr}}" class="history-qr-btn" data-index="{{index}}" catchtap="onOpenHistoryQr">预约码</text>
+                  <text wx:if="{{item.canCancel}}" class="history-cancel-btn {{cancellingKey === item.key ? 'is-disabled' : ''}}" data-index="{{index}}" catchtap="onCancelHistory">{{cancellingKey === item.key ? '取消中…' : '取消预约'}}</text>
+                </view>
+              </view>
+            </view>
+            <view wx:if="{{historyHasMore}}" class="more-btn {{historyLoading ? 'is-disabled' : ''}}" hover-class="hover-dim" bindtap="onLoadMoreHistory">{{historyLoading ? '加载中…' : '加载更多'}}</view>
+            <view wx:if="{{historyLoading && historyRows.length > 0}}" class="card-note">正在加载更多…</view>
+          </block>
+          <view wx:if="{{historyError && !historyLoading}}" class="retry-link" bindtap="onRetryHistory">点此重新读取</view>
+        </view>
+        <view class="foot-note">个人记录通过你的学习通登录态查询，仅显示自己的预约；待使用的预约可点击「预约码」查看二维码，也可在此取消，取消后会同步从今日日程与周课表移除。</view>
+      </block>
+    </block>
+
+  </view>
+  <view wx:if="{{booking}}" class="booking-layer">
+    <view class="booking-backdrop" bindtap="onCloseBooking"></view>
+    <view class="booking-sheet">
+      <view class="card-head">
+        <text class="card-title">{{selectedRoomName}}</text>
+        <text class="card-hint">{{booking.date}}</text>
+      </view>
+      <view class="booking-time">{{booking.start}} – {{booking.end}}</view>
+      <view class="booking-options" wx:if="{{booking.choices.length > 1}}">
+        <view wx:for="{{booking.choices}}" wx:key="end" class="room-chip {{item.end === booking.end ? 'is-selected' : ''}}" data-end="{{item.end}}" bindtap="onBookingDuration"><text class="room-name">{{item.minutes}} 分钟</text></view>
+      </view>
+      <view wx:if="{{booking.conflict}}" class="banner banner-warn">与本地安排冲突 · {{booking.conflict}}</view>
+      <view wx:if="{{bookingState === 'checking'}}" class="loading-row">正在核对官方时段和预约要求…</view>
+      <block wx:elif="{{bookingState === 'official'}}">
+        <view class="state-desc">{{bookingMessage || '该房间需在学习通官方页面完成预约。'}}</view>
+        <view class="state-desc">尚未提交。请复制房间链接到浏览器，登录学习通，重新选择上面的日期和时段并完成预约。</view>
+      </block>
+      <block wx:else>
+        <block wx:if="{{bookingState === 'ready'}}">
+          <block wx:if="{{bookingForm}}">
+            <view class="state-desc">{{bookingForm.title}}（请如实填写）</view>
+            <view wx:for="{{bookingForm.fields}}" wx:key="key" wx:for-item="field" wx:for-index="fieldIndex" class="booking-form-item">
+              <view class="booking-form-label">{{field.label}}<text wx:if="{{field.required}}" class="booking-form-required"> *</text></view>
+              <block wx:if="{{field.control === 'select'}}">
+                <view class="booking-form-options">
+                  <view wx:for="{{field.options}}" wx:key="value" wx:for-item="opt" wx:for-index="optIndex" class="room-chip {{opt.value === field.value ? 'is-selected' : ''}}" data-index="{{fieldIndex}}" data-value="{{opt.value}}" bindtap="onBookingFormOption">
+                    <text class="room-name">{{opt.label}}</text>
+                  </view>
+                </view>
+              </block>
+              <textarea wx:elif="{{field.control === 'textarea'}}" class="booking-input" maxlength="{{field.maxLength}}" value="{{field.value}}" data-index="{{fieldIndex}}" bindinput="onBookingFormInput" placeholder="请输入{{field.label}}" cursor-spacing="80" />
+              <input wx:else class="booking-input booking-input-line" maxlength="{{field.maxLength}}" value="{{field.value}}" data-index="{{fieldIndex}}" bindinput="onBookingFormInput" placeholder="请输入{{field.label}}" />
+            </view>
+          </block>
+          <view class="state-desc">预约备注（{{remarkRequired ? '必填' : '选填'}}）</view>
+          <textarea class="booking-input" maxlength="300" value="{{bookingRemark}}" bindinput="onBookingRemark" placeholder="请填写使用事由，最多 300 字" cursor-spacing="80" />
+          <view class="card-note">确认后将使用当前学习通账号提交该时段的预约{{bookingForm ? '和表单' : ''}}与备注；表单信息只用于本次官方预约。</view>
+        </block>
+        <view class="state-desc error-line" wx:if="{{bookingMessage}}">{{bookingMessage}}</view>
+      </block>
+      <view class="state-actions">
+        <view wx:if="{{bookingState === 'submitting'}}" class="btn-primary">正在提交，请稍候…</view>
+        <view wx:else class="btn-tonal" bindtap="onCloseBooking">返回</view>
+        <view wx:if="{{bookingState === 'ready'}}" class="btn-primary" bindtap="onSubmitBooking">确认提交预约</view>
+        <view wx:elif="{{bookingState === 'official'}}" class="btn-primary" bindtap="onCopyRoomUrl">复制房间链接</view>
+        <view wx:elif="{{bookingState === 'failed'}}" class="btn-primary" bindtap="prepareBooking">重新核对</view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{success}}" class="booking-layer success-layer">
+    <view class="booking-backdrop" bindtap="onCloseSuccess"></view>
+    <view class="booking-sheet success-sheet">
+      <view class="card-head">
+        <text class="card-title">{{success.fromHistory ? '预约码' : '预约成功'}}</text>
+        <text class="card-hint">{{success.date}}</text>
+      </view>
+      <view class="success-room">{{success.roomName}}</view>
+      <view class="booking-time">{{success.start}} – {{success.end}}</view>
+      <view wx:if="{{success.payUrl}}" class="banner banner-warn">学习通提示该预约需要支付，请到学习通或官方页面完成支付。</view>
+      <view class="success-qr-box">
+        <view wx:if="{{successQr.loading}}" class="loading-row">
+          <view class="state-spinner state-spinner-sm"></view>
+          <text>正在获取预约码…</text>
+        </view>
+        <block wx:elif="{{successQr.imageUrl}}">
+          <image class="success-qr-image" src="{{successQr.imageUrl}}" mode="aspectFit" show-menu-by-longpress="{{true}}" />
+          <view class="success-qr-tip">请在签到时间内向现场扫码设备出示此预约码；如现场使用定位签到，请在学习通「我的预约」中点击签到。</view>
+          <view class="btn-tonal success-save-btn" bindtap="onSaveQr">保存到相册</view>
+        </block>
+        <view wx:elif="{{successQr.error}}" class="empty-line error-line">{{successQr.error}}</view>
+        <view wx:else class="empty-line">正在获取预约码…</view>
+      </view>
+      <view wx:if="{{successQr.error}}" class="state-actions">
+        <view class="btn-tonal" bindtap="onRetryQr">重新获取预约码</view>
+      </view>
+      <view wx:if="{{success.preMinutes || success.afterMinutes}}" class="card-note">签到窗口：预约开始前 {{success.preMinutes}} 分钟至开始后 {{success.afterMinutes}} 分钟（以学习通官方页面为准）。</view>
+      <view class="card-note">签到方式和开放时间以学习通及图书馆规则为准；本页只展示预约码，不会代签到。</view>
+      <view class="state-actions">
+        <view wx:if="{{success.canCancel && success.reserveUserId}}" class="btn-tonal success-cancel-btn {{cancellingKey === 'success' ? 'is-disabled' : ''}}" bindtap="onCancelSuccess">{{cancellingKey === 'success' ? '取消中…' : '取消预约'}}</view>
+        <view class="btn-primary" bindtap="onCloseSuccess">关闭</view>
+      </view>
+    </view>
+  </view>
+</view>

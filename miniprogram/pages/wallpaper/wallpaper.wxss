@@ -343,6 +343,22 @@
   color: var(--theme-primary, #1A64B8);
 }
 
+.wp-reset-row {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  padding-top: 6rpx;
+}
+
+.wp-reset-btn {
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+}
+
 .wp-export-btn {
   margin-top: 16rpx;
   height: 84rpx;

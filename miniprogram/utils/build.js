@@ -256,6 +256,53 @@ function buildScheduleItems(list, totalWeeks) {
   return { courses: courses, unscheduled: unscheduled, maxWeek: maxWeek }
 }
 
+// ── 学生画像（N255010 选课记录上的非身份字段，用于培养方案匹配）──
+
+/** 文本字段白名单化：只接受字符串/有限数字，去首尾空白；其余一律 ''，输出恒为字符串 */
+function profileText(v) {
+  if (typeof v === 'string') return v.trim()
+  if (typeof v === 'number' && isFinite(v)) return String(v)
+  return ''
+}
+
+/** 年级名称 → 四位入学年（如 '2024级' → '2024'）；无法确定时返回 ''，不从其他字段推断 */
+function enrollmentYear(v) {
+  var m = /(?:^|\D)((?:19|20)\d{2})(?!\d)/.exec(profileText(v))
+  return m ? m[1] : ''
+}
+
+/**
+ * 从 N255010 选课记录提取学生画像：{campus, major, grade, direction}，全部字符串。
+ * 来源仅为 xqhmc / zymc / njmc / zyfxmc 四个非身份字段，不采集 xh/xm/sjhm/zjhm 等身份标识。
+ * 同一字段在多条记录中取值不一致时视为矛盾，输出 ''（不猜测、不投票、不取第一条）。
+ */
+function buildProfile(items) {
+  var keys = ['campus', 'major', 'grade', 'direction']
+  var seen = { campus: [], major: [], grade: [], direction: [] }
+  if (!Array.isArray(items)) items = []
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i]
+    if (!it || typeof it !== 'object') continue
+    var values = {
+      campus: profileText(it.xqhmc),
+      major: profileText(it.zymc),
+      grade: enrollmentYear(it.njmc),
+      direction: profileText(it.zyfxmc),
+    }
+    for (var k = 0; k < keys.length; k++) {
+      var key = keys[k]
+      var value = values[key]
+      if (value && seen[key].indexOf(value) < 0) seen[key].push(value)
+    }
+  }
+  return {
+    campus: seen.campus.length === 1 ? seen.campus[0] : '',
+    major: seen.major.length === 1 ? seen.major[0] : '',
+    grade: seen.grade.length === 1 ? seen.grade[0] : '',
+    direction: seen.direction.length === 1 ? seen.direction[0] : '',
+  }
+}
+
 /** 选课记录（N255010）→ schedule（只保留白名单字段，隐私字段进不来；附加全学期 terms 数组） */
 function buildSchedule(rawItems, termInfo) {
   var allItems = itemsOf(rawItems)
@@ -264,6 +311,7 @@ function buildSchedule(rawItems, termInfo) {
   })
   var sem = semesterOf(termInfo)
   var curBuilt = buildScheduleItems(items, sem.totalWeeks)
+  var profile = buildProfile(allItems)
 
   // 按学年学期分组构建全量 terms（按学年倒序、学期倒序排列，100% 向后兼容顶层字段）
   var groupMap = {}
@@ -300,6 +348,7 @@ function buildSchedule(rawItems, termInfo) {
     source: '小程序内登录教务直抓（选课记录 N255010），仅存本人课表',
     semester: sem,
     student: STUDENT,
+    profile: profile,
     sectionTimes: SECTION_TIMES,
     courses: curBuilt.courses,
     unscheduled: curBuilt.unscheduled,

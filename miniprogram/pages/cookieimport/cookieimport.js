@@ -101,12 +101,23 @@ Page({
       var parts = []
       if (degradedGrades) parts.push('成绩')
       if (degradedExams) parts.push('考试')
-      if (parts.length) {
+      var ticketFailed = saved.ticketSaved === false
+      if (parts.length || ticketFailed) {
+        var warnParts = []
+        if (parts.length) {
+          warnParts.push(parts.join('与') + '数据未同步（教务接口抓取失败）')
+        }
+        if (ticketFailed) {
+          warnParts.push(saved.ticketMsg || '登录凭据未能写入本地存储，空教室和免密同步可能需要重新登录')
+        }
         that.setData({
-          statusText: '同步完成（' + that.fmtCount(payload) + '）；'
-            + parts.join('与') + '数据未同步（教务接口抓取失败），可稍后重试',
+          statusText: '同步完成（' + that.fmtCount(payload) + '）；' + warnParts.join('；'),
         })
-        wx.showToast({ title: '部分数据未同步', icon: 'none', duration: 3000 })
+        wx.showToast({
+          title: ticketFailed ? '凭据写入失败，请查空间' : '部分数据未同步',
+          icon: 'none',
+          duration: 3000,
+        })
         clearTimeout(that._backTimer)
         that._backTimer = setTimeout(function () {
           if (that._closed) return
@@ -118,7 +129,7 @@ Page({
               })
             },
           })
-        }, 1200)
+        }, 1500)
         return
       }
 

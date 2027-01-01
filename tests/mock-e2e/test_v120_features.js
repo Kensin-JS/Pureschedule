@@ -214,9 +214,11 @@ async function run() {
   const cachedCp = sync.loadCreditProgress()
 
   delete require.cache[require.resolve(GXK_JS)]
-  const gxkMod = require(GXK_JS)
-  const progAuto = gxkMod.buildGxkProgress({ count: 2, credit: '4.0' }, [{ key: '人文', label: '人文', courses: [{ credit: '4.0' }] }], { totalTarget: 0, gradTotalTarget: 0, modules: {} }, cachedCp, null)
-  const progLocal = gxkMod.buildGxkProgress({ count: 2, credit: '4.0' }, [{ key: '人文', label: '人文', courses: [{ credit: '4.0' }] }], { totalTarget: 10, gradTotalTarget: 160, modules: { '人文': 6 } }, null, { courses: sampleGrades })
+  require(GXK_JS)
+  const academic = require('../../miniprogram/utils/academic.js')
+  const electives = [{ group: '人文', credit: '4.0', score: '通过' }]
+  const progAuto = academic.calculate(null, {}, cachedCp, electives).progress
+  const progLocal = academic.calculate({ grades: { courses: sampleGrades } }, { totalTarget: 10, gradTotalTarget: 160, modules: { '人文': 6 } }, null, electives).progress
 
   kit.ok('V5.1 N255076 解析零 PII、sync 缓存与公选/毕业双层兜底计算',
     cpRes.code === 0 && noPii
@@ -226,7 +228,8 @@ async function run() {
       && cpRes.data.creditProgress.innovationRequired === 4
       && fetchedCp.ok && !!cachedCp
       && progAuto.gxkSource === '教务方案' && progAuto.gxkTarget === '12.0' && progAuto.gradRequired === '166.0'
-      && progLocal.gxkSource === '本地目标' && progLocal.gxkTarget === '10.0' && progLocal.gradEarned === '6.0' && progLocal.groups[0].hasTarget === true,
+      && progLocal.gxkSource === '本地目标' && progLocal.gxkTarget === '10.0' && progLocal.gradEarned === '6.0'
+      && progLocal.requirements[0].manual && progLocal.requirements[0].target === '6.0' && progLocal.requirements[0].remaining === '2.0',
     '')
 
   // V5.2 N255076 空壳时自动回退 N105515 JSON，且未部署云函数返回 needDeploy=true

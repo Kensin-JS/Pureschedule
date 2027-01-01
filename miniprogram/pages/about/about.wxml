@@ -15,7 +15,7 @@
   <view class="content-card">
     <view class="info-item">
       <view class="info-label">数据与隐私</view>
-      <view class="info-text">登录仅用于向 gdou 教务系统即时同步个人课表、成绩、考试及空教室信息，不保存账号密码，所有课表与成绩数据仅缓存在本地设备。</view>
+      <view class="info-text">登录用于同步教务课表、成绩、考试和学分进度，以及查询空教室。教务登录不保存账号密码；学习通账号密码仅在开启「记住账号密码」时明文保存在本机微信存储，可随时关闭并清除；手动导入的 Cookie 也只保存在本机。校区、专业、方向和年级用于匹配培养方案。这些信息与课表、成绩仅缓存在本地设备，可在设置中清除。</view>
     </view>
   </view>
 
@@ -37,7 +37,7 @@
 
   <view class="donate-card">
     <view class="info-label">支持开发者</view>
-    <view class="info-text">利用课余时间打磨与维护，承诺不加开屏广告、不存密码。如果日常用着顺手，欢迎看一段激励视频免费支持或随心赞赏鼓励，都是满满心意~</view>
+    <view class="info-text">利用课余时间打磨与维护，承诺不加开屏广告；教务密码不保存，学习通账号密码仅在主动开启「记住账号密码」时保存在本机并可清除。如果日常用着顺手，欢迎看一段激励视频免费支持或随心赞赏鼓励，都是满满心意~</view>
     <button class="feedback-native-btn support-ad-btn" hover-class="hover-dim" bindtap="onWatchSupportAd">看激励视频免费支持</button>
     <view class="reward-wrap" wx:if="{{canReward}}">
       <reward class="reward-comp" theme="transparent" width="{{100}}" />

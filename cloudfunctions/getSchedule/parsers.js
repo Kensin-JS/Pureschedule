@@ -270,8 +270,8 @@ function parseCreditProgressHtml(html) {
   }
 
   const requiredTotal = matchNum([
-    /培养方案[^0-9]{0,20}(?:最低)?要求学分[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
-    /(?:计划要求总学分|要求总学分|毕业最低学分|最低要求学分|要求学分)[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
+    /培养方案(?:的|\s|：|:)*(?:最低)?要求学分[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
+    /(?:计划要求总学分|要求总学分|毕业最低学分|毕业总学分)[是为：:\s]*(\d+(?:\.\d+)?)\s*分?/,
     /毕业要求总?学分[是为：:\s]*(\d+(?:\.\d+)?)/,
   ])
   const innovationRequired = matchNum([
@@ -283,15 +283,14 @@ function parseCreditProgressHtml(html) {
     /已获得[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)[^。；\n]{0,16}创新创业/,
   ])
   const earnedTotal = matchNum([
-    /(?:毕业总学分|累计已获|已获得总?学分|已修总?学分|已获得学分)[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)?/,
-    /已获得[：:\s]*(\d+(?:\.\d+)?)\s*(?:分|学分)/,
+    /(?:累计已获|已获得总学分|已修总学分)[^0-9]{0,12}(\d+(?:\.\d+)?)\s*(?:分|学分)?/,
   ])
   const selectedTotal = matchNum([
     /共选修了?\s*(\d+(?:\.\d+)?)\s*学?分/,
     /累计选修[：:\s]*(\d+(?:\.\d+)?)\s*学?分/,
   ])
   const publicElectiveRequired = matchNum([
-    /(?:通识选修课?|公共选修课?|公选课?)[^0-9]{0,18}(?:最低)?(?:要求|应修|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
+    /(?:通识(?:教育)?选修课?|公共选修课?|公选课?)[^0-9]{0,18}(?:最低)?(?:要求|应修|需修)[^0-9]{0,8}(\d+(?:\.\d+)?)/,
   ])
 
   return {
@@ -328,13 +327,13 @@ function parseAcademicPlanJson(payload) {
     const req = toCredit(it.yqzxf !== undefined ? it.yqzxf : (it.xfyq !== undefined ? it.xfyq : it.zxf))
     const earned = toCredit(it.hdzxf !== undefined ? it.hdzxf : (it.yhxf !== undefined ? it.yhxf : it.yxzxf))
     if (!name) continue
-    if (/毕业|总学分|培养方案|主修/.test(name) && req !== null && req > 0) {
+    if (/^(?:毕业(?:要求)?(?:总学分|学分)?|总学分|培养方案(?:要求)?(?:总学分)?|主修(?:专业)?(?:总学分)?)$/.test(name.trim()) && req !== null && req > 0) {
       if (requiredTotal === null || req > requiredTotal) {
         requiredTotal = req
-        if (earned !== null) earnedTotal = earned
+        earnedTotal = earned
       }
     }
-    if (/通识选修|公共选修|公选/.test(name) && req !== null && req > 0) {
+    if (/通识(?:教育)?选修|公共选修|公选/.test(name) && req !== null && req > 0) {
       if (publicElectiveRequired === null) publicElectiveRequired = req
     }
     if (/创新创业/.test(name)) {

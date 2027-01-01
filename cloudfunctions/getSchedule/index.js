@@ -102,6 +102,7 @@ const JW_BASE = WFW + '/https://jw.gdou.edu.cn'
 // 教务 jw 首页（经 wfw 代理）。CAS 流程从不访问它，但网关会在这一次 GET 下发数据端点必需的
 // 路由 cookie（urlss / urlss_jw / route / JSESSIONID）。缺这一跳，数据端点会返回 901。
 const JW_HOME = JW_BASE + '/'
+const JW_SSO_ENTRY = JW_HOME + 'sso/jziotlogin'
 const JW_DL_FORWARD = JW_BASE + '/xtgl/dl_loginForward.html?language='
 const CAS_SERVICE_JW = CAS_LOGIN_POST + '?service=' + encodeURIComponent(JW_HOME)
 
@@ -343,9 +344,9 @@ function getPage(url, jar, extraHeaders, budget, timeoutMs) {
   return followRedirects(url, { jar: jar, method: 'GET', headers: headers, budget: budget, timeoutMs: timeoutMs })
 }
 
-/** 判定是否命中 WebVPN 网关短暂繁忙/无法访问目标服务器页 */
+/** 判定是否命中 WebVPN 网关短暂繁忙/无法访问目标服务器页（901 为教务会话失效码，不归入 5xx） */
 function isGatewayBusyPage(res) {
-  return !res || res.status >= 500 || /无法访问目标服务器|短暂繁忙|系统繁忙/.test(String(res.data || ''))
+  return !res || (res.status >= 500 && res.status < 600) || /无法访问目标服务器|短暂繁忙|系统繁忙/.test(String(res.data || ''))
 }
 
 /** 构造网关 5xx/繁忙日志诊断串（仅脱敏 URL、跳数轨迹与状态码，绝不记录请求体/Cookie 值/身份信息） */
@@ -364,6 +365,24 @@ function formatGatewayDiag(res, extra) {
     })
   }
   return JSON.stringify(out)
+}
+
+// 教务首页有时用内联脚本替代 HTTP 302。只识别已知的固定入口，
+// 不执行脚本、不拼接页面提供的参数，且不在登录表单中触发。
+function declaresJwSso(res) {
+  if (!res || res.status !== 200 || typeof res.data !== 'string') return false
+  const isAllowedSource = res.url === JW_HOME || String(res.url || '').indexOf(JW_BASE + '/xtgl/dl_loginForward.html') === 0
+  if (!isAllowedSource) return false
+  if (looksLikeLoginForm(res.data)) return false
+  const scripts = res.data.match(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi) || []
+  return scripts.some(function (script) {
+    const assignment = /\b(?:window\.)?location(?:\.href)?\s*=\s*(["'])([^"'\r\n]+)\1\s*(?=;|\}|<\/script)/gi
+    let m
+    while ((m = assignment.exec(script)) !== null) {
+      if (m[2] === JW_SSO_ENTRY || m[2] === '/sso/jziotlogin') return true
+    }
+    return false
+  })
 }
 
 /**
@@ -402,6 +421,19 @@ async function enterJwHome(jar, budget) {
     if (res && !isGatewayBusyPage(res)) {
       timedOut = false
       break
+    }
+  }
+  if (declaresJwSso(res) && (!budget || budget.remaining() > 7000)) {
+    const timeout = budget ? Math.min(TIMEOUT, budget.remaining() - 4000) : TIMEOUT
+    try {
+      const next = await getPage(JW_SSO_ENTRY, jar, { Referer: JW_HOME }, budget, timeout)
+      next.hopTrail = res.hopTrail.concat(next.hopTrail)
+      next.cookieTrail = res.cookieTrail.concat(next.cookieTrail)
+      res = next
+    } catch (err) {
+      if (budget) budget.check()
+      // 仍由后续会话检查判断有效性，保留原有恢复流程。
+      console.warn('[getSchedule] 教务单点登录入口未响应')
     }
   }
   return { landing: res, retried: retried, retryCount: retryCount, firstHops: firstHops, timedOut: timedOut }
@@ -609,7 +641,8 @@ const REAUTH_TYPE_NAMES = {
 
 // MFA 票据有效期（10 分钟）
 const MFA_TICKET_TTL = 10 * 60 * 1000
-const SESSION_TICKET_TTL = 7 * 24 * 60 * 60 * 1000 // 教务会话票据有效期 7 天（对齐 WFWSESSID；短会话过期时优先静默续期）
+const SESSION_TICKET_TTL = 7 * 24 * 60 * 60 * 1000 // 教务会话票据 7 天滑动有效期（对齐 WFWSESSID；短会话过期时优先静默续期）
+const SESSION_TICKET_MAX_TTL = 30 * 24 * 60 * 60 * 1000 // 教务会话票据最长保留 30 天安全上限
 
 // ────────────────────────────── 二次认证（MFA）辅助 ──────────────────────────────
 
@@ -990,7 +1023,7 @@ async function noticeTrustDevice(jar, page, trustDevice, budget) {
 
 const security = require('./security')
 function encryptMfaTicket(payload) { return security.encrypt(payload) }
-function decryptMfaTicket(ticket, maxAgeMs, kind) { return security.decrypt(ticket, maxAgeMs || MFA_TICKET_TTL, kind) }
+function decryptMfaTicket(ticket, maxAgeMs, kind, maxAbsoluteMs) { return security.decrypt(ticket, maxAgeMs || MFA_TICKET_TTL, kind, maxAbsoluteMs) }
 
 /** 构造加密教务会话票据（仅含 Path 隔离的 cookieEntries 与 issuedAt，绝不含学号/姓名/密码） */
 function buildSessionTicket(jar) {
@@ -1303,23 +1336,33 @@ async function tryRecover901(jar, budget, opts, landing) {
     let finalUrl = ''
     let hops = []
     let err = ''
+    let hint = ''
+    let res = null
     try {
-      const res = await getPage(url, jar, referer ? { Referer: referer } : undefined, budget, timeoutMs)
+      res = await getPage(url, jar, referer ? { Referer: referer } : undefined, budget, timeoutMs)
       status = res ? res.status : 0
       finalUrl = sanitizeDiagUrl(res ? res.url : '')
       hops = res && Array.isArray(res.hopTrail) ? res.hopTrail : []
+      hint = res && typeof res.data === 'string' ? extractLandingScriptHint(res.data) : ''
     } catch (e) {
       err = String((e && e.message) || 'error').slice(0, 80)
     }
     const item = { step: name, status: status, url: finalUrl, hops: hops }
+    if (hint) item.hint = hint
     if (err) item.err = err
     trace.push(item)
+    return res
   }
 
   if (!budget || budget.remaining() > 12000) {
-    await runStep('dl_loginForward', JW_DL_FORWARD, JW_HOME, TIMEOUT)
+    const dlRes = await runStep('dl_loginForward', JW_DL_FORWARD, JW_HOME, TIMEOUT)
     const p1 = await probeSession(jar, budget, landing.data, landing.url || '', opts)
     if (p1.ok) return { recovered: true, probe: p1, trace: trace }
+    if (declaresJwSso(dlRes) && landing.url !== JW_SSO_ENTRY && (!budget || budget.remaining() > 12000)) {
+      await runStep('jw_sso_entry', JW_SSO_ENTRY, JW_HOME, LOGIN_TIMEOUT)
+      const pSso = await probeSession(jar, budget, landing.data, landing.url || '', opts)
+      if (pSso.ok) return { recovered: true, probe: pSso, trace: trace }
+    }
     if (!budget || budget.remaining() > 14000) {
       await runStep('cas_service_jw', CAS_SERVICE_JW, CAS_LOGIN_PAGE, LOGIN_TIMEOUT)
       if (!budget || budget.remaining() > 10000) {
@@ -1556,16 +1599,20 @@ async function silentRenewJwSession(jar, budget) {
   try {
     const jwStep = await enterJwHome(jar, budget)
     const landing = jwStep && jwStep.landing
-    if (landing) {
-      const body = typeof landing.data === 'string' ? landing.data : ''
-      if (looksLikeLoginForm(body) || parseReAuthPage(body) || /authserver\/login/i.test(String(landing.url || ''))) {
-        return { ok: false, reason: 'login_page' }
-      }
+    if (!landing || isGatewayBusyPage(landing)) {
+      return { ok: false, reason: 'network' }
+    }
+    const body = typeof landing.data === 'string' ? landing.data : ''
+    if (looksLikeLoginForm(body) || parseReAuthPage(body) || /authserver\/login/i.test(String(landing.url || ''))) {
+      return { ok: false, reason: 'login_page' }
     }
   } catch (e) { return { ok: false, reason: 'network' } }
   if (budget && budget.remaining() > 10000) {
     try {
       const dl = await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
+      if (!dl || isGatewayBusyPage(dl)) {
+        return { ok: false, reason: 'network' }
+      }
       const dlBody = (dl && typeof dl.data === 'string') ? dl.data : ''
       if (looksLikeLoginForm(dlBody) || parseReAuthPage(dlBody) || /authserver\/login/i.test(String((dl && dl.url) || ''))) {
         return { ok: false, reason: 'login_page' }
@@ -1579,23 +1626,34 @@ async function renewJwViaCas(jar, budget) {
   if (budget && budget.remaining() < 14000) return { ok: false, reason: 'budget' }
   try {
     const casRes = await getPage(CAS_SERVICE_JW, jar, { Referer: CAS_LOGIN_PAGE }, budget, LOGIN_TIMEOUT)
-    const casBody = (casRes && typeof casRes.data === 'string') ? casRes.data : ''
-    if (!casRes || casRes.status >= 500 || looksLikeLoginForm(casBody) || parseReAuthPage(casBody) || /authserver\/login/i.test(String(casRes.url || ''))) {
+    if (!casRes || isGatewayBusyPage(casRes)) {
+      return { ok: false, reason: 'network' }
+    }
+    const casBody = typeof casRes.data === 'string' ? casRes.data : ''
+    if (looksLikeLoginForm(casBody) || parseReAuthPage(casBody) || /authserver\/login/i.test(String(casRes.url || ''))) {
       return { ok: false, reason: 'login_page' }
     }
     if (budget && budget.remaining() > 10000) {
-      await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
+      const dl = await getPage(JW_DL_FORWARD, jar, { Referer: JW_HOME }, budget, TIMEOUT)
+      if (!dl || isGatewayBusyPage(dl)) {
+        return { ok: false, reason: 'network' }
+      }
+      const dlBody = typeof dl.data === 'string' ? dl.data : ''
+      if (looksLikeLoginForm(dlBody) || parseReAuthPage(dlBody) || /authserver\/login/i.test(String(dl.url || ''))) {
+        return { ok: false, reason: 'login_page' }
+      }
     }
     return { ok: true }
   } catch (e) {
-    return { ok: false, reason: 'error' }
+    return { ok: false, reason: 'network' }
   }
 }
 
 /**
  * 统一包装「票据请求 + 会话过期时静默续期重试」：
  *   - 抛非会话过期异常时原样透传；
- *   - 返回结果满足 isExpiredFn 或抛会话过期异常时，依次尝试 silentRenewJwSession 与 renewJwViaCas（若确认已落回登录页则立即止损）。
+ *   - 返回结果满足 isExpiredFn 或抛会话过期异常时，依次尝试 silentRenewJwSession 与 renewJwViaCas；
+ *   - 若续期过程遭遇网络异常/超时/5xx/预算不足（尚未确认落回登录页），抛可重试的网络错误而非 1002，保留本地登录态。
  */
 async function withSilentRenewal(jar, budget, fn, isExpiredFn) {
   async function attempt() {
@@ -1621,17 +1679,29 @@ async function withSilentRenewal(jar, budget, fn, isExpiredFn) {
     r = await attempt()
     if (!r.expired) return r.value
   }
-  if (s1.reason !== 'login_page' && s1.reason !== 'budget') {
-    const s2 = await timedStep(budget, 'renewCas', function () {
-      return renewJwViaCas(jar, budget)
-    })
-    if (s2.ok) {
-      r = await attempt()
-      if (!r.expired) return r.value
-    }
+  if (s1.reason === 'login_page') {
+    if (r.err) throw r.err
+    return r.value
   }
-  if (r.err) throw r.err
-  return r.value
+  if (s1.reason === 'budget') {
+    throw new Error('教务响应超时，登录态已保留，请稍后重试')
+  }
+  const s2 = await timedStep(budget, 'renewCas', function () {
+    return renewJwViaCas(jar, budget)
+  })
+  if (s2.ok) {
+    r = await attempt()
+    if (!r.expired) return r.value
+    if (r.err) throw r.err
+    return r.value
+  }
+  if (s2.reason === 'login_page') {
+    if (r.err) throw r.err
+    return r.value
+  }
+  throw new Error(s2.reason === 'budget'
+    ? '教务响应超时，登录态已保留，请稍后重试'
+    : '教务网络异常，登录态已保留，请稍后重试')
 }
 
 const fetchAndBuild = createFetcher({
@@ -2050,20 +2120,40 @@ function isSessionExpiredError(err) {
   return /403|302|登录态已失效|重定向|HTTP 901/.test(msg)
 }
 
-/** 拉取空教室元数据页，检查会话是否失效 */
+function hasUsefulRoomMeta(meta) {
+  if (!meta || typeof meta !== 'object') return false
+  const bLen = Array.isArray(meta.buildings) ? meta.buildings.length : 0
+  const cLen = Array.isArray(meta.categories) ? meta.categories.length : 0
+  const xLen = Array.isArray(meta.campuses) ? meta.campuses.length : 0
+  return bLen > 1 || cLen > 2 || (xLen > 1 && cLen > 1)
+}
+
+/** 拉取空教室元数据页，检查会话是否失效（先判 901/403/3xx/登录页，再判 5xx/繁忙页与空白页） */
 async function fetchRoomMetaPage(jar, budget) {
   const res = await getPage(ENDPOINTS.roomIndex, jar, { Referer: WFW_REFERER }, budget, TIMEOUT)
-  if (!res || res.status === 403 || (res.status >= 300 && res.status < 400) || res.status === 901) {
+  if (!res) {
+    return { expired: false, meta: null }
+  }
+  if (res.status === 403 || (res.status >= 300 && res.status < 400) || res.status === 901) {
     return { expired: true, meta: null }
   }
   const html = typeof res.data === 'string' ? res.data : ''
   if (looksLikeLoginForm(html) || /authserver\/login/i.test(String(res.url || ''))) {
     return { expired: true, meta: null }
   }
-  if (res.status !== 200) {
+  if (res.status !== 200 || isGatewayBusyPage(res)) {
     return { expired: false, meta: null }
   }
   const meta = parseRoomMetaHtml(html)
+  if (!hasUsefulRoomMeta(meta)) {
+    console.warn('[getSchedule] roomMeta 选项偏少:', JSON.stringify({
+      status: res.status,
+      len: html.length,
+      selects: extractSelectKeys(html),
+      counts: { c: meta.campuses.length, b: meta.buildings.length, cat: meta.categories.length },
+    }))
+    return { expired: false, meta: null }
+  }
   if (meta.campuses.length <= 1 || meta.buildings.length <= 1 || meta.categories.length <= 1) {
     console.warn('[getSchedule] roomMeta 选项偏少:', JSON.stringify({
       status: res.status,
@@ -2077,7 +2167,7 @@ async function fetchRoomMetaPage(jar, budget) {
 
 /** 空教室查询 action 处理：roomMeta / queryRooms */
 async function handleRoomAction(action, ev) {
-  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession')
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession', SESSION_TICKET_MAX_TTL)
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
     return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
   }
@@ -2095,11 +2185,14 @@ async function handleRoomAction(action, ev) {
       if (mRes.expired) {
         return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
       }
+      if (!mRes.meta || !hasUsefulRoomMeta(mRes.meta)) {
+        return { code: -1, msg: '教务暂时繁忙，楼栋选项加载失败，登录态已保留，请稍后重试' }
+      }
       return {
         code: 0,
         msg: 'success',
         data: {
-          meta: mRes.meta || parseRoomMetaHtml(''),
+          meta: mRes.meta,
           sessionTicket: buildSessionTicket(jar),
         },
       }
@@ -2120,12 +2213,12 @@ async function handleRoomAction(action, ev) {
           if (mRes.expired) {
             return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
           }
-          meta = mRes.meta || parseRoomMetaHtml('')
+          meta = mRes.meta || null
         } catch (e) {
           if (isSessionExpiredError(e)) {
             return { code: 1002, msg: '教务会话已过期，请先重新登录或同步 Cookie' }
           }
-          meta = parseRoomMetaHtml('')
+          meta = null
         }
       }
 
@@ -2180,16 +2273,20 @@ async function handleRoomAction(action, ev) {
       try {
         payload = await withSilentRenewal(jar, budget, async function () {
           if (!parallelMeta) return postJwJson(ENDPOINTS.emptyRooms, form, jar, budget)
-          // 共用一次续期，等两项都结束后再决定是否重试。
+          // 共用一次续期，等两项都结束后再决定是否重试；列表成功时优先返回，不因楼栋页异常抛弃已查到的教室。
           const [page, list] = await Promise.allSettled([
             fetchRoomMetaPage(jar, budget),
             postJwJson(ENDPOINTS.emptyRooms, form, jar, budget),
           ])
+          if (list.status === 'fulfilled') {
+            if (page.status === 'fulfilled' && page.value && !page.value.expired && page.value.meta) {
+              meta = page.value.meta
+            }
+            return list.value
+          }
           if (page.status === 'rejected' && isSessionExpiredError(page.reason)) throw page.reason
-          if (page.value && page.value.expired) throw new Error('登录态已失效，请重新登录')
-          if (list.status === 'rejected') throw list.reason
-          meta = (page.value && page.value.meta) || parseRoomMetaHtml('')
-          return list.value
+          if (page.status === 'fulfilled' && page.value && page.value.expired) throw new Error('登录态已失效，请重新登录')
+          throw list.reason
         })
       } catch (e) {
         if (isSessionExpiredError(e)) {
@@ -2228,9 +2325,9 @@ async function getJwPageWith901(url, jar, budget) {
   return resp
 }
 
-/** 复用 7 天会话票据静默同步（current / full）或按学期拉取成绩分项明细（gradeDetail）或 N255076/N105515（creditProgress） */
+/** 复用会话票据静默同步（7 天滑动 / 30 天上限；current / full / gradeDetail / creditProgress） */
 async function handleSyncWithTicket(ev) {
-  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession')
+  const ticket = decryptMfaTicket(ev.sessionTicket, SESSION_TICKET_TTL, 'jwSession', SESSION_TICKET_MAX_TTL)
   if (!ticket || ticket.kind !== 'jwSession' || !Array.isArray(ticket.cookieEntries)) {
     return { code: 1002, msg: '登录态已过期，请重新登录', data: null }
   }
@@ -2298,7 +2395,7 @@ async function handleSyncWithTicket(ev) {
       }
 
       // Step B: N255076 AJAX Query
-      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null) {
+      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null || parsed.earnedTotal === null) {
         try {
           const qPayload = await postJwJson(ENDPOINTS.creditProgressQuery, 'xnm=&xqm=&queryModel.showCount=200&queryModel.currentPage=1', jar, budget)
           diag.n255076QueryStatus = 200
@@ -2318,7 +2415,7 @@ async function handleSyncWithTicket(ev) {
       }
 
       // Step C: N105515 先页后树（先 GET 学业情况主页拿文本与 xfyqjd_id，再 POST 学分树 JSON）
-      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null) {
+      if (parsed.requiredTotal === null || parsed.publicElectiveRequired === null || parsed.earnedTotal === null) {
         let xfyqjdId = ''
         try {
           const idxResp = await getJwPageWith901(ENDPOINTS.academicIndex, jar, budget)
@@ -2559,6 +2656,7 @@ exports._internal = {
   REAUTH_TYPE_NAMES: REAUTH_TYPE_NAMES,
   MFA_TICKET_TTL: MFA_TICKET_TTL,
   SESSION_TICKET_TTL: SESSION_TICKET_TTL,
+  SESSION_TICKET_MAX_TTL: SESSION_TICKET_MAX_TTL,
   buildSessionTicket: buildSessionTicket,
   calcBitmask: calcBitmask,
   parseSelectOptions: parseSelectOptions,
@@ -2575,18 +2673,30 @@ exports._internal = {
 // 只使用运行环境注入的微信身份，忽略所有来自请求体的身份字段。
 let cloud
 exports.main = async function (event, context) {
+  let stage = 'sdk'
   try {
     if (!cloud) {
       const sdk = require('wx-server-sdk')
       sdk.init({ env: sdk.DYNAMIC_CURRENT_ENV })
       cloud = sdk
     }
+    stage = 'context'
     const id = cloud.getWXContext().OPENID
     if (!id) return { code: -1, msg: '缺少可信调用身份' }
-    return await security.run(id, () => main(event, context))
+    stage = 'security'
+    return await security.run(id, () => {
+      stage = 'request'
+      return main(event, context)
+    })
   } catch (err) {
     // 不向客户端和日志透传 SDK 异常里的请求参数、密钥和身份。
-    console.warn('[getSchedule] 安全配置或执行异常')
-    return { code: -1, msg: '云函数安全配置或请求失败' }
+    console.warn('[getSchedule] 云函数异常阶段:', stage)
+    const messages = {
+      sdk: '微信云服务初始化失败，请检查云函数依赖',
+      context: '无法获取微信调用身份，请重新打开小程序',
+      security: '云函数安全配置异常，请联系开发者',
+      request: '云函数处理请求失败，请稍后重试',
+    }
+    return { code: -1, msg: messages[stage] }
   }
 }

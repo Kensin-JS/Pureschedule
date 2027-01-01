@@ -1,5 +1,9 @@
 const assert = require('assert')
 const crypto = require('crypto')
+// 云端安装可能忽略锁文件。xml2js 允许 sax 2，但它需要 Node 22 的全局 WritableStream。
+const manifest = require('../../cloudfunctions/getSchedule/package.json')
+assert.strictEqual(manifest.dependencies.sax, '1.6.2')
+assert.strictEqual(manifest.overrides.sax, manifest.dependencies.sax)
 process.env.KB_MFA_KEY = crypto.randomBytes(32).toString('base64')
 const security = require('../../cloudfunctions/getSchedule/security')
 let ticket

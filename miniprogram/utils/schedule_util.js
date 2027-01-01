@@ -456,6 +456,7 @@ function buildDayTimeline(params) {
   var mySchedule = p.mySchedule || null
   var exams = Array.isArray(p.exams) ? p.exams : []
   var tempEvents = Array.isArray(p.tempEvents) ? p.tempEvents : []
+  var reserveEvents = Array.isArray(p.reserveEvents) ? p.reserveEvents : []
   var compareMode = !!p.compareMode
   var partnerSchedule = p.partnerSchedule || null
   var myPalette = (Array.isArray(p.myPalette) && p.myPalette.length > 0) ? p.myPalette : DEFAULT_PALETTE
@@ -597,7 +598,47 @@ function buildDayTimeline(params) {
     }
   }
 
-  // 4. 我方私有临时安排（仅检测与我方课程/考试的时间重叠）
+  // 3.5 图书馆研习室/研讨室预约（已同步到本地的本人有效预约）
+  for (i = 0; i < reserveEvents.length; i++) {
+    var rv = reserveEvents[i]
+    if (!rv || typeof rv !== 'object') continue
+    var rvDate = rv.date || ''
+    if (rvDate && rvDate !== dateStr) continue
+    var rvStart = timeToMin(rv.startTime)
+    if (rvStart < 0) continue
+    var rvRawEnd = rv.endTime ? timeToMin(rv.endTime) : -1
+    var rvHasEnd = rvRawEnd > rvStart
+    var rvEnd = rvHasEnd ? rvRawEnd : rvStart
+    var rvStatus = Number(rv.status) || 0
+    var rvStartText = rv.startTime || minToTime(rvStart)
+    var rvEndText = rvHasEnd ? (rv.endTime || minToTime(rvEnd)) : ''
+    nodes.push({
+      kind: 'reserve',
+      id: rv.id || '',
+      app: rv.app || '',
+      itemId: Number(rv.itemId) || 0,
+      date: rvDate || dateStr,
+      owner: 'me',
+      ownerLabel: '预约',
+      title: rv.name || '研习室预约',
+      name: rv.name || '研习室预约',
+      groupLabel: rv.groupLabel || '',
+      location: rv.groupLabel || '',
+      status: rvStatus,
+      statusLabel: rvStatus === 1 ? '使用中' : '待使用',
+      signInModel: Number(rv.signInModel) || 0,
+      isPrivate: false,
+      startTime: rvStartText,
+      endTime: rvEndText,
+      timeText: rvEndText ? (rvStartText + '-' + rvEndText) : rvStartText,
+      startMin: rvStart,
+      endMin: rvEnd,
+      color: '#0F766E',
+    })
+    if (rvHasEnd) meTimedWindows.push({ startMin: rvStart, endMin: rvEnd })
+  }
+
+  // 4. 我方私有临时安排（仅检测与我方课程/考试/预约的时间重叠）
   for (i = 0; i < tempEvents.length; i++) {
     var te = tempEvents[i]
     if (!te || typeof te !== 'object') continue
@@ -655,8 +696,8 @@ function buildDayTimeline(params) {
     })
   }
 
-  // 5. 排序：startMin 升序 -> endMin 升序 -> 类型优先级（course -> exam -> temp）
-  var kindRank = { course: 0, exam: 1, temp: 2 }
+  // 5. 排序：startMin 升序 -> endMin 升序 -> 类型优先级（course -> exam -> reserve -> temp）
+  var kindRank = { course: 0, exam: 1, reserve: 2, temp: 3 }
   nodes.sort(function (a, b) {
     if (a.startMin !== b.startMin) return a.startMin - b.startMin
     if (a.endMin !== b.endMin) return a.endMin - b.endMin
@@ -700,10 +741,14 @@ function markTime(nodes, dateStr, todayStr, nowMinutes) {
   // 6. 今日实时时间线标记与进行中节点状态（仅当天且存在节点时计算）
   var nowLineIndex = -1
   var hasOngoing = false
+  var nextCourseMarked = false
   if (dateStr && dateStr === todayStr && nowMinutes >= 0 && nodes.length > 0) {
     var nowText = minToTime(nowMinutes)
     for (i = 0; i < nodes.length; i++) {
       var n = nodes[i]
+      n.isNextUpcoming = false
+      n.untilStartMin = 0
+      n.untilStartLabel = ''
       var hasDuration = n.endMin > n.startMin
       if (hasDuration && n.startMin <= nowMinutes && nowMinutes < n.endMin) {
         n.timeStatus = 'ongoing'
@@ -722,6 +767,12 @@ function markTime(nodes, dateStr, todayStr, nowMinutes) {
         n.timeStatus = 'upcoming'
         n.isOngoing = false
         n.isPast = false
+        if (!nextCourseMarked && n.kind === 'course' && n.owner !== 'partner' && n.startMin > nowMinutes) {
+          n.isNextUpcoming = true
+          n.untilStartMin = n.startMin - nowMinutes
+          n.untilStartLabel = '距上课还有 ' + formatRemainMin(n.untilStartMin)
+          nextCourseMarked = true
+        }
       }
     }
     if (!hasOngoing) {

@@ -1,0 +1,292 @@
+/* pages/reserve/liblogin.wxss —— 学习通账号登录页 */
+.lg-page {
+  min-height: 100vh;
+  padding: 36rpx 24rpx 48rpx;
+  box-sizing: border-box;
+}
+
+.lg-card {
+  background: var(--theme-surface, #FFFFFF);
+  border-radius: 28rpx;
+  padding: 40rpx 32rpx;
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+}
+
+.lg-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+}
+
+.lg-sub {
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  line-height: 1.65;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.lg-form {
+  margin-top: 32rpx;
+}
+
+.lg-field {
+  margin-bottom: 24rpx;
+}
+
+.lg-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.lg-input {
+  width: 100%;
+  height: 88rpx;
+  padding: 0 24rpx;
+  box-sizing: border-box;
+  border-radius: 20rpx;
+  background: var(--theme-tint, #EFF3F9);
+  font-size: 28rpx;
+  color: var(--theme-text, #1A1F29);
+}
+
+button.lg-btn:not([size='mini']) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8rpx;
+  margin-left: 0;
+  margin-right: 0;
+  width: 100%;
+  min-height: 0;
+  height: 92rpx;
+  line-height: 92rpx;
+  padding: 0;
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  font-size: 32rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  box-shadow: 0 6rpx 16rpx rgba(26, 100, 184, 0.24);
+}
+
+button.lg-btn::after {
+  border: none;
+}
+
+.lg-btn-loading {
+  opacity: 0.65;
+}
+
+.lg-btn[disabled] {
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+  opacity: 0.65;
+}
+
+.lg-status {
+  margin-top: 26rpx;
+  padding: 16rpx 24rpx;
+  border-radius: 18rpx;
+  background: #FEF3C7;
+  color: #92400E;
+  text-align: center;
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.theme-root.theme-dark .lg-status {
+  background: rgba(245, 158, 11, 0.16);
+  color: #FDE68A;
+}
+
+.lg-saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 22rpx;
+  padding: 16rpx 22rpx;
+  border-radius: 18rpx;
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.lg-saved-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.lg-saved-clear {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #B91C1C;
+}
+
+.theme-root.theme-dark .lg-saved-clear {
+  color: #FCA5A5;
+}
+
+.lg-alt {
+  margin-top: 30rpx;
+  text-align: center;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--theme-primary, #1A64B8);
+  line-height: 1.5;
+}
+
+.lg-note {
+  margin-top: 32rpx;
+  padding: 0 40rpx;
+  text-align: center;
+  font-size: 22rpx;
+  line-height: 1.65;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.lg-remember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18rpx 22rpx;
+  margin-bottom: 24rpx;
+  border-radius: 18rpx;
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.lg-remember switch {
+  flex-shrink: 0;
+  margin-left: 20rpx;
+}
+
+.lg-remember-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.lg-remember-title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--theme-text, #1A1F29);
+}
+
+.lg-remember-sub {
+  margin-top: 6rpx;
+  font-size: 21rpx;
+  line-height: 1.45;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.lg-saved-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-left: 16rpx;
+}
+
+.lg-saved-actions .lg-saved-clear {
+  margin-left: 16rpx;
+}
+
+.lg-saved-actions .lg-saved-clear:first-child {
+  margin-left: 0;
+}
+
+/* —— 学习通短信二次认证浮层（对齐教务登录页 M3 对话框） —— */
+.mfa-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.mfa-panel {
+  width: 600rpx;
+  padding: 44rpx 36rpx 36rpx;
+  box-sizing: border-box;
+  border-radius: 36rpx;
+  background: var(--theme-surface, #FFFFFF);
+  box-shadow: 0 24rpx 60rpx rgba(15, 23, 42, 0.18);
+}
+
+.mfa-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  text-align: center;
+  color: var(--theme-text, #1A1F29);
+}
+
+.mfa-hint {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.mfa-field {
+  margin-top: 28rpx;
+  margin-bottom: 0;
+}
+
+.mfa-error {
+  margin-top: 14rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  text-align: center;
+  color: #C0392B;
+}
+
+.mfa-actions {
+  margin-top: 36rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mfa-btn {
+  min-width: 140rpx;
+  height: 76rpx;
+  padding: 0 20rpx;
+  line-height: 76rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  box-sizing: border-box;
+}
+
+.mfa-btn + .mfa-btn {
+  margin-left: 16rpx;
+}
+
+.mfa-btn-primary {
+  flex: 1;
+  background: var(--theme-primary, #1A64B8);
+  color: #FFFFFF;
+}
+
+.mfa-btn-ghost {
+  background: var(--theme-tint, #EFF3F9);
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.mfa-btn-disabled {
+  color: var(--theme-text-muted, #8A94A6);
+  opacity: 0.75;
+}

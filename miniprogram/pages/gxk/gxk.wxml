@@ -20,7 +20,7 @@
   </view>
 
   <!-- 出错 / 空数据 -->
-  <view wx:elif="{{error || groups.length === 0}}" class="state-box">
+  <view wx:elif="{{error || (!groups.length && !profileText && !progress.hasGxkTarget && !progress.hasGradTarget)}}" class="state-box">
     <view class="state-text">{{error || '暂无公选课数据'}}</view>
     <button class="retry-btn" bindtap="onRetry">点击重试</button>
     <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
@@ -37,19 +37,37 @@
       <view class="stat-divider"></view>
       <view class="stat-item">
         <view class="stat-num">{{stats.credit}}</view>
-        <view class="stat-label">总学分</view>
+        <view class="stat-label">已获学分</view>
       </view>
     </view>
 
-    <!-- 公选目标 & 学业学分总进度（N255076 + 本地自填双层兜底） -->
+    <!-- 公选目标 & 学业学分总进度（共享学业模型自动匹配 + 本地自填目标） -->
     <view class="progress-card" wx:if="{{progress}}">
       <view class="progress-head">
         <view class="progress-title">公选课学分进度</view>
         <view class="progress-ops">
           <view class="prog-op-btn" hover-class="hover-dim" bindtap="onOpenTargetModal">设置目标</view>
+          <view class="prog-op-btn" hover-class="hover-dim" bindtap="onOpenPlanModal">修改方案</view>
           <view class="prog-op-btn prog-op-primary" hover-class="hover-dim" bindtap="onFetchCreditProgress">{{fetchingProgress ? '获取中…' : '方案学分'}}</view>
         </view>
       </view>
+
+      <!-- 自动匹配的培养方案版本、专业与规则说明 -->
+      <view class="match-box" wx:if="{{hasModel}}">
+        <view class="match-row">
+          <view class="match-row-left">
+            <view class="rule-badge {{ruleInfo ? '' : 'rule-badge-miss'}}">{{ruleInfo ? ruleInfo.badge : '未匹配培养方案版本'}}</view>
+            <text class="rule-total" wx:if="{{ruleInfo && ruleInfo.totalText}}">公选要求 {{ruleInfo.totalText}} 学分</text>
+          </view>
+        </view>
+        <view class="match-profile" wx:if="{{profileText}}">
+          <text class="match-key">匹配专业</text>
+          <text class="match-val">{{profileText}}</text>
+        </view>
+        <view class="match-note" wx:if="{{ruleInfo && ruleInfo.note}}">{{ruleInfo.note}}</view>
+      </view>
+      <view class="notice-box" wx:if="{{notice}}">{{notice}}</view>
+
       <view class="prog-row">
         <text class="prog-label">公选已修 / 目标</text>
         <text class="prog-val">{{progress.earnedGxk}} / {{progress.hasGxkTarget ? progress.gxkTarget : '未设'}} 学分</text>
@@ -58,24 +76,59 @@
         <view class="prog-bar-fill {{progress.gxkDone ? 'prog-bar-done' : ''}}" style="width: {{progress.gxkPct}}%;"></view>
       </view>
       <view class="prog-sub" wx:if="{{progress.hasGxkTarget}}">
-        <text>{{progress.gxkDone ? '已达到目标要求' : ('还差 ' + progress.gxkRemaining + ' 学分')}}</text>
+        <text>{{progress.gxkPct === 100 ? '已修满目标学分' : ('还差 ' + progress.gxkRemaining + ' 学分')}}</text>
         <text class="prog-src">来源：{{progress.gxkSource}}</text>
       </view>
-      <view class="prog-sub" wx:else>点击右上角「设置目标」可填写毕业公选目标学分</view>
+      <view class="prog-sub" wx:elif="{{progress.gxkSource}}">
+        <text>来源：{{progress.gxkSource}}</text>
+      </view>
+      <view class="prog-sub" wx:else>点击右上角「设置目标」可填写公选与毕业总学分目标</view>
+      <view class="prog-sub prog-passed" wx:if="{{progress.gxkKnown}}">
+        <text>已通过 {{progress.passedCount}} 门 · 未通过课程不计入学分</text>
+      </view>
 
       <view class="prog-divider"></view>
       <view class="prog-row">
         <text class="prog-label">培养方案总学分</text>
-        <text class="prog-val">{{progress.gradEarned}} / {{progress.hasGradTarget ? progress.gradRequired : '—'}} 学分</text>
+        <text class="prog-val">{{progress.gradEarned}} / {{progress.hasGradTarget ? progress.gradRequired : '—'}} 学分<text class="prog-est" wx:if="{{progress.estimated}}"> 预估</text></text>
       </view>
-      <view class="prog-bar-bg" wx:if="{{progress.hasGradTarget}}">
-        <view class="prog-bar-fill" style="width: {{progress.gradPct}}%;"></view>
+      <view class="prog-bar-bg" wx:if="{{progress.hasGradProgress}}">
+        <view class="prog-bar-fill {{progress.hasGradProgress && progress.gradPct >= 100 ? 'prog-bar-done' : ''}}" style="width: {{progress.gradPct}}%;"></view>
       </view>
       <view class="prog-sub" wx:if="{{progress.hasGradTarget || progress.innovationRequired}}">
-        <text wx:if="{{progress.hasGradTarget}}">还差 {{progress.gradRemaining}} 学分（{{progress.gradSource}}）</text>
-        <text wx:if="{{progress.innovationRequired}}"> · 创新创业 {{progress.innovationEarned || '0.0'}}/{{progress.innovationRequired}}</text>
+        <text wx:if="{{progress.hasGradProgress}}">还差 {{progress.gradRemaining}} 学分（{{progress.gradSource}}）</text>
+        <text wx:elif="{{progress.hasGradTarget}}">暂无完整成绩，无法估算已获学分</text>
+        <text wx:if="{{progress.innovationRequired}}"> · 创新创业 {{progress.innovationEarned || '—'}}/{{progress.innovationRequired}}</text>
+      </view>
+      <view class="prog-sub" wx:elif="{{progress.hasGradProgress}}">
+        <text>未提供培养方案总学分，以上为已获成绩{{progress.estimated ? '预估' : '统计'}}</text>
       </view>
       <view class="prog-disclaimer">毕业要求和专项认定以本人培养方案为准</view>
+    </view>
+
+    <!-- 模块目标与缺修提醒（来自共享学业模型的 requirements，不再用课程分组估算模块进度） -->
+    <view class="req-card" wx:if="{{hasModel && requirements.length}}">
+      <view class="req-head">
+        <view class="req-title">模块目标与缺修提醒</view>
+        <view class="req-count">{{reqSummary || (requirements.length + ' 个模块')}}</view>
+      </view>
+      <view class="req-item" wx:for="{{requirements}}" wx:key="idx">
+        <view class="req-top">
+          <view class="req-name-wrap">
+            <text class="req-name">{{item.label}}</text>
+            <text class="req-tag req-tag-manual" wx:if="{{item.manual}}">手动</text>
+            <text class="req-tag" wx:if="{{item.advisory}}">原则上</text>
+          </view>
+          <text class="req-val">{{item.earnedText}} / {{item.targetText}} {{item.unit}}</text>
+        </view>
+        <view class="prog-bar-bg prog-bar-sm">
+          <view class="prog-bar-fill {{item.done ? 'prog-bar-done' : ''}}" style="width: {{item.pct}}%;"></view>
+        </view>
+        <view class="req-foot">
+          <text class="req-status {{item.done ? 'req-status-done' : 'req-status-todo'}}">{{item.statusText}}</text>
+          <text class="req-pct">{{item.pct}}%</text>
+        </view>
+      </view>
     </view>
 
     <!-- 按课程种类分组卡片 -->
@@ -83,15 +136,6 @@
       <view class="term-head">
         <view class="term-title">{{g.label}}</view>
         <view class="term-count">{{g.courses.length}} 门</view>
-      </view>
-      <view class="mod-prog-wrap" wx:if="{{g.hasTarget}}">
-        <view class="mod-prog-meta">
-          <text>已修 {{g.earned}} / 目标 {{g.target}} 分</text>
-          <text>{{g.done ? '已达标' : (g.pct + '%')}}</text>
-        </view>
-        <view class="prog-bar-bg prog-bar-sm">
-          <view class="prog-bar-fill {{g.done ? 'prog-bar-done' : ''}}" style="width: {{g.pct}}%;"></view>
-        </view>
       </view>
       <view class="course-row" wx:for="{{g.courses}}" wx:key="idx" wx:for-item="c">
         <view class="course-main">
@@ -108,25 +152,99 @@
     </view>
   </block>
 
-  <!-- 目标学分设置弹层 -->
+  <!-- 修改培养方案弹层 -->
+  <view class="target-mask" wx:if="{{showPlanModal}}" bindtap="onClosePlanModal">
+    <view class="target-sheet" catchtap="noop">
+      <view class="target-title">修改培养方案</view>
+        <scroll-view scroll-y class="plan-edit-scroll">
+          <view class="target-field">
+            <view class="target-label">入学年份</view>
+            <view class="plan-chip-group">
+              <view
+                wx:for="{{gradeOptions}}"
+                wx:key="*this"
+                class="plan-opt-chip {{profileForm.grade === item ? 'is-active' : ''}}"
+                hover-class="hover-dim"
+                data-grade="{{item}}"
+                bindtap="onSelectGrade"
+              >{{item}}级</view>
+            </view>
+          </view>
+          <view class="target-field">
+            <view class="target-label">培养方案版本</view>
+            <view class="plan-chip-group">
+              <view
+                wx:for="{{planVersionOptions}}"
+                wx:key="id"
+                class="plan-opt-chip plan-opt-chip-wide {{profileForm.planVersion === item.id ? 'is-active' : ''}}"
+                hover-class="hover-dim"
+                data-version="{{item.id}}"
+                bindtap="onSelectPlanVersion"
+              >
+                <text class="plan-opt-main">{{item.label}}</text>
+                <text class="plan-opt-sub">{{item.desc}}</text>
+              </view>
+            </view>
+          </view>
+          <view class="target-field">
+            <view class="target-label">校区</view>
+            <view class="plan-chip-group">
+              <view
+                wx:for="{{campusOptions}}"
+                wx:key="id"
+                class="plan-opt-chip {{profileForm.campusId === item.id ? 'is-active' : ''}}"
+                hover-class="hover-dim"
+                data-campus="{{item.id}}"
+                bindtap="onSelectCampus"
+              >{{item.label}}</view>
+            </view>
+          </view>
+          <view class="target-field">
+            <view class="target-label">专业</view>
+            <picker mode="selector" range="{{majorOptions}}" value="{{majorIndex}}" bindchange="onSelectMajor">
+              <view class="plan-picker-box" hover-class="hover-dim">
+                <text class="plan-picker-val">{{profileForm.major || '请选择专业'}}</text>
+                <text class="plan-picker-arrow">›</text>
+              </view>
+            </picker>
+          </view>
+          <view class="target-field">
+            <view class="target-label">专业方向</view>
+            <view class="plan-chip-group" wx:if="{{directionOptions.length > 1}}">
+              <view
+                wx:for="{{directionOptions}}"
+                wx:key="label"
+                class="plan-opt-chip {{profileForm.direction === item.value ? 'is-active' : ''}}"
+                hover-class="hover-dim"
+                data-dir="{{item.value}}"
+                bindtap="onSelectDirection"
+              >{{item.label}}</view>
+            </view>
+            <view class="plan-dir-single" wx:else>{{directionOptions.length === 1 ? (directionOptions[0].label + '（该专业无其他方向）') : '无特殊方向'}}</view>
+          </view>
+          <view class="plan-preview-box" wx:if="{{profilePreviewText}}">{{profilePreviewText}}</view>
+        </scroll-view>
+        <view class="plan-reset-link" wx:if="{{profileOverridden}}" hover-class="hover-dim" bindtap="onResetPlanOverride">恢复教务自动识别</view>
+      <view class="target-actions">
+        <view class="target-btn target-cancel" hover-class="hover-dim" bindtap="onClosePlanModal">取消</view>
+        <view class="target-btn target-save" hover-class="hover-dim" bindtap="onSavePlan">保存</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 本地目标学分设置弹层 -->
   <view class="target-mask" wx:if="{{showTargetModal}}" bindtap="onCloseTargetModal">
     <view class="target-sheet" catchtap="noop">
       <view class="target-title">设置目标学分</view>
       <view class="target-field">
-        <view class="target-label">公选课总目标学分</view>
-        <input class="target-input" type="digit" value="{{formGxkTarget}}" placeholder="例如：12（留空清除）" bindinput="onGxkTargetInput" />
+        <view class="target-label">公选课总目标学分（手动覆盖）</view>
+        <input class="target-input" type="digit" value="{{formGxkTarget}}" placeholder="例如：12（留空使用教务或培养方案要求）" bindinput="onGxkTargetInput" />
       </view>
       <view class="target-field">
-        <view class="target-label">培养方案总学分（兜底）</view>
-        <input class="target-input" type="digit" value="{{formGradTarget}}" placeholder="例如：166（N255076 优先）" bindinput="onGradTargetInput" />
+        <view class="target-label">毕业总学分目标（教务未提供时兜底）</view>
+        <input class="target-input" type="digit" value="{{formGradTarget}}" placeholder="例如：166（留空使用培养方案总学分）" bindinput="onGradTargetInput" />
       </view>
-      <view class="target-sub-head" wx:if="{{formModuleTargets.length}}">各公选类别目标（选填）</view>
-      <scroll-view scroll-y class="target-mod-scroll" wx:if="{{formModuleTargets.length}}">
-        <view class="target-mod-row" wx:for="{{formModuleTargets}}" wx:key="label">
-          <text class="target-mod-name">{{item.label}}</text>
-          <input class="target-mod-input" type="digit" value="{{item.value}}" placeholder="学分" data-idx="{{index}}" bindinput="onModuleTargetInput" />
-        </view>
-      </scroll-view>
+      <view class="plan-preview-box">手动目标仅保存在本机，可随时修改或清空；清空后按教务要求或匹配到的培养方案计算。</view>
       <view class="target-actions">
         <view class="target-btn target-cancel" hover-class="hover-dim" bindtap="onCloseTargetModal">取消</view>
         <view class="target-btn target-save" hover-class="hover-dim" bindtap="onSaveTargets">保存</view>

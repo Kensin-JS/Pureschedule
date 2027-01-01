@@ -586,6 +586,15 @@
   border-color: #CBD5E1;
 }
 
+.tl-card-reserve {
+  background: #F0FDFA;
+  border-color: #99F6E4;
+}
+
+.tl-card-reserve .tl-title {
+  color: #115E59;
+}
+
 .tl-card-done {
   opacity: 0.68;
 }
@@ -645,6 +654,11 @@
 .owner-exam {
   background: #FEF3C7;
   color: #92400E;
+}
+
+.owner-reserve {
+  background: #CCFBF1;
+  color: #0F766E;
 }
 
 .owner-temp {
@@ -1217,6 +1231,32 @@
   color: #DC2626;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.upcoming-hint {
+  margin-top: 10rpx;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: var(--theme-primary-container, #D8E7FF);
+}
+
+.upcoming-dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: var(--theme-primary, #1A64B8);
+  margin-right: 8rpx;
+  flex-shrink: 0;
+}
+
+.upcoming-text {
+  font-size: 21rpx;
+  font-weight: 600;
+  color: var(--theme-on-primary-container, #0A366A);
+  white-space: nowrap;
 }
 
 /* v1.4: restrained entrance and tactile feedback; respect motion preference. */

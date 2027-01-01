@@ -161,6 +161,10 @@
                     <text class="tl-meta-sep" wx:if="{{item.teacher}}">·</text>
                     <text class="tl-meta-item" wx:if="{{item.teacher}}">{{item.teacher}}</text>
                   </view>
+                  <view class="upcoming-hint" wx:if="{{!item.isOngoing && item.isNextUpcoming && item.untilStartLabel}}">
+                    <view class="upcoming-dot"></view>
+                    <text class="upcoming-text">{{item.untilStartLabel}}</text>
+                  </view>
                   <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
                     <view class="ongoing-prog-track">
                       <view class="ongoing-prog-fill" style="width: {{item.progressPct}}%;"></view>
@@ -191,6 +195,39 @@
                     <text class="tl-meta-item" wx:if="{{item.location}}">{{item.location}}</text>
                     <text class="tl-meta-sep" wx:if="{{item.campus}}">·</text>
                     <text class="tl-meta-item" wx:if="{{item.campus}}">{{item.campus}}</text>
+                  </view>
+                  <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
+                    <view class="ongoing-prog-track">
+                      <view class="ongoing-prog-fill" style="width: {{item.progressPct}}%;"></view>
+                    </view>
+                    <text class="ongoing-prog-text">{{item.ongoingLabel}}</text>
+                  </view>
+                </view>
+              </view>
+
+              <!-- 图书馆预约卡片（不可在此编辑或删除） -->
+              <view
+                wx:elif="{{item.kind === 'reserve'}}"
+                class="tl-card tl-card-reserve {{item.isOngoing ? 'tl-card-ongoing' : ''}}"
+                hover-class="hover-dim"
+                data-idx="{{idx}}"
+                bindtap="onNodeTap"
+              >
+                <view class="tl-accent" style="background: {{item.color}};"></view>
+                <view class="tl-card-body">
+                  <view class="tl-card-top">
+                    <text class="tl-title">{{item.title}}</text>
+                    <text class="ongoing-badge" wx:if="{{item.isOngoing}}">进行中</text>
+                    <text class="owner-badge owner-reserve">预约</text>
+                  </view>
+                  <view class="tl-meta-row">
+                    <text class="tl-meta-item" wx:if="{{item.groupLabel}}">{{item.groupLabel}}</text>
+                    <text class="tl-meta-sep" wx:if="{{item.groupLabel && item.statusLabel}}">·</text>
+                    <text class="tl-meta-item" wx:if="{{item.statusLabel}}">{{item.statusLabel}}</text>
+                  </view>
+                  <view class="upcoming-hint" wx:if="{{!item.isOngoing && item.isNextUpcoming && item.untilStartLabel}}">
+                    <view class="upcoming-dot"></view>
+                    <text class="upcoming-text">{{item.untilStartLabel}}</text>
                   </view>
                   <view class="ongoing-prog-wrap" wx:if="{{item.isOngoing}}">
                     <view class="ongoing-prog-track">

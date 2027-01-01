@@ -17,25 +17,53 @@
 
 var cas = require('./cas.js')
 var build = require('./build.js')
+var library = require('./library.js')
 
 var LOCAL_KEY = 'localData'
 var SESSION_TICKET_KEY = 'jwSessionTicket'
+var SESSION_META_KEY = 'jwSessionMeta'
 var ROOM_META_KEY = 'roomMetaCache'
+var CLASSROOM_PREF_KEY = 'classroomLastFilter'
 var CREDIT_PROGRESS_KEY = 'creditProgressCache'
+var RESERVE_EVENTS_KEY = 'kbLibraryReserveEventsV1'
+var SESSION_SLIDING_TTL_MS = 7 * 24 * 60 * 60 * 1000
+var SESSION_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000
+var ROOM_META_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 // 数据版本号：每次 saveLocalData 自增。页面 onLoad 记下当时版本，onShow 时比对，
 // 版本变了说明别处（登录页云同步 / 其它页同步）刚写过新缓存 → 重新读缓存渲染。
 // （页面只在 onLoad 读数据，navigateBack 不重跑 onLoad，没有版本号会一直显示旧缓存）
 var dataVersion = 0
 var requestEpoch = 0
+var accountResetVersion = 0
 var cachedLocal = null
 var activeSync = null
+var ticketBatches = Object.create(null)
+var inflightRoomMeta = null
 var personalKeys = ['dailyTempEvents', 'dailyRecurringEvents', 'importantCountdowns', 'courseNotes',
-  'customCourses', 'courseOverrides', 'gxkCreditTargets', 'partnerSchedule', 'compareAutoEnable', CREDIT_PROGRESS_KEY, ROOM_META_KEY]
+  'customCourses', 'courseOverrides', 'gxkCreditTargets', 'academicProfileOverride', 'partnerSchedule', 'compareAutoEnable',
+  CREDIT_PROGRESS_KEY, ROOM_META_KEY, CLASSROOM_PREF_KEY]
 function invalidateLocalData() { cachedLocal = null }
+function resolveBatchWaiters(batch, outcome) {
+  if (!batch || !Array.isArray(batch.waiters) || batch.waiters.length === 0) return
+  var waiters = batch.waiters.splice(0)
+  for (var i = 0; i < waiters.length; i++) {
+    try { waiters[i](outcome) } catch (e) { /* 忽略 */ }
+  }
+}
+function flushAllTicketBatches(outcome) {
+  var keys = Object.keys(ticketBatches)
+  for (var i = 0; i < keys.length; i++) {
+    var b = ticketBatches[keys[i]]
+    delete ticketBatches[keys[i]]
+    resolveBatchWaiters(b, outcome)
+  }
+}
 function advanceAccount() {
   requestEpoch += 1
   activeSync = null
+  inflightRoomMeta = null
+  flushAllTicketBatches('stale')
   invalidateLocalData()
 }
 
@@ -384,6 +412,16 @@ function mergeLocalData(existingLocal, newData, scope) {
     nextGrades = Object.assign({}, nextGrades, { courses: mergedCourses })
   }
 
+  // 学生画像（campus/major/grade/direction）随课表缓存在 schedule.profile 中。
+  // 同账号合并时若新结果未携带 profile（旧版云函数/历史缓存），沿用旧缓存；
+  // 新结果自带 profile 时（含矛盾字段置空）以新结果为准，不补齐、不猜测。
+  // 换号时 existing 为 null，旧账号画像不会带入新账号。
+  if (nextSchedule && existing && existing.schedule && typeof existing.schedule === 'object'
+    && (!nextSchedule.profile || typeof nextSchedule.profile !== 'object')
+    && existing.schedule.profile && typeof existing.schedule.profile === 'object') {
+    nextSchedule = Object.assign({}, nextSchedule, { profile: cloneData(existing.schedule.profile) })
+  }
+
   return {
     schedule: nextSchedule,
     grades: failed.grades && existing ? existing.grades : nextGrades,
@@ -423,11 +461,12 @@ function patchCourseDetails(yearText, term, fetchedCourses) {
   }, local.config || {}, local.degraded || {})
 }
 
-/** 清空本地缓存（登出或设置页清缓存时用；递增 dataVersion 让首页返回时自动刷新为空态） */
+/** 清空本地缓存（登出或设置页清缓存时用；递增 dataVersion 与 accountResetVersion 让页面自动重置） */
 function clearLocalData() {
   advanceAccount()
+  accountResetVersion += 1
   var cleared = true
-  ;[LOCAL_KEY, SESSION_TICKET_KEY, ROOM_META_KEY, CREDIT_PROGRESS_KEY].forEach(function (key) {
+  ;[LOCAL_KEY, SESSION_TICKET_KEY, SESSION_META_KEY, ROOM_META_KEY, CLASSROOM_PREF_KEY, CREDIT_PROGRESS_KEY, RESERVE_EVENTS_KEY].forEach(function (key) {
     try { wx.removeStorageSync(key) } catch (e) { cleared = false }
   })
   dataVersion += 1
@@ -442,24 +481,114 @@ function loadSessionTicket() {
   } catch (e) { return '' }
 }
 
-function saveSessionTicket(ticket, renewing) {
-  if (!ticket || typeof ticket !== 'string') return
+function loadSessionMeta() {
   try {
-    if (typeof wx !== 'undefined' && wx.setStorageSync) {
-      wx.setStorageSync(SESSION_TICKET_KEY, ticket)
-      if (!renewing) advanceAccount()
-    }
-  } catch (e) { /* 忽略 */ }
+    if (typeof wx === 'undefined' || !wx.getStorageSync) return null
+    var m = wx.getStorageSync(SESSION_META_KEY)
+    if (!m || typeof m !== 'object') return null
+    var savedAt = Number(m.savedAt || 0)
+    var originIssuedAt = Number(m.originIssuedAt || savedAt || 0)
+    if (!savedAt || isNaN(savedAt)) return null
+    return { savedAt: savedAt, originIssuedAt: originIssuedAt || savedAt }
+  } catch (e) { return null }
 }
 
-function clearSessionTicket(expected) {
+function saveSessionTicket(ticket, renewing, resetOrigin) {
+  if (!ticket || typeof ticket !== 'string') return false
+  try {
+    if (typeof wx === 'undefined' || !wx.setStorageSync) return false
+    var now = Date.now()
+    var prevMeta = (renewing && !resetOrigin) ? loadSessionMeta() : null
+    var origin = (prevMeta && prevMeta.originIssuedAt > 0 && prevMeta.originIssuedAt <= now)
+      ? prevMeta.originIssuedAt
+      : now
+    wx.setStorageSync(SESSION_TICKET_KEY, ticket)
+    try {
+      wx.setStorageSync(SESSION_META_KEY, { savedAt: now, originIssuedAt: origin })
+    } catch (metaErr) { /* 元信息写入失败不影响主凭据 */ }
+    if (!renewing) advanceAccount()
+    return true
+  } catch (e) {
+    if (resetOrigin) {
+      try { wx.removeStorageSync(SESSION_TICKET_KEY) } catch (rmErr) { /* 忽略 */ }
+      try { wx.removeStorageSync(SESSION_META_KEY) } catch (rmMetaErr) { /* 忽略 */ }
+    }
+    return false
+  }
+}
+
+function clearSessionTicket(expected, opts) {
   if (expected && expected !== loadSessionTicket()) return false
   try {
     if (typeof wx !== 'undefined' && wx.removeStorageSync) {
       wx.removeStorageSync(SESSION_TICKET_KEY)
-      advanceAccount()
+      try { wx.removeStorageSync(SESSION_META_KEY) } catch (metaErr) { /* 忽略 */ }
+      if (!(opts && opts.keepEpoch)) advanceAccount()
+      return true
     }
   } catch (e) { /* 忽略 */ }
+  return false
+}
+
+function getSessionTicketStatus(nowMs) {
+  var now = (typeof nowMs === 'number' && !isNaN(nowMs)) ? nowMs : Date.now()
+  var ticket = loadSessionTicket()
+  if (!ticket) {
+    return {
+      loggedIn: false,
+      state: 'none',
+      expired: false,
+      remainMs: 0,
+      daysLeft: 0,
+      savedAt: 0,
+      originIssuedAt: 0,
+      text: '未登录',
+      subText: '空教室查询和免密同步需先登录教务',
+    }
+  }
+  var meta = loadSessionMeta()
+  if (!meta || !meta.savedAt) {
+    return {
+      loggedIn: true,
+      state: 'valid',
+      expired: false,
+      remainMs: null,
+      daysLeft: null,
+      savedAt: 0,
+      originIssuedAt: 0,
+      text: '已登录',
+      subText: '支持空教室查询与免密快速同步',
+    }
+  }
+  var slidingRemain = meta.savedAt + SESSION_SLIDING_TTL_MS - now
+  var origin = meta.originIssuedAt || meta.savedAt
+  var maxRemain = origin + SESSION_MAX_TTL_MS - now
+  var remainMs = Math.min(slidingRemain, maxRemain)
+  if (remainMs <= 0) {
+    return {
+      loggedIn: false,
+      state: 'expired',
+      expired: true,
+      remainMs: 0,
+      daysLeft: 0,
+      savedAt: meta.savedAt,
+      originIssuedAt: origin,
+      text: '可能已过期',
+      subText: '下次使用将自动校验或提示重新登录',
+    }
+  }
+  var daysLeft = Math.max(1, Math.ceil(remainMs / 86400000))
+  return {
+    loggedIn: true,
+    state: 'valid',
+    expired: false,
+    remainMs: remainMs,
+    daysLeft: daysLeft,
+    savedAt: meta.savedAt,
+    originIssuedAt: origin,
+    text: '有效（约剩 ' + daysLeft + ' 天）',
+    subText: '7 天滑动续期，最长保留 30 天',
+  }
 }
 
 function hasUsefulRoomMeta(meta) {
@@ -467,28 +596,68 @@ function hasUsefulRoomMeta(meta) {
   var bLen = Array.isArray(meta.buildings) ? meta.buildings.length : 0
   var cLen = Array.isArray(meta.categories) ? meta.categories.length : 0
   var xLen = Array.isArray(meta.campuses) ? meta.campuses.length : 0
-  return bLen > 1 || cLen > 1 || xLen > 1
+  if (bLen > 1) return true
+  if (cLen > 2) return true
+  return xLen > 1 && cLen > 1
 }
 
 function loadRoomMeta() {
   try {
     if (typeof wx === 'undefined' || !wx.getStorageSync) return null
     var m = wx.getStorageSync(ROOM_META_KEY)
-    if (!m || typeof m !== 'object') return null
-    var bLen = Array.isArray(m.buildings) ? m.buildings.length : 0
-    var cLen = Array.isArray(m.categories) ? m.categories.length : 0
-    if (bLen <= 1 && cLen <= 1) return null
+    if (!hasUsefulRoomMeta(m)) return null
     return cloneData(m)
   } catch (e) { return null }
 }
 
 function saveRoomMeta(meta) {
-  if (!hasUsefulRoomMeta(meta)) return
+  if (!hasUsefulRoomMeta(meta)) return false
   try {
     if (typeof wx !== 'undefined' && wx.setStorageSync) {
-      wx.setStorageSync(ROOM_META_KEY, cloneData(meta))
+      var copy = cloneData(meta)
+      copy.cachedAt = Date.now()
+      wx.setStorageSync(ROOM_META_KEY, copy)
+      return true
     }
   } catch (e) { /* 忽略 */ }
+  return false
+}
+
+function isRoomMetaStale(meta, maxAgeMs) {
+  var target = meta || loadRoomMeta()
+  if (!target || typeof target !== 'object') return true
+  var ts = Number(target.cachedAt || 0)
+  if (!ts || isNaN(ts)) return true
+  var limit = (typeof maxAgeMs === 'number' && maxAgeMs > 0) ? maxAgeMs : ROOM_META_TTL_MS
+  return (Date.now() - ts) > limit
+}
+
+function loadClassroomPref() {
+  try {
+    if (typeof wx === 'undefined' || !wx.getStorageSync) return null
+    var pref = wx.getStorageSync(CLASSROOM_PREF_KEY)
+    if (!pref || typeof pref !== 'object') return null
+    return {
+      campusValue: pref.campusValue != null ? String(pref.campusValue) : '',
+      buildingValue: pref.buildingValue != null ? String(pref.buildingValue) : '',
+      buildingLabel: pref.buildingLabel != null ? String(pref.buildingLabel) : '',
+    }
+  } catch (e) { return null }
+}
+
+function saveClassroomPref(pref) {
+  if (!pref || typeof pref !== 'object') return false
+  try {
+    if (typeof wx !== 'undefined' && wx.setStorageSync) {
+      wx.setStorageSync(CLASSROOM_PREF_KEY, {
+        campusValue: pref.campusValue != null ? String(pref.campusValue) : '',
+        buildingValue: pref.buildingValue != null ? String(pref.buildingValue) : '',
+        buildingLabel: pref.buildingLabel != null ? String(pref.buildingLabel) : '',
+      })
+      return true
+    }
+  } catch (e) { /* 忽略 */ }
+  return false
 }
 
 /**
@@ -574,7 +743,10 @@ function runSyncFlow(page, kindLabel, reloadFn, opt) {
     if (r && r.ok) {
       if (typeof wx !== 'undefined' && wx.showToast) {
         var partial = r.degraded && (r.degraded.grades || r.degraded.exams)
-        wx.showToast({ title: partial ? '部分数据未更新' : '同步成功', icon: partial ? 'none' : 'success' })
+        var title = r.ticketSaved === false
+          ? '凭据未保存，请查空间'
+          : (partial ? '部分数据未更新' : '同步成功')
+        wx.showToast({ title: title, icon: (partial || r.ticketSaved === false) ? 'none' : 'success' })
       }
       if (typeof reloadFn === 'function') reloadFn.call(page)
       return r
@@ -664,7 +836,7 @@ function hasContent(v) {
  * 云函数无结果 / 非 0 / 课表不完整时返回 {ok:false, msg}。
  * 供 syncViaCloud 与 syncViaCloudMfa 共用，避免两份保存逻辑。
  */
-function saveCloudResult(r, scope, replaceAccount) {
+function saveCloudResult(r, scope, replaceAccount, isManualLogin) {
   if (!r || typeof r !== 'object') {
     return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
   }
@@ -711,7 +883,7 @@ function saveCloudResult(r, scope, replaceAccount) {
   var rollback = []
   try {
     if (replaceAccount) {
-      personalKeys.concat([SESSION_TICKET_KEY]).forEach(function (key) {
+      personalKeys.concat([SESSION_TICKET_KEY, SESSION_META_KEY]).forEach(function (key) {
         var value = wx.getStorageSync(key)
         if (value !== '' && value != null) rollback.push({ key: key, value: value })
       })
@@ -725,10 +897,23 @@ function saveCloudResult(r, scope, replaceAccount) {
     })
     return { ok: false, msg: restored ? '未能写入课表，请检查本地存储空间' : '切换失败，旧资料恢复不完整，请检查存储空间' }
   }
-  if (replaceAccount) advanceAccount()
-  if (data.sessionTicket) saveSessionTicket(data.sessionTicket, true)
-  // degraded 透传给调用方（登录页据此弹提示）：ok=true 也可能带降级标记
-  return { ok: true, data: payload, degraded: { grades: degradedGrades, exams: degradedExams } }
+  if (replaceAccount) {
+    advanceAccount()
+    accountResetVersion += 1
+    try { if (typeof wx !== 'undefined' && wx.removeStorageSync) wx.removeStorageSync(RESERVE_EVENTS_KEY) } catch (e) {}
+  }
+  var ticketSaved = true
+  if (data.sessionTicket) {
+    ticketSaved = saveSessionTicket(data.sessionTicket, true, !!(isManualLogin || replaceAccount))
+  }
+  // degraded 透传给调用方（登录页据此弹提示）：ok=true 也可能带降级标记或凭据保存失败提示
+  return {
+    ok: true,
+    data: payload,
+    degraded: { grades: degradedGrades, exams: degradedExams },
+    ticketSaved: ticketSaved,
+    ticketMsg: ticketSaved ? '' : '登录凭据未能写入本地存储（存储空间不足），空教室和免密同步可能需要重新登录',
+  }
 }
 
 function hasPersonalData() {
@@ -739,9 +924,9 @@ function hasPersonalData() {
 
 // 新登录没有可靠的学生标识。已有数据时显式区分同一账号和更换账号。
 function saveManualResult(result, scope) {
-  if (!result || result.code !== 0 || !isValidSchedule(result.data && result.data.schedule)) return saveCloudResult(result, scope)
+  if (!result || result.code !== 0 || !isValidSchedule(result.data && result.data.schedule)) return saveCloudResult(result, scope, false, true)
   function commitLogin() {
-    var saved = saveCloudResult(result, scope, false)
+    var saved = saveCloudResult(result, scope, false, true)
     if (saved.ok) {
       advanceAccount()
       if (!result.data.sessionTicket) clearSessionTicket()
@@ -763,7 +948,7 @@ function saveManualResult(result, scope) {
           success: function (answer) {
             if (!answer.confirm) return resolve({ ok: false, msg: '未保存，原有缓存已保留' })
             if (epoch !== requestEpoch) return resolve(staleResult())
-            resolve(saveCloudResult(result, scope, true))
+            resolve(saveCloudResult(result, scope, true, true))
           },
           fail: function () { resolve({ ok: false, msg: '未保存，原有缓存已保留' }) }
         })
@@ -1108,181 +1293,361 @@ function smsLoginViaCloud(mobile, captcha, dynamicCode, smsTicket, onNeedMfa, sc
   })
 }
 
-/** 空闲教室：拉取校区/教学楼/场地类别等下拉元数据 */
-function fetchRoomMetaViaCloud() {
-  var ticket = loadSessionTicket()
-  if (!ticket) {
-    return Promise.resolve({ ok: false, needReauth: true, msg: '请先登录教务或导入 Cookie 后再查询空教室' })
-  }
-  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
-    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
-  }
-  var epoch = requestEpoch
-  var requestTicket = loadSessionTicket()
-  var call
-  try {
-    call = wx.cloud.callFunction({
-      name: 'getSchedule',
-      data: { action: 'roomMeta', sessionTicket: ticket },
-    })
-  } catch (e) {
-    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
-  }
-  return Promise.resolve(call).then(function (res) {
-    if (epoch !== requestEpoch) return staleResult()
-    var r = res && res.result
-    if (!r || typeof r !== 'object') {
-      return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
+function getTicketBatch(epoch) {
+  if (!ticketBatches[epoch]) {
+    ticketBatches[epoch] = {
+      count: 0,
+      hadSuccess: false,
+      renewedTicket: '',
+      pendingExpireTicket: '',
+      waiters: [],
     }
-    if (r.code === 1002) {
-      if (requestTicket !== loadSessionTicket()) return staleResult()
-      clearSessionTicket(requestTicket)
-      return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
-    }
-    if (r.code === 0 && r.data) {
-      if (r.data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(r.data.sessionTicket, true)
-      if (r.data.meta) saveRoomMeta(r.data.meta)
-      return { ok: true, data: r.data }
-    }
-    return { ok: false, msg: r.msg || '加载筛选条件失败，请重试' }
-  }).catch(function (err) {
-    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
-    return { ok: false, msg: msg }
-  })
+  }
+  return ticketBatches[epoch]
 }
 
-/** 空闲教室：按周次/星期/节次/校区/楼号等条件实时查询 */
-function queryEmptyRoomsViaCloud(params) {
-  var ticket = loadSessionTicket()
-  if (!ticket) {
-    return Promise.resolve({ ok: false, needReauth: true, msg: '请先登录教务或导入 Cookie 后再查询空教室' })
-  }
-  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
-    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
-  }
-  var p = params || {}
-  var reqData = {
-    action: 'queryRooms',
-    sessionTicket: ticket,
-    needMeta: !!p.needMeta,
-    xqh_id: p.xqh_id != null ? p.xqh_id : '1',
-    xnm: p.xnm || '',
-    xqm: p.xqm || '',
-    cdlb_id: p.cdlb_id != null ? p.cdlb_id : '',
-    lh: p.lh != null ? p.lh : '',
-    qszws: p.qszws != null ? p.qszws : '',
-    jszws: p.jszws != null ? p.jszws : '',
-    cdmc: p.cdmc != null ? p.cdmc : '',
-    weeks: p.weeks || [],
-    days: p.days || [],
-    sections: p.sections || [],
-    page: p.page || 1,
-    pageSize: p.pageSize || 50,
-  }
-  var epoch = requestEpoch
-  var requestTicket = loadSessionTicket()
-  var call
-  try {
-    call = wx.cloud.callFunction({
-      name: 'getSchedule',
-      data: reqData,
-    })
-  } catch (e) {
-    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
-  }
-  return Promise.resolve(call).then(function (res) {
-    if (epoch !== requestEpoch) return staleResult()
-    var r = res && res.result
-    if (!r || typeof r !== 'object') {
-      return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
+function finalizeTicketBatch(epoch, batch) {
+  if (!batch) return
+  if (batch.count <= 0) {
+    var outcome = 'done'
+    if (epoch !== requestEpoch) {
+      outcome = 'stale'
+    } else if (batch.renewedTicket) {
+      outcome = 'renewed'
+    } else if (batch.hadSuccess) {
+      outcome = 'alive'
+    } else if (batch.pendingExpireTicket) {
+      if (batch.pendingExpireTicket === loadSessionTicket()) {
+        clearSessionTicket(batch.pendingExpireTicket, { keepEpoch: true })
+      }
+      outcome = 'expired'
     }
-    if (r.code === 1002) {
-      if (requestTicket !== loadSessionTicket()) return staleResult()
-      clearSessionTicket(requestTicket)
-      return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
-    }
-    if (r.code === 0 && r.data) {
-      if (r.data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(r.data.sessionTicket, true)
-      if (r.data.meta) saveRoomMeta(r.data.meta)
-      return { ok: true, data: r.data }
-    }
-    return { ok: false, msg: r.msg || '查询空教室失败，请重试' }
-  }).catch(function (err) {
-    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
-    return { ok: false, msg: msg }
-  })
+    delete ticketBatches[epoch]
+    resolveBatchWaiters(batch, outcome)
+  }
 }
 
-/** 复用 7 天会话票据静默同步（scope 默认 'current'） */
-function syncViaTicket(scope) {
+/**
+ * 统一协调携带 sessionTicket 的云函数并发请求与续期：
+ *   - 同一会话批次内并发请求先返回 1002 时，先退出在途计数再等待同批兄弟落地（不死锁、不提前清票据）；
+ *   - 兄弟请求续期出新票据后立即唤醒等待中的请求并最多自动重试一次；
+ *   - 仅在整批全部结束且无成功/续期时才真正清理过期票据，并向等待中的请求返回真实 expiredResult；
+ *   - 换号或清缓存（advanceAccount 递增 requestEpoch）立即唤醒所有等待请求返回 staleResult，禁止用新账号票据重试旧请求。
+ */
+function executeTicketCloudCall(buildReqData, onResult, opts, retried) {
   var ticket = loadSessionTicket()
   if (!ticket) {
-    return Promise.resolve({ ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' })
+    return Promise.resolve(opts.noTicketResult)
   }
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
-    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法同步' })
+    return Promise.resolve({ ok: false, msg: opts.noCloudMsg || '云开发能力未初始化，暂时无法查询' })
   }
-  var syncScope = scope === 'full' ? 'full' : 'current'
   var epoch = requestEpoch
-  var requestTicket = loadSessionTicket()
+  var requestTicket = ticket
+  var batch = getTicketBatch(epoch)
+  batch.count += 1
   var call
   try {
     call = wx.cloud.callFunction({
       name: 'getSchedule',
-      data: {
-        action: 'syncWithTicket',
-        sessionTicket: ticket,
-        scope: syncScope,
-        skipGradeDetails: syncScope === 'current',
-      },
+      data: buildReqData(requestTicket),
     })
   } catch (e) {
+    batch.count = Math.max(0, batch.count - 1)
+    finalizeTicketBatch(epoch, batch)
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
   }
   return Promise.resolve(call).then(function (res) {
-    if (epoch !== requestEpoch) return staleResult()
+    batch.count = Math.max(0, batch.count - 1)
+    if (epoch !== requestEpoch) {
+      finalizeTicketBatch(epoch, batch)
+      return staleResult()
+    }
     var r = res && res.result
     if (!r || typeof r !== 'object') {
-      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 getSchedule' }
+      finalizeTicketBatch(epoch, batch)
+      return { ok: false, msg: opts.emptyResultMsg || '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
     if (r.code === 1002) {
-      if (requestTicket !== loadSessionTicket()) return staleResult()
-      clearSessionTicket(requestTicket)
-      return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
+      var curTicket = loadSessionTicket()
+      if (curTicket && curTicket !== requestTicket) {
+        finalizeTicketBatch(epoch, batch)
+        if (!retried) {
+          return executeTicketCloudCall(buildReqData, onResult, opts, true)
+        }
+        return staleResult()
+      }
+      if (batch.count > 0) {
+        batch.pendingExpireTicket = requestTicket
+        return new Promise(function (resolve) {
+          batch.waiters.push(function (outcome) {
+            if (epoch !== requestEpoch || outcome === 'stale') {
+              resolve(staleResult())
+              return
+            }
+            var nextTicket = loadSessionTicket()
+            if (!retried && nextTicket && (outcome === 'renewed' || outcome === 'alive' || nextTicket !== requestTicket)) {
+              resolve(executeTicketCloudCall(buildReqData, onResult, opts, true))
+              return
+            }
+            resolve(opts.expiredResult(r))
+          })
+        })
+      }
+      if (batch.hadSuccess && !retried && curTicket) {
+        delete ticketBatches[epoch]
+        resolveBatchWaiters(batch, 'alive')
+        return executeTicketCloudCall(buildReqData, onResult, opts, true)
+      }
+      batch.pendingExpireTicket = ''
+      clearSessionTicket(requestTicket, { keepEpoch: true })
+      delete ticketBatches[epoch]
+      resolveBatchWaiters(batch, 'expired')
+      return opts.expiredResult(r)
     }
-    if (r.data && requestTicket !== loadSessionTicket()) r.data.sessionTicket = ''
-    return saveCloudResult(r, syncScope)
+    if (r.code === 0) {
+      batch.pendingExpireTicket = ''
+      var ticketSaved = true
+      var renewedNow = false
+      var newTicket = r.data && r.data.sessionTicket
+      if (!opts.delegateTicketSave) {
+        batch.hadSuccess = true
+        if (newTicket) {
+          var latest = loadSessionTicket()
+          if (!latest || latest === requestTicket || latest === batch.renewedTicket) {
+            ticketSaved = saveSessionTicket(newTicket, true)
+            if (ticketSaved) {
+              batch.renewedTicket = newTicket
+              renewedNow = true
+            }
+          }
+        }
+      }
+      var out = onResult(r, { requestTicket: requestTicket, ticketSaved: ticketSaved, batch: batch })
+      if (opts.delegateTicketSave && out && out.ok) {
+        batch.hadSuccess = true
+        if (newTicket && out.ticketSaved !== false) {
+          batch.renewedTicket = newTicket
+          renewedNow = true
+        }
+      }
+      var batchDone = batch.count <= 0
+      if (batchDone) delete ticketBatches[epoch]
+      if (renewedNow) {
+        resolveBatchWaiters(batch, 'renewed')
+      } else if (batchDone) {
+        resolveBatchWaiters(batch, batch.hadSuccess ? 'alive' : 'done')
+      }
+      return out
+    }
+    finalizeTicketBatch(epoch, batch)
+    return onResult(r, { requestTicket: requestTicket, ticketSaved: true, batch: batch })
   }).catch(function (err) {
+    batch.count = Math.max(0, batch.count - 1)
+    finalizeTicketBatch(epoch, batch)
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
-    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+    if (opts.detectNotFound && /not\s*found|FunctionName|cloud function/i.test(msg)) {
       msg = '云函数 getSchedule 未部署，请在开发者工具中右键上传并部署'
     }
     return { ok: false, msg: msg }
   })
 }
 
-/** 复用会话票据按学期按需抓取成绩分项明细，并回填本地缓存 */
-function fetchTermGradeDetailsViaTicket(yearText, term) {
-  var ticket = loadSessionTicket()
-  if (!ticket) {
-    return Promise.resolve({ ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' })
+/** 空闲教室：拉取校区/教学楼/场地类别等下拉元数据（同会话内去重复用在途请求） */
+function fetchRoomMetaViaCloud() {
+  if (inflightRoomMeta && inflightRoomMeta.epoch === requestEpoch) {
+    return inflightRoomMeta.promise
   }
+  var capturedEpoch = requestEpoch
+  var promise = executeTicketCloudCall(
+    function (ticket) { return { action: 'roomMeta', sessionTicket: ticket } },
+    function (r, ctx) {
+      if (r.code === 0 && r.data) {
+        if (r.data.meta) saveRoomMeta(r.data.meta)
+        return { ok: true, data: r.data, ticketSaved: ctx.ticketSaved }
+      }
+      return { ok: false, msg: r.msg || '加载筛选条件失败，请重试' }
+    },
+    {
+      noTicketResult: { ok: false, needReauth: true, msg: '请先登录教务或导入 Cookie 后再查询空教室' },
+      expiredResult: function (r) {
+        return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
+      },
+    }
+  )
+  var entry = { epoch: capturedEpoch, promise: promise }
+  inflightRoomMeta = entry
+  return promise.then(function (res) {
+    if (inflightRoomMeta === entry) inflightRoomMeta = null
+    return res
+  }, function (err) {
+    if (inflightRoomMeta === entry) inflightRoomMeta = null
+    throw err
+  })
+}
+
+/** 空闲教室：按周次/星期/节次/校区/楼号等条件实时查询 */
+function queryEmptyRoomsViaCloud(params) {
+  var p = params || {}
+  return executeTicketCloudCall(
+    function (ticket) {
+      return {
+        action: 'queryRooms',
+        sessionTicket: ticket,
+        needMeta: !!p.needMeta,
+        xqh_id: p.xqh_id != null ? p.xqh_id : '1',
+        xnm: p.xnm || '',
+        xqm: p.xqm || '',
+        cdlb_id: p.cdlb_id != null ? p.cdlb_id : '',
+        lh: p.lh != null ? p.lh : '',
+        qszws: p.qszws != null ? p.qszws : '',
+        jszws: p.jszws != null ? p.jszws : '',
+        cdmc: p.cdmc != null ? p.cdmc : '',
+        weeks: p.weeks || [],
+        days: p.days || [],
+        sections: p.sections || [],
+        page: p.page || 1,
+        pageSize: p.pageSize || 50,
+      }
+    },
+    function (r, ctx) {
+      if (r.code === 0 && r.data) {
+        if (r.data.meta) saveRoomMeta(r.data.meta)
+        return { ok: true, data: r.data, ticketSaved: ctx.ticketSaved }
+      }
+      return { ok: false, msg: r.msg || '查询空教室失败，请重试' }
+    },
+    {
+      noTicketResult: { ok: false, needReauth: true, msg: '请先登录教务或导入 Cookie 后再查询空教室' },
+      expiredResult: function (r) {
+        return { ok: false, needReauth: true, msg: r.msg || '教务会话已过期，请先重新登录或同步 Cookie' }
+      },
+    }
+  )
+}
+
+/**
+ * 研习室查询和预约（由 chaoxing 云函数代发）：
+ * 优先使用学习通账号登录签发的本机会话票据；没有票据时回落到手动导入的 Cookie。
+ * 显式传入 cookie 时（导入页验证）先用该 Cookie，不被旧票据覆盖。
+ */
+function reserveCloudCall(action, payload, explicitCookie) {
+  var cancelling = action === 'reserveCancel'
+  var writing = action === 'reserveSubmit' || cancelling
+  var doneFlag = cancelling ? 'cancelled' : 'submitted'
+  var unknown = cancelling
+    ? { ok: false, uncertain: true, msg: '取消结果未确认，请刷新「我的预约」确认是否已取消' }
+    : { ok: false, uncertain: true, msg: '预约结果未确认，请先查看我的预约，避免重复提交' }
   if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
-    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询研习室' })
   }
   var epoch = requestEpoch
-  var requestTicket = loadSessionTicket()
+  var auth = {}
+  if (explicitCookie) {
+    auth.cookie = explicitCookie
+  } else if (library.getTicket()) {
+    auth.sessionTicket = library.getTicket()
+  } else if (library.getCookie()) {
+    auth.cookie = library.getCookie()
+  }
   var call
   try {
     call = wx.cloud.callFunction({
-      name: 'getSchedule',
-      data: {
-        action: 'syncWithTicket',
-        sessionTicket: ticket,
-        scope: 'gradeDetail',
-        yearText: yearText,
-        term: term,
-      },
+      name: 'chaoxing',
+      data: Object.assign({ action: action }, auth, payload || {}),
+    })
+  } catch (e) {
+    if (writing) return Promise.resolve(unknown)
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return writing ? unknown : staleResult()
+    var r = res && res.result
+    if (writing && (!r || typeof r.code !== 'number' || r.code === 1003 ||
+      (r.code === 0 && (!r.data || r.data[doneFlag] !== true)))) return unknown
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 chaoxing' }
+    }
+    if (r.code === 0 && r.data && typeof r.data === 'object') {
+      return { ok: true, data: r.data }
+    }
+    if (r.code === 1002) {
+      return { ok: false, needAuth: true, msg: r.msg || '学习通登录状态已过期，请重新登录或导入 Cookie' }
+    }
+    return { ok: false, msg: r.msg || '查询研习室失败，请稍后重试' }
+  }).catch(function (err) {
+    if (writing) return unknown
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 chaoxing 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+function bookingFields(input) {
+  return { app: input.app, itemId: input.itemId, date: input.date, start: input.start, end: input.end }
+}
+
+function prepareReserveBooking(input) {
+  return reserveCloudCall('reservePrepare', bookingFields(input))
+}
+
+function submitReserveBooking(input) {
+  if (!input || input.confirmed !== true) return Promise.resolve({ ok: false, msg: '请先确认预约信息' })
+  var fields = bookingFields(input)
+  fields.confirmed = true
+  fields.remark = input.remark || ''
+  fields.formValues = input.formValues && typeof input.formValues === 'object' ? input.formValues : {}
+  return reserveCloudCall('reserveSubmit', fields)
+}
+
+/** 获取官方为某条预约记录生成的预约码图片（仅本人记录，云函数会先校验归属） */
+function reserveQr(app, reserveUserId) {
+  return reserveCloudCall('reserveQr', { app: app || 'study', reserveUserId: String(reserveUserId || '') })
+}
+
+function queryReserveOverview(explicitCookie, app) {
+  return reserveCloudCall('reserveOverview', { app: app || 'study' }, explicitCookie || '')
+}
+
+function queryReserveBoard(itemId, startDate, endDate, app) {
+  return reserveCloudCall('reserveBoard', {
+    itemId: itemId,
+    startDate: startDate,
+    endDate: endDate,
+    app: app || 'study',
+  })
+}
+
+function queryReserveHistory(cpage) {
+  return reserveCloudCall('reserveHistory', { cpage: cpage || 1, app: 'all' })
+}
+
+/** 取消本人某条待使用的预约（云函数先校验记录归属与状态） */
+function cancelReserveBooking(app, reserveUserId) {
+  return reserveCloudCall('reserveCancel', {
+    app: app || 'study',
+    reserveUserId: String(reserveUserId || ''),
+  })
+}
+
+/** 读取两个预约分组中当前有效的本人预约，用于同步今日日程与周课表 */
+function queryReserveCurrent() {
+  return reserveCloudCall('reserveCurrent', { app: 'all' })
+}
+
+/** 用学习通账号密码登录（新云函数 chaoxing 直接调用学习通 passport2 登录并签发本机票据） */
+function chaoxingLoginViaCloud(username, password) {
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法登录学习通' })
+  }
+  var epoch = requestEpoch
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'chaoxing',
+      data: { action: 'chaoxingLogin', username: username, password: password },
     })
   } catch (e) {
     return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
@@ -1291,25 +1656,152 @@ function fetchTermGradeDetailsViaTicket(yearText, term) {
     if (epoch !== requestEpoch) return staleResult()
     var r = res && res.result
     if (!r || typeof r !== 'object') {
-      return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
+      return { ok: false, msg: '云函数未返回结果，请确认已上传并部署 chaoxing' }
     }
-    if (r.code === 1002) {
-      if (requestTicket !== loadSessionTicket()) return staleResult()
-      clearSessionTicket(requestTicket)
-      return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
+    if (r.code === 0 && r.data && r.data.sessionTicket) {
+      return { ok: true, data: r.data }
     }
-    if (r.code !== 0) {
-      return { ok: false, msg: r.msg || '获取成绩明细失败，请重试' }
+    if (r.code === 1001 && r.data && r.data.mfa && r.data.mfaTicket) {
+      return { ok: false, needMfa: true, msg: r.msg || '学习通要求短信验证，请输入收到的验证码', data: r.data }
     }
-    var data = r.data || {}
-    if (data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(data.sessionTicket, true)
-    var courses = Array.isArray(data.courses) ? data.courses : []
-    patchCourseDetails(yearText, term, courses)
-    return { ok: true, courses: courses }
+    return { ok: false, msg: r.msg || '学习通登录失败，请稍后重试', needReauth: r.code === 1003 }
   }).catch(function (err) {
     var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 chaoxing 未部署，请在开发者工具中右键上传并部署'
+    }
     return { ok: false, msg: msg }
   })
+}
+
+/** 提交学习通登录的短信/动态二次验证码，成功后由云函数签发正式会话票据 */
+function chaoxingMfaLoginViaCloud(mfaTicket, mfaCode) {
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法验证学习通验证码' })
+  }
+  var epoch = requestEpoch
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'chaoxing',
+      data: { action: 'chaoxingMfaLogin', mfaTicket: mfaTicket, mfaCode: mfaCode },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请稍后重试' }
+    }
+    if (r.code === 0 && r.data && r.data.sessionTicket) {
+      return { ok: true, data: r.data }
+    }
+    return { ok: false, msg: r.msg || '验证码校验失败，请重试' }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 chaoxing 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/** 重发学习通登录的短信/动态验证码（沿用当前 MFA 票据） */
+function chaoxingResendMfaViaCloud(mfaTicket) {
+  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
+    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法重发验证码' })
+  }
+  var epoch = requestEpoch
+  var call
+  try {
+    call = wx.cloud.callFunction({
+      name: 'chaoxing',
+      data: { action: 'chaoxingMfaResend', mfaTicket: mfaTicket },
+    })
+  } catch (e) {
+    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
+  }
+  return Promise.resolve(call).then(function (res) {
+    if (epoch !== requestEpoch) return staleResult()
+    var r = res && res.result
+    if (!r || typeof r !== 'object') {
+      return { ok: false, msg: '云函数未返回结果，请稍后重试' }
+    }
+    if (r.code === 1001 || r.code === 0) {
+      return { ok: true, msg: r.msg || '验证码已重发', data: r.data || {} }
+    }
+    return { ok: false, msg: r.msg || '验证码重发失败，请稍后重试' }
+  }).catch(function (err) {
+    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
+    if (/not\s*found|FunctionName|cloud function/i.test(msg)) {
+      msg = '云函数 chaoxing 未部署，请在开发者工具中右键上传并部署'
+    }
+    return { ok: false, msg: msg }
+  })
+}
+
+/** 复用会话票据静默同步（scope 默认 'current'） */
+function syncViaTicket(scope) {
+  var syncScope = scope === 'full' ? 'full' : 'current'
+  return executeTicketCloudCall(
+    function (ticket) {
+      return {
+        action: 'syncWithTicket',
+        sessionTicket: ticket,
+        scope: syncScope,
+        skipGradeDetails: syncScope === 'current',
+      }
+    },
+    function (r, ctx) {
+      var latest = loadSessionTicket()
+      if (r.data && latest && latest !== ctx.requestTicket && latest !== ctx.batch.renewedTicket) {
+        r.data.sessionTicket = ''
+      }
+      return saveCloudResult(r, syncScope, false, false)
+    },
+    {
+      delegateTicketSave: true,
+      detectNotFound: true,
+      noCloudMsg: '云开发能力未初始化，暂时无法同步',
+      emptyResultMsg: '云函数未返回结果，请确认已上传并部署 getSchedule',
+      noTicketResult: { ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' },
+      expiredResult: function (r) {
+        return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
+      },
+    }
+  )
+}
+
+/** 复用会话票据按学期按需抓取成绩分项明细，并回填本地缓存 */
+function fetchTermGradeDetailsViaTicket(yearText, term) {
+  return executeTicketCloudCall(
+    function (ticket) {
+      return {
+        action: 'syncWithTicket',
+        sessionTicket: ticket,
+        scope: 'gradeDetail',
+        yearText: yearText,
+        term: term,
+      }
+    },
+    function (r, ctx) {
+      if (r.code !== 0) {
+        return { ok: false, msg: r.msg || '获取成绩明细失败，请重试' }
+      }
+      var data = r.data || {}
+      var courses = Array.isArray(data.courses) ? data.courses : []
+      patchCourseDetails(yearText, term, courses)
+      return { ok: true, courses: courses, ticketSaved: ctx.ticketSaved }
+    },
+    {
+      noTicketResult: { ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' },
+      expiredResult: function (r) {
+        return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
+      },
+    }
+  )
 }
 
 function loadCreditProgress() {
@@ -1344,66 +1836,45 @@ function saveCreditProgress(cpData) {
 
 /** 复用会话票据拉取 N255076/N105515 学业学分进度（独立隔离缓存，不影响 localData 契约） */
 function fetchCreditProgressViaTicket() {
-  var ticket = loadSessionTicket()
-  if (!ticket) {
-    return Promise.resolve({ ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' })
-  }
-  if (typeof wx === 'undefined' || !wx.cloud || !wx.cloud.callFunction) {
-    return Promise.resolve({ ok: false, msg: '云开发能力未初始化，暂时无法查询' })
-  }
-  var epoch = requestEpoch
-  var requestTicket = loadSessionTicket()
-  var call
-  try {
-    call = wx.cloud.callFunction({
-      name: 'getSchedule',
-      data: {
+  return executeTicketCloudCall(
+    function (ticket) {
+      return {
         action: 'syncWithTicket',
         sessionTicket: ticket,
         scope: 'creditProgress',
+      }
+    },
+    function (r, ctx) {
+      if (r.code !== 0) {
+        return { ok: false, msg: r.msg || '获取培养方案学分失败，请重试' }
+      }
+      var data = r.data || {}
+      var cp = data.creditProgress || null
+      if (!cp) {
+        return {
+          ok: false,
+          needDeploy: true,
+          msg: '云函数 getSchedule 尚未更新部署，请先在微信开发者工具上传并部署 cloudfunctions/getSchedule',
+        }
+      }
+      if (!hasAnyCreditNumber(cp)) {
+        return {
+          ok: false,
+          empty: true,
+          msg: '教务页暂未返回培养方案学分，可先点「设置目标」手动填写',
+          diag: data.diag || null,
+        }
+      }
+      if (!saveCreditProgress(cp)) return { ok: false, msg: '方案学分未保存，请检查存储空间' }
+      return { ok: true, creditProgress: cp, ticketSaved: ctx.ticketSaved }
+    },
+    {
+      noTicketResult: { ok: false, needLogin: true, code: 1002, msg: '登录态已过期，请重新登录' },
+      expiredResult: function (r) {
+        return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
       },
-    })
-  } catch (e) {
-    return Promise.resolve({ ok: false, msg: (e && e.message) || '云函数调用失败' })
-  }
-  return Promise.resolve(call).then(function (res) {
-    if (epoch !== requestEpoch) return staleResult()
-    var r = res && res.result
-    if (!r || typeof r !== 'object') {
-      return { ok: false, msg: '云函数未返回结果，请确认已部署最新版 getSchedule' }
     }
-    if (r.code === 1002) {
-      if (requestTicket !== loadSessionTicket()) return staleResult()
-      clearSessionTicket(requestTicket)
-      return { ok: false, needLogin: true, code: 1002, msg: r.msg || '教务会话已过期，请重新登录' }
-    }
-    if (r.code !== 0) {
-      return { ok: false, msg: r.msg || '获取培养方案学分失败，请重试' }
-    }
-    var data = r.data || {}
-    if (data.sessionTicket && requestTicket === loadSessionTicket()) saveSessionTicket(data.sessionTicket, true)
-    var cp = data.creditProgress || null
-    if (!cp) {
-      return {
-        ok: false,
-        needDeploy: true,
-        msg: '云函数 getSchedule 尚未更新部署，请先在微信开发者工具上传并部署 cloudfunctions/getSchedule',
-      }
-    }
-    if (!hasAnyCreditNumber(cp)) {
-      return {
-        ok: false,
-        empty: true,
-        msg: '教务页暂未返回培养方案学分，可先点「设置目标」手动填写',
-        diag: data.diag || null,
-      }
-    }
-    if (!saveCreditProgress(cp)) return { ok: false, msg: '方案学分未保存，请检查存储空间' }
-    return { ok: true, creditProgress: cp }
-  }).catch(function (err) {
-    var msg = (err && (err.errMsg || err.message)) || '云函数调用失败'
-    return { ok: false, msg: msg }
-  })
+  )
 }
 
 module.exports = {
@@ -1420,10 +1891,16 @@ module.exports = {
   saveManualResult: saveManualResult,
   matchDetailCourse: matchDetailCourse,
   loadSessionTicket: loadSessionTicket,
+  loadSessionMeta: loadSessionMeta,
   saveSessionTicket: saveSessionTicket,
   clearSessionTicket: clearSessionTicket,
+  getSessionTicketStatus: getSessionTicketStatus,
+  hasUsefulRoomMeta: hasUsefulRoomMeta,
   loadRoomMeta: loadRoomMeta,
   saveRoomMeta: saveRoomMeta,
+  isRoomMetaStale: isRoomMetaStale,
+  loadClassroomPref: loadClassroomPref,
+  saveClassroomPref: saveClassroomPref,
   loadCreditProgress: loadCreditProgress,
   saveCreditProgress: saveCreditProgress,
   fetchCreditProgressViaTicket: fetchCreditProgressViaTicket,
@@ -1440,13 +1917,28 @@ module.exports = {
   smsLoginViaCloud: smsLoginViaCloud,
   fetchRoomMetaViaCloud: fetchRoomMetaViaCloud,
   queryEmptyRoomsViaCloud: queryEmptyRoomsViaCloud,
+  queryReserveOverview: queryReserveOverview,
+  queryReserveBoard: queryReserveBoard,
+  queryReserveHistory: queryReserveHistory,
+  cancelReserveBooking: cancelReserveBooking,
+  queryReserveCurrent: queryReserveCurrent,
+  prepareReserveBooking: prepareReserveBooking,
+  submitReserveBooking: submitReserveBooking,
+  reserveQr: reserveQr,
+  chaoxingLoginViaCloud: chaoxingLoginViaCloud,
+  chaoxingMfaLoginViaCloud: chaoxingMfaLoginViaCloud,
+  chaoxingResendMfaViaCloud: chaoxingResendMfaViaCloud,
   invalidateLocalData: invalidateLocalData,
   getAccountEpoch: function () { return requestEpoch },
+  getAccountResetVersion: function () { return accountResetVersion },
   getDataVersion: getDataVersion,
   isValidSchedule: isValidSchedule,
   LOCAL_KEY: LOCAL_KEY,
   SESSION_TICKET_KEY: SESSION_TICKET_KEY,
+  SESSION_META_KEY: SESSION_META_KEY,
   ROOM_META_KEY: ROOM_META_KEY,
+  CLASSROOM_PREF_KEY: CLASSROOM_PREF_KEY,
+  ROOM_META_TTL_MS: ROOM_META_TTL_MS,
 }
 
 // 同步入口共享互斥；MFA 内部续请求仍属于同一操作。

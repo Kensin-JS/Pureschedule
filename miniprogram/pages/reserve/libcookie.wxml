@@ -1,0 +1,44 @@
+/* pages/reserve/libcookie.wxml —— 研习室 Cookie 导入说明与输入 */
+<view class="ci-page theme-root {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
+    <view class="ci-card">
+      <view class="ci-title">导入图书馆预约 Cookie</view>
+      <view class="ci-sub">用电脑浏览器里已登录学习通的 Cookie，让小程序读取 2–4 楼研习室与 5–7 楼研讨室的官方时段、填写表单并提交预约。只需导入一次，失效后再更新。</view>
+
+      <view class="ci-steps">
+        <view class="ci-step"><text class="ci-step-no">1.</text> 在电脑浏览器打开学习通，进入「2-4楼研习室预约」或「5-7楼研讨室预约」页面（能看见房间列表或预约记录即可）</view>
+        <view class="ci-step"><text class="ci-step-no">2.</text> 按键盘 F12（笔记本可能要按 Fn+F12），打开开发者工具</view>
+        <view class="ci-step"><text class="ci-step-no">3.</text> 点顶部「Network / 网络」，按 F5 刷新页面一次</view>
+        <view class="ci-step"><text class="ci-step-no">4.</text> 在左侧列表中找到域名为 office.chaoxing.com、名称类似 info、time、list、setting 的请求（不要选图片或 js 文件）</view>
+        <view class="ci-step"><text class="ci-step-no">5.</text> 点开它，在右侧「Headers / 标头」往下找到「Request Headers / 请求标头」里以 Cookie: 开头的一长行</view>
+        <view class="ci-step"><text class="ci-step-no">6.</text> 在这一行的值上右键 → Copy value（复制值），回到手机粘贴到下面输入框</view>
+        <view class="ci-step"><text class="ci-step-no">7.</text> 点击「验证并保存」，成功后返回研习室页面即可</view>
+      </view>
+
+      <view class="form-item">
+        <text class="form-label">Cookie</text>
+        <textarea class="form-textarea" placeholder="在这里粘贴刚复制的那一整行（中间有很多分号是正常的）"
+                  value="{{cookie}}" bindinput="onCookieInput"
+                  auto-height maxlength="-1" show-confirm-bar="false"></textarea>
+      </view>
+
+      <button class="ci-btn {{loading ? 'ci-btn-loading' : ''}}" bindtap="onSaveTap" disabled="{{loading}}">
+        {{loading ? '正在验证…' : '验证并保存'}}
+      </button>
+
+      <view class="status-line" wx:if="{{statusText}}">{{statusText}}</view>
+
+      <view class="saved-row" wx:if="{{hasSaved}}">
+        <text class="saved-text">本机已保存研习室 Cookie{{savedAtText ? '（' + savedAtText + '）' : ''}}</text>
+        <text class="saved-clear" bindtap="onClearTap">清除</text>
+      </view>
+    </view>
+
+    <view class="ci-note">Cookie 只保存在本机微信存储，仅用于通过云函数查询研习室与研讨室、提交预约和查看预约码（不写入云端数据库，也不记录 Cookie 内容），可随时清除；手动导入会替换已保存的学习通账号登录与记住的账号密码。请勿把 Cookie 发给他人。若提示 Cookie 无效，请重新按步骤复制或先在电脑上重新登录学习通。</view>
+  </view>
+</view>

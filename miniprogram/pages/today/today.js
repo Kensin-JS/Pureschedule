@@ -5,6 +5,7 @@ var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 var scheduleUtil = require('../../utils/schedule_util.js')
 var localStore = require('../../utils/local_store.js')
+var reserveEvents = require('../../utils/reserve_events.js')
 
 var EMPTY_DAY_LINES = [
   '慢慢来，你已经走了很远。',
@@ -141,9 +142,22 @@ Page({
       compareMode: nextCompareMode,
     })
     var sig = [nextCompareMode, partner && partner.importedAt, partner && partner.nickname, this.data.themeId, this.data.themeStyle, this.data.isDark].join('|')
+    this._reserveVersion = reserveEvents.version()
     this.refreshTimeline(this._viewSignature === sig && this._daySource && this._daySource.compareMode === nextCompareMode, { partner: partner })
     this._viewSignature = sig
     this.startMinuteTimer()
+    this.refreshLibraryReservations()
+  },
+
+  /** 后台校准图书馆预约：外部取消/结束会更新本地缓存，变化后重绘时间轴。 */
+  refreshLibraryReservations: function () {
+    var that = this
+    reserveEvents.refreshFromCloud().then(function (res) {
+      if (!res || !res.ok || !res.changed) return
+      that._reserveVersion = reserveEvents.version()
+      that._daySource = null
+      that.refreshTimeline(false, { partner: localStore.getPartnerSchedule() })
+    }, function () {})
   },
 
   onHide: function () {
@@ -182,7 +196,8 @@ Page({
     var now = getNowInfo()
     var dateStr = this.data.selectedDate || now.todayStr
     build.refreshSemester()
-    var version = sync.getDataVersion() + '/' + localStore.editVersion()
+    if (this._reserveVersion === undefined) this._reserveVersion = reserveEvents.version()
+    var version = sync.getDataVersion() + '/' + localStore.editVersion() + '/r' + this._reserveVersion
     var cached = this._daySource
     // 分钟刷新复用当天的课表、便签、倒计时和本地安排，跨日或编辑后重新读取。
     if (tick !== true || !cached || cached.version !== version || cached.date !== dateStr || cached.today !== now.todayStr) {
@@ -202,6 +217,7 @@ Page({
         version: version, date: dateStr, today: now.todayStr, cfg: cfg, term: term,
         exams: local && local.exams && local.exams.exams || [],
         events: localStore.getEffectiveTempEventsForDate(dateStr, week),
+        reserves: reserveEvents.eventsForDate(dateStr),
         notes: localStore.loadAllCourseNotes(),
         countdowns: scheduleUtil.computeCountdownItems(localStore.loadCountdowns(), now.todayStr),
         partner: source ? source.partner : localStore.getPartnerSchedule(),
@@ -216,7 +232,8 @@ Page({
       else current.forEach(function (node, i) {
         var prev = previous[i]
         if (node.kind !== prev.kind || node.startMin !== prev.startMin || node.timeStatus !== prev.timeStatus ||
-            node.kind === 'now' || node.isOngoing) patch['nodes[' + i + ']'] = node
+            node.kind === 'now' || node.isOngoing || node.isNextUpcoming || prev.isNextUpcoming ||
+            node.untilStartLabel !== prev.untilStartLabel) patch['nodes[' + i + ']'] = node
       })
       this.setData(patch)
       return
@@ -233,6 +250,7 @@ Page({
       mySchedule: mySchedule,
       exams: exams,
       tempEvents: tempEvents,
+      reserveEvents: cached.reserves || [],
       compareMode: compareMode,
       partnerSchedule: partner,
       myPalette: this._themePalette || scheduleUtil.DEFAULT_PALETTE,
@@ -679,6 +697,13 @@ Page({
     var idx = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.idx
     if (idx === undefined || idx === null) return
     var node = (this.data.nodes || [])[idx]
+    if (node && node.kind === 'reserve') {
+      wx.navigateTo({
+        url: '/pages/reserve/reserve?tab=history',
+        fail: function () { wx.showToast({ title: '打开我的预约失败', icon: 'none' }) },
+      })
+      return
+    }
     if (!node || (node.kind !== 'course' && node.kind !== 'exam')) return
     this.setData({
       detailShow: true,

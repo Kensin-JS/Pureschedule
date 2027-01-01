@@ -884,6 +884,52 @@
   line-height: 1.3;
 }
 
+.course-card.reserve-card {
+  background: #0F766E;
+  border: 2rpx solid #99F6E4;
+  box-shadow: 0 3rpx 10rpx rgba(15, 118, 110, 0.24);
+  padding: 8rpx 7rpx;
+  line-height: 1.28;
+}
+
+.reserve-pill {
+  display: inline-block;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 17rpx;
+  font-weight: 600;
+  line-height: 24rpx;
+  margin-bottom: 4rpx;
+}
+
+.reserve-name {
+  font-size: 22rpx;
+  font-weight: 600;
+  line-height: 27rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reserve-time {
+  font-size: 19rpx;
+  line-height: 24rpx;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2rpx;
+  white-space: nowrap;
+}
+
+.reserve-group {
+  font-size: 17rpx;
+  line-height: 22rpx;
+  margin-top: 2rpx;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .early .cc-name {
   font-size: 21rpx;
 }

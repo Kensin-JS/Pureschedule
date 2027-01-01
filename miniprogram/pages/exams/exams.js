@@ -116,6 +116,9 @@ Page({
     termLabel: '',
     rows: [],
     upcomingCount: 0,
+    totalCount: 0,
+    pastCount: 0,
+    showPastExams: false,
     needHistoryBanner: false,
   },
 
@@ -175,6 +178,8 @@ Page({
         termLabel: '全部学期',
         rows: [],
         upcomingCount: 0,
+        totalCount: 0,
+        pastCount: 0,
         needHistoryBanner: false,
       })
       return
@@ -196,14 +201,27 @@ Page({
     if (!this.rawExams) return
     const option = this.data.termOptions[this.data.termIndex] || '全部学期'
     this._lastDate = todayStr()
-    const rows = buildExamRows(this.rawExams, option, this._lastDate)
+    const allRows = buildExamRows(this.rawExams, option, this._lastDate)
     let upcomingCount = 0
-    rows.forEach(function (r) { if (r.upcoming) upcomingCount++ })
+    let pastCount = 0
+    allRows.forEach(function (r) {
+      if (r.upcoming) upcomingCount++
+      if (r.past) pastCount++
+    })
+    const showPast = !!this.data.showPastExams
+    const rows = showPast ? allRows : allRows.filter(function (r) { return !r.past })
     this.setData({
       rows,
       upcomingCount,
+      totalCount: allRows.length,
+      pastCount,
       termLabel: option ? termDisplayLabel(option) : '',
     })
+  },
+
+  onTogglePastExams() {
+    this.setData({ showPastExams: !this.data.showPastExams })
+    this.applyFilter()
   },
 
   onTermPick(e) {

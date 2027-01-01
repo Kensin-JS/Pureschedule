@@ -613,11 +613,11 @@ Page({
       if (s > MAX_SECTION) continue
       var visEnd = e > MAX_SECTION ? MAX_SECTION : e
       var key = c.name + '|' + dayIdx + '|' + s + '|' + e + '|' + (c.location || '')
-      if (seen[key]) continue
-      seen[key] = true
+      var prevSlot = seen[key]
+      if (prevSlot && (prevSlot.active || !active)) continue
 
       var timing = scheduleUtil.resolveCourseRange(c, this._sectionTimes)
-      cols[dayIdx].push({
+      var card = {
         key: key,
         cardTime: timing ? timing.cardTime : '',
         name: c.name || '',
@@ -627,6 +627,29 @@ Page({
         sectionEnd: visEnd,
         active: active,
         bgColor: pal[colorIndexOf(c.name, pal.length)],
+      }
+      if (prevSlot) {
+        cols[dayIdx][prevSlot.index] = card
+        seen[key] = { index: prevSlot.index, active: true }
+      } else {
+        seen[key] = { index: cols[dayIdx].length, active: active }
+        cols[dayIdx].push(card)
+      }
+    }
+
+    // 本周课程始终优先显示：过滤被本周课程完全覆盖的非本周灰卡，再按灰卡在下、本周卡在上排序
+    for (d = 0; d < dayCount; d++) {
+      var actives = cols[d].filter(function (it) { return it.active })
+      cols[d] = cols[d].filter(function (it) {
+        if (it.active) return true
+        return !actives.some(function (a) {
+          return a.sectionStart <= it.sectionStart && a.sectionEnd >= it.sectionEnd
+        })
+      })
+      cols[d].sort(function (a, b) {
+        if (a.active !== b.active) return a.active ? 1 : -1
+        if (a.sectionStart !== b.sectionStart) return a.sectionStart - b.sectionStart
+        return a.sectionEnd - b.sectionEnd
       })
     }
 
@@ -731,6 +754,40 @@ Page({
 
   onToggleLockMock: function (e) {
     this.setData({ showLockMock: !!e.detail.value })
+  },
+
+  onResetLayout: function () {
+    var def = theme.DEFAULT_APPEARANCE || {}
+    var topOffset = def.wallpaperTop != null ? def.wallpaperTop : 24
+    var bottomOffset = def.wallpaperBottom != null ? def.wallpaperBottom : 12
+    var sideOffset = def.wallpaperSide != null ? def.wallpaperSide : 3
+    var fontScale = def.wallpaperFont != null ? def.wallpaperFont : 100
+    this._weekendTouched = false
+    var showWeekend = this.hasWeekendCourses(this.data.activeWeek, this._courses)
+    theme.saveAppearance({
+      wallpaperTop: topOffset,
+      wallpaperBottom: bottomOffset,
+      wallpaperSide: sideOffset,
+      wallpaperFont: fontScale,
+    })
+    this.setData({
+      topOffset: topOffset,
+      bottomOffset: bottomOffset,
+      sideOffset: sideOffset,
+      fontScale: fontScale,
+      cardOpacity: 92,
+      glassMode: 'header',
+      bgMode: 'theme',
+      showWeekend: showWeekend,
+      showNonCurrentWeek: false,
+      showTeacher: false,
+      showLockMock: true,
+    })
+    this.updateBgStyle()
+    this.buildPreviewGrid()
+    if (typeof wx !== 'undefined' && wx.showToast) {
+      wx.showToast({ title: '已恢复默认排版', icon: 'success' })
+    }
   },
 
   onGoAppearance: function () {

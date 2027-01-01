@@ -6,6 +6,9 @@ var theme = require('../../utils/theme.js')
 var share = require('../../utils/share.js')
 var localStore = require('../../utils/local_store.js')
 
+var academic = require('../../utils/academic.js')
+var planRules = require('../../utils/plan_rules.js')
+
 /** 课程种类 key：group 字段（如"信息技术及应用类(大数据及信息技术类)"），空归为"未分类" */
 function groupKey(c) {
   return (c && c.group) || '未分类'
@@ -38,21 +41,6 @@ function buildGroups(courses) {
   })
 }
 
-/** 顶部统计：门数 / 总学分（1位小数） */
-function buildStats(courses) {
-  const list = validCourses(courses)
-  let totalCredit = 0
-  list.forEach(function (c) {
-    const credit = parseFloat(c.credit)
-    if (isNaN(credit) || credit <= 0) return
-    totalCredit += credit
-  })
-  return {
-    count: list.length,
-    credit: totalCredit.toFixed(1),
-  }
-}
-
 /** 单门课程展示行（保留全名，分数/学分兜底） */
 function buildCourseRows(courses) {
   return validCourses(courses).map(function (c, i) {
@@ -70,109 +58,109 @@ function round1(n) {
   return Math.round(n * 10) / 10
 }
 
-function sumPassedCreditsFromGrades(gradesData) {
-  var courses = (gradesData && Array.isArray(gradesData.courses)) ? gradesData.courses : []
-  var total = 0
-  var i
-  for (i = 0; i < courses.length; i++) {
-    var c = courses[i]
-    if (!c) continue
-    var cr = parseFloat(c.credit)
-    if (isNaN(cr) || cr <= 0) continue
-    var sc = String(c.score || '').trim()
-    var sn = parseFloat(sc)
-    var gp = parseFloat(c.gp)
-    var passed = (!isNaN(sn) && sn >= 60)
-      || (!isNaN(gp) && gp > 0)
-      || /^(?:优秀|良好|中等|及格|合格|通过)$/.test(sc)
-    if (passed) total += cr
-  }
-  return round1(total)
+/** 自动匹配的专业信息（校区 · 专业 · 年级 · 方向），空项省略 */
+function buildProfileText(profile) {
+  if (!profile || typeof profile !== 'object') return ''
+  var parts = []
+  ;['campus', 'major', 'grade', 'direction'].forEach(function (k) {
+    var v = profile[k]
+    if (v === undefined || v === null) return
+    var s = String(v).trim()
+    if (s) parts.push(k === 'grade' && /^\d{4}$/.test(s) ? s + '级' : s)
+  })
+  return parts.join(' · ')
 }
 
-/** 计算公选目标进度与学业总学分进度（N255076 在线数据 + 本地手动目标双层兜底） */
-function buildGxkProgress(stats, groups, targets, creditProgress, gradesData) {
-  var t = targets || { totalTarget: 0, gradTotalTarget: 0, modules: {} }
-  var cp = creditProgress || null
-  var earnedGxk = parseFloat(stats && stats.credit) || 0
-
-  var gxkTarget = 0
-  var gxkSource = ''
-  if (t.totalTarget > 0) {
-    gxkTarget = t.totalTarget
-    gxkSource = '本地目标'
-  } else if (cp && typeof cp.publicElectiveRequired === 'number' && cp.publicElectiveRequired > 0) {
-    gxkTarget = cp.publicElectiveRequired
-    gxkSource = '教务方案'
-  }
-  var gxkPct = gxkTarget > 0 ? Math.min(100, Math.round((earnedGxk / gxkTarget) * 100)) : 0
-  var gxkRemaining = gxkTarget > 0 ? Math.max(0, round1(gxkTarget - earnedGxk)) : 0
-
-  var modMap = (t && t.modules) || {}
-  var groupProgress = (groups || []).map(function (g) {
-    var modEarned = 0
-    ;(g.courses || []).forEach(function (c) {
-      var cr = parseFloat(c.credit)
-      if (!isNaN(cr) && cr > 0) modEarned += cr
-    })
-    modEarned = round1(modEarned)
-    var modTarget = modMap[g.label] || 0
-    var modPct = modTarget > 0 ? Math.min(100, Math.round((modEarned / modTarget) * 100)) : 0
-    return {
-      key: g.key,
-      label: g.label,
-      courses: g.courses,
-      earned: modEarned.toFixed(1),
-      target: modTarget > 0 ? modTarget.toFixed(1) : '',
-      pct: modPct,
-      hasTarget: modTarget > 0,
-      done: modTarget > 0 && modEarned >= modTarget,
-    }
-  })
-
-  var gradRequired = 0
-  var gradSource = ''
-  if (cp && typeof cp.requiredTotal === 'number' && cp.requiredTotal > 0) {
-    gradRequired = cp.requiredTotal
-    gradSource = cp.source || 'N255076'
-  } else if (t.gradTotalTarget > 0) {
-    gradRequired = t.gradTotalTarget
-    gradSource = '本地目标'
-  }
-
-  var gradEarned = null
-  if (cp && typeof cp.earnedTotal === 'number' && cp.earnedTotal >= 0) {
-    gradEarned = cp.earnedTotal
-  } else if (gradesData && Array.isArray(gradesData.courses) && gradesData.courses.length > 0) {
-    gradEarned = sumPassedCreditsFromGrades(gradesData)
-  }
-
-  var gradPct = (gradRequired > 0 && gradEarned !== null)
-    ? Math.min(100, Math.round((gradEarned / gradRequired) * 100))
-    : 0
-  var gradRemaining = (gradRequired > 0 && gradEarned !== null)
-    ? Math.max(0, round1(gradRequired - gradEarned))
-    : 0
-
+/** 培养方案规则摘要；rule 为 null 时返回 null，由页面显示「未匹配培养方案版本」 */
+function buildRuleInfo(rule) {
+  if (!rule || typeof rule !== 'object') return null
+  var version = rule.version == null ? '' : String(rule.version).trim()
+  var total = parseFloat(rule.total)
   return {
-    earnedGxk: earnedGxk.toFixed(1),
-    gxkTarget: gxkTarget > 0 ? gxkTarget.toFixed(1) : '',
-    hasGxkTarget: gxkTarget > 0,
-    gxkSource: gxkSource,
-    gxkPct: gxkPct,
-    gxkRemaining: gxkRemaining.toFixed(1),
-    gxkDone: gxkTarget > 0 && earnedGxk >= gxkTarget,
-    groups: groupProgress,
-    gradRequired: gradRequired > 0 ? gradRequired.toFixed(1) : '',
-    gradEarned: gradEarned !== null ? gradEarned.toFixed(1) : '—',
-    gradSelected: (cp && typeof cp.selectedTotal === 'number') ? cp.selectedTotal.toFixed(1) : '',
-    hasGradTarget: gradRequired > 0,
-    gradSource: gradSource,
-    gradPct: gradPct,
-    gradRemaining: gradRemaining.toFixed(1),
-    hasCreditProgress: !!(cp && typeof cp.source === 'string'),
-    innovationRequired: (cp && typeof cp.innovationRequired === 'number') ? cp.innovationRequired.toFixed(1) : '',
-    innovationEarned: (cp && typeof cp.innovationEarned === 'number') ? cp.innovationEarned.toFixed(1) : '',
+    version: version,
+    badge: version ? version + ' 版培养方案' : '已匹配培养方案',
+    note: rule.note ? String(rule.note) : '',
+    source: rule.source ? String(rule.source) : '',
+    total: (!isNaN(total) && total > 0) ? total : 0,
+    totalText: (!isNaN(total) && total > 0) ? String(round1(total)) : '',
+  }
+}
+
+/** requirements 渲染行：补齐「已达标 / 还差 X / 原则上还差 X」文案，不修改模型原始数据 */
+function buildRequirementRows(list) {
+  if (!Array.isArray(list)) return []
+  var rows = []
+  list.forEach(function (r, i) {
+    if (!r || typeof r !== 'object') return
+    var unit = r.unit === '门' ? '门' : '学分'
+    var done = !!r.done
+    var advisory = !!r.advisory
+    var earnedText = r.earned == null || r.earned === '' ? '0' : String(r.earned)
+    var targetText = r.target == null || r.target === '' ? '0' : String(r.target)
+    var remainingText = r.remaining == null || r.remaining === '' ? '0' : String(r.remaining)
+    var pct = Number(r.pct)
+    pct = isNaN(pct) ? 0 : Math.max(0, Math.min(100, Math.round(pct)))
+    var statusText
+    if (done) statusText = '已达标'
+    else if (advisory) statusText = '原则上还差 ' + remainingText + ' ' + unit
+    else statusText = '还差 ' + remainingText + ' ' + unit
+    rows.push({
+      idx: 'req' + i,
+      label: r.label ? String(r.label) : '未命名模块',
+      earnedText: earnedText,
+      targetText: targetText,
+      unit: unit,
+      remainingText: remainingText,
+      done: done,
+      advisory: advisory,
+      manual: !!r.manual,
+      pct: pct,
+      statusText: statusText,
+    })
+  })
+  return rows
+}
+
+/** 模块缺修摘要：硬性待补齐与「原则上」项分开计数，建议项未修不视为全部达标 */
+function summarizeRequirements(rows) {
+  if (!rows || !rows.length) return ''
+  var pending = 0
+  var advice = 0
+  rows.forEach(function (r) {
+    if (r.done) return
+    if (r.advisory) advice += 1
+    else pending += 1
+  })
+  if (!pending && !advice) return '各模块均已达标'
+  var seg = []
+  if (pending) seg.push(pending + ' 个模块待补齐')
+  if (advice) seg.push(advice + ' 个建议模块待补齐')
+  return seg.join(' · ')
+}
+
+/**
+ * 共享学业模型视图。rawCourses 为页面数据里的原始公选课程数组；
+ * 无原始列表（data 缺失）时传 undefined 交给模型按本地数据判断，绝不虚构空数组。
+ */
+function buildProgressView(rawCourses, baseStats) {
+  var model = academic.current(rawCourses)
+  var prog = model.progress
+  var earned = prog.earnedGxk
+  var creditText = (earned === undefined || earned === null || earned === '' || earned === '—') ? '—' : String(earned)
+  var reqRows = buildRequirementRows(prog.requirements)
+  return {
+    hasModel: true,
+    stats: {
+      count: baseStats ? baseStats.count : 0,
+      credit: creditText,
+      passed: typeof prog.passedCount === 'number' ? prog.passedCount : 0,
+    },
+    progress: prog,
+    requirements: reqRows,
+    reqSummary: summarizeRequirements(reqRows),
+    ruleInfo: buildRuleInfo(model.rule),
+    profileText: buildProfileText(model.profile),
+    notice: prog.notice ? String(prog.notice) : '',
   }
 }
 
@@ -184,19 +172,32 @@ Page({
     stats: { count: 0, credit: '0.0' },
     groups: [], // [{key,label,courses:[{name,group,score,credit}]}]
     progress: null,
+    requirements: [], // 模块目标与缺修提醒（来自共享学业模型 requirements）
+    reqSummary: '',
+    ruleInfo: null, // 自动匹配的培养方案版本/说明/来源
+    profileText: '', // 自动匹配的校区 · 专业 · 年级 · 方向
+    notice: '', // 模型提示（未匹配、成绩未完整同步等）
+    hasModel: false, // 是否由共享学业模型计算（旧模型兜底时为 false）
     fetchingProgress: false,
+    showPlanModal: false,
     showTargetModal: false,
+    profileOverridden: false,
     formGxkTarget: '',
     formGradTarget: '',
-    formModuleTargets: [],
+    profileForm: { planVersion: '2025', grade: '2024', campusId: 'main', campus: '湖光校区', major: '', direction: '' },
+    planVersionOptions: planRules.VERSION_OPTIONS,
+    gradeOptions: planRules.GRADE_OPTIONS,
+    campusOptions: planRules.CAMPUS_OPTIONS,
+    majorOptions: [],
+    majorIndex: 0,
+    directionOptions: [],
+    profilePreviewText: '',
   },
 
   onLoad() {
     theme.applyPageTheme(this, 'gxk')
     this.loadGxk()
-    if (!sync.loadCreditProgress() && sync.loadSessionTicket()) {
-      this.silentFetchCreditProgress()
-    }
+    this.autoRefreshProgress()
   },
 
   /** 从登录页云同步返回后自动重载（比对 sync.getDataVersion，见 sync.js 注释） */
@@ -209,10 +210,16 @@ Page({
     if (this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadGxk()
+      this.autoRefreshProgress()
+      return
+    }
+    if (this._rawCourses !== undefined) {
+      this.refreshProgressOnly()
     }
   },
 
   loadGxk() {
+    this._dataVersion = sync.getDataVersion()
     // 缓存优先：localData → 代理 /api/gxk（开发调试）→ 内置快照兜底
     this.setData({ loading: true, error: '' })
     const that = this
@@ -226,56 +233,51 @@ Page({
   /** 统一处理公选课数据（来自缓存、云函数或空快照），badge 非空时页面显示数据来源提示 */
   applyGxkData(data, badge) {
     if (!data) {
+      this._rawCourses = null
       this.setData({
         loading: false,
         error: '暂无数据，请登录后同步',
         sourceBadge: '',
         stats: { count: 0, credit: '0.0' },
         groups: [],
+        progress: null,
+        requirements: [],
+        reqSummary: '',
+        ruleInfo: null,
+        profileText: '',
+        notice: '',
+        hasModel: false,
       })
       return
     }
     const d = data
-    const courses = Array.isArray(d.courses) ? d.courses : []
-    const stats = buildStats(courses)
-    const rawGroups = buildGroups(courses).map(function (g) {
+    const hasCourseList = Array.isArray(d.courses)
+    const courses = hasCourseList ? d.courses : []
+    // 原始公选课程数组保存在实例字段（不进 setData）：刷新目标/拉取学分后仍用它重算
+    this._rawCourses = hasCourseList ? courses.slice() : null
+    const groups = buildGroups(courses).map(function (g) {
       return { key: g.key || '', label: g.label || '', courses: buildCourseRows(g.courses) }
     })
-    const targets = localStore.loadGxkTargets()
-    const cp = sync.loadCreditProgress()
-    const localData = sync.loadLocalData()
-    const gradesData = (localData && localData.grades) || null
-    const prog = buildGxkProgress(stats, rawGroups, targets, cp, gradesData)
-    var displayGroups = prog.groups
-    delete prog.groups
-    this.setData({
-      loading: false,
-      sourceBadge: badge || '',
-      stats: stats,
-      groups: displayGroups,
-      progress: prog,
+    const view = buildProgressView(this._rawCourses, { count: validCourses(courses).length })
+    this.setData(Object.assign(view, {
+      loading: false, error: '', sourceBadge: badge || '', groups: groups, hasModel: true,
+    }))
+  },
+
+  autoRefreshProgress: function () {
+    var that = this
+    academic.refresh().then(function (updated) {
+      if (updated && that._dataVersion === sync.getDataVersion()) that.refreshProgressOnly()
     })
   },
 
   refreshProgressOnly: function () {
-    var targets = localStore.loadGxkTargets()
-    var cp = sync.loadCreditProgress()
-    var localData = sync.loadLocalData()
-    var gradesData = (localData && localData.grades) || null
-    var prog = buildGxkProgress(this.data.stats, this.data.groups, targets, cp, gradesData)
-    var displayGroups = prog.groups
-    delete prog.groups
-    this.setData({
-      groups: displayGroups,
-      progress: prog,
-    })
-  },
-
-  silentFetchCreditProgress: function () {
-    var that = this
-    sync.fetchCreditProgressViaTicket().then(function (r) {
-      if (r && r.ok) that.refreshProgressOnly()
-    }).catch(function () {})
+    if (this._dataVersion !== undefined && this._dataVersion !== sync.getDataVersion()) {
+      this._dataVersion = sync.getDataVersion()
+      this.loadGxk()
+      return
+    }
+    this.setData(buildProgressView(this._rawCourses, this.data.stats))
   },
 
   onFetchCreditProgress: function () {
@@ -327,17 +329,89 @@ Page({
     })
   },
 
+  buildPlanPickerState: function (seed) {
+    var grade = String((seed && seed.grade) || '').replace(/级$/, '')
+    if (planRules.GRADE_OPTIONS.indexOf(grade) < 0) grade = '2024'
+    var planVersion = (seed && (seed.planVersion === '2021' || seed.planVersion === '2025'))
+      ? seed.planVersion
+      : planRules.defaultVersionForGrade(grade)
+    var campusId = (seed && (seed.campusId === 'main' || seed.campusId === 'yangjiang'))
+      ? seed.campusId
+      : planRules.campusIdOf(seed && seed.campus)
+    var campus = planRules.campusValueOf(campusId)
+    var majors = planRules.listMajors(planVersion, campusId)
+    var major = String((seed && seed.major) || '').trim()
+    var majorIndex = majors.indexOf(major)
+    if (majorIndex < 0) {
+      majorIndex = 0
+      major = majors.length ? majors[0] : ''
+    }
+    var dirs = planRules.listDirections(planVersion, campusId, major)
+    var rawDir = String((seed && seed.direction) || '').trim()
+    var direction = ''
+    var i
+    if (dirs.length > 0) {
+      var hit = false
+      for (i = 0; i < dirs.length; i++) {
+        if (dirs[i].value === rawDir) { direction = dirs[i].value; hit = true; break }
+      }
+      if (!hit && rawDir && rawDir.indexOf('非') !== 0) {
+        for (i = 0; i < dirs.length; i++) {
+          if (dirs[i].value && rawDir.indexOf(dirs[i].value) >= 0) { direction = dirs[i].value; hit = true; break }
+        }
+      }
+      if (!hit) direction = dirs[0].value
+    }
+    var form = {
+      planVersion: planVersion,
+      grade: grade,
+      campusId: campusId,
+      campus: campus,
+      major: major,
+      direction: direction,
+    }
+    var cp = sync.loadCreditProgress()
+    var official = (cp && typeof cp.publicElectiveRequired === 'number') ? cp.publicElectiveRequired : 0
+    var matched = planRules.match(form, official)
+    var previewText = matched
+      ? (matched.version + ' 版方案 · 毕业 ' + (matched.gradTotal || '—') + ' 学分 · 公选 ' + matched.total + ' 学分')
+      : '该组合存在多套学分口径或暂无对应方案，保存后将结合教务要求判定'
+    return {
+      profileForm: form,
+      majorOptions: majors,
+      majorIndex: majorIndex,
+      directionOptions: dirs,
+      profilePreviewText: previewText,
+    }
+  },
+
+  openPlanModal: function () {
+    var model = academic.current(this._rawCourses)
+    var profile = (model && model.profile) || {}
+    var rule = (model && model.rule) || null
+    var pickerState = this.buildPlanPickerState({
+      planVersion: profile.planVersion || (rule ? rule.version : ''),
+      grade: profile.grade,
+      campus: profile.campus,
+      major: profile.major,
+      direction: profile.direction,
+    })
+    this.setData(Object.assign(pickerState, {
+      showPlanModal: true,
+      profileOverridden: !!(model && model.profileOverridden),
+    }))
+  },
+
+  onOpenPlanModal: function () {
+    this.openPlanModal()
+  },
+
   onOpenTargetModal: function () {
     var targets = localStore.loadGxkTargets()
-    var mods = (this.data.groups || []).map(function (g) {
-      var val = (targets.modules && targets.modules[g.label]) ? String(targets.modules[g.label]) : ''
-      return { label: g.label, value: val }
-    })
     this.setData({
       showTargetModal: true,
       formGxkTarget: targets.totalTarget > 0 ? String(targets.totalTarget) : '',
       formGradTarget: targets.gradTotalTarget > 0 ? String(targets.gradTotalTarget) : '',
-      formModuleTargets: mods,
     })
   },
 
@@ -345,32 +419,113 @@ Page({
     this.setData({ showTargetModal: false })
   },
 
-  onGxkTargetInput: function (e) { this.setData({ formGxkTarget: (e && e.detail && e.detail.value) || '' }) },
-  onGradTargetInput: function (e) { this.setData({ formGradTarget: (e && e.detail && e.detail.value) || '' }) },
-  onModuleTargetInput: function (e) {
-    var idx = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.idx
-    if (idx === undefined || idx === null) return
-    var val = (e && e.detail && e.detail.value) || ''
-    var key = 'formModuleTargets[' + idx + '].value'
-    var patch = {}
-    patch[key] = val
-    this.setData(patch)
+  onGxkTargetInput: function (e) {
+    this.setData({ formGxkTarget: (e && e.detail && e.detail.value) || '' })
+  },
+
+  onGradTargetInput: function (e) {
+    this.setData({ formGradTarget: (e && e.detail && e.detail.value) || '' })
   },
 
   onSaveTargets: function () {
-    var modules = {}
-    ;(this.data.formModuleTargets || []).forEach(function (m) {
-      var n = parseFloat(m.value)
-      if (m.label && !isNaN(n) && n > 0) modules[m.label] = n
-    })
     if (!localStore.saveGxkTargets({
       totalTarget: this.data.formGxkTarget,
       gradTotalTarget: this.data.formGradTarget,
-      modules: modules,
     })) return wx.showToast({ title: '目标保存失败，请检查存储空间', icon: 'none' })
     this.setData({ showTargetModal: false })
     this.refreshProgressOnly()
     wx.showToast({ title: '目标已保存', icon: 'success' })
+  },
+
+  onSelectGrade: function (e) {
+    var grade = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.grade
+    if (!grade) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildPlanPickerState({
+      planVersion: planRules.defaultVersionForGrade(grade),
+      grade: grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectPlanVersion: function (e) {
+    var ver = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.version
+    if (!ver) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildPlanPickerState({
+      planVersion: ver,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectCampus: function (e) {
+    var cid = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.campus
+    if (!cid) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildPlanPickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cid,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectMajor: function (e) {
+    var idx = parseInt(e && e.detail && e.detail.value, 10)
+    var majors = this.data.majorOptions || []
+    if (isNaN(idx) || idx < 0 || idx >= majors.length) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildPlanPickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: majors[idx],
+      direction: '',
+    }))
+  },
+
+  onSelectDirection: function (e) {
+    var dir = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.dir
+    if (dir === undefined || dir === null) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildPlanPickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: String(dir),
+    }))
+  },
+
+  onResetPlanOverride: function () {
+    localStore.clearProfileOverride()
+    this.setData({ showPlanModal: false, profileOverridden: false })
+    this.refreshProgressOnly()
+    wx.showToast({ title: '已恢复自动识别', icon: 'success' })
+  },
+
+  onClosePlanModal: function () {
+    this.setData({ showPlanModal: false })
+  },
+
+  onSavePlan: function () {
+    var form = this.data.profileForm || {}
+    if (!localStore.saveProfileOverride({
+      planVersion: form.planVersion || '',
+      grade: form.grade || '',
+      major: form.major || '',
+      direction: form.direction || '',
+      campus: form.campus || '',
+    })) return wx.showToast({ title: '保存失败，请检查存储空间', icon: 'none' })
+    this.setData({ showPlanModal: false, profileOverridden: true })
+    this.refreshProgressOnly()
+    wx.showToast({ title: '已更新培养方案', icon: 'success' })
   },
 
   noop: function () {},
@@ -382,7 +537,10 @@ Page({
   /* 同步公选课：小程序内登录教务直抓（未登录引导去登录页） */
   onSyncGxk() {
     // runSyncFlow 在用户取消/失败时 reject，兜底吞掉避免未处理的 Promise 拒绝
-    sync.runSyncFlow(this, '公选课', () => this.loadGxk()).catch(function () {})
+    sync.runSyncFlow(this, '公选课', () => {
+      this.loadGxk()
+      this.autoRefreshProgress()
+    }).catch(function () {})
   },
 
   // 未登录空态：拉起登录入口
@@ -411,8 +569,10 @@ Page({
 module.exports = {
   groupKey: groupKey,
   buildGroups: buildGroups,
-  buildStats: buildStats,
   buildCourseRows: buildCourseRows,
-  buildGxkProgress: buildGxkProgress,
-  sumPassedCreditsFromGrades: sumPassedCreditsFromGrades,
+  buildProfileText: buildProfileText,
+  buildRuleInfo: buildRuleInfo,
+  buildRequirementRows: buildRequirementRows,
+  summarizeRequirements: summarizeRequirements,
+  buildProgressView: buildProgressView,
 }

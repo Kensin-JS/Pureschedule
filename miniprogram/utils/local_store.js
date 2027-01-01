@@ -9,6 +9,7 @@ var COURSE_NOTES_KEY = 'courseNotes'
 var CUSTOM_COURSES_KEY = 'customCourses'
 var COURSE_OVERRIDES_KEY = 'courseOverrides'
 var GXK_TARGETS_KEY = 'gxkCreditTargets'
+var PROFILE_OVERRIDE_KEY = 'academicProfileOverride'
 var PARTNER_KEY = 'partnerSchedule'
 var V110_GUIDE_KEY = 'v110GuideShown'
 var COMPARE_AUTO_KEY = 'compareAutoEnable'
@@ -1022,6 +1023,55 @@ function clearGxkTargets() {
   try { wx.removeStorageSync(GXK_TARGETS_KEY) } catch (e) { /* 忽略 */ }
 }
 
+function normalizeProfileOverride(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  var planVersion = trimStr(raw.planVersion)
+  if (planVersion !== '2021' && planVersion !== '2025') planVersion = ''
+  var grade = trimStr(raw.grade).replace(/级$/, '').slice(0, 12)
+  var major = trimStr(raw.major).slice(0, 48)
+  var direction = trimStr(raw.direction).slice(0, 48)
+  var campus = trimStr(raw.campus).slice(0, 24)
+  if (!planVersion && !grade && !major && !direction && !campus) return null
+  return {
+    planVersion: planVersion,
+    grade: grade,
+    major: major,
+    direction: direction,
+    campus: campus,
+    updatedAt: raw.updatedAt || 0,
+  }
+}
+
+function loadProfileOverride() {
+  if (!hasWxStorage()) return null
+  try {
+    return normalizeProfileOverride(wx.getStorageSync(PROFILE_OVERRIDE_KEY))
+  } catch (e) {
+    return null
+  }
+}
+
+function saveProfileOverride(patch) {
+  var next = normalizeProfileOverride(patch)
+  if (!next) {
+    clearProfileOverride()
+    return null
+  }
+  next.updatedAt = Date.now()
+  if (!hasWxStorage()) return null
+  try {
+    wx.setStorageSync(PROFILE_OVERRIDE_KEY, next)
+    return next
+  } catch (e) {
+    return null
+  }
+}
+
+function clearProfileOverride() {
+  if (!hasWxStorage()) return
+  try { wx.removeStorageSync(PROFILE_OVERRIDE_KEY) } catch (e) { /* 忽略 */ }
+}
+
 function sanitizePartnerSchedule(partnerData) {
   if (!partnerData || typeof partnerData !== 'object') return null
   var nickname = trimStr(partnerData.nickname)
@@ -1122,6 +1172,7 @@ module.exports = {
   CUSTOM_COURSES_KEY: CUSTOM_COURSES_KEY,
   COURSE_OVERRIDES_KEY: COURSE_OVERRIDES_KEY,
   GXK_TARGETS_KEY: GXK_TARGETS_KEY,
+  PROFILE_OVERRIDE_KEY: PROFILE_OVERRIDE_KEY,
   PARTNER_KEY: PARTNER_KEY,
   V110_GUIDE_KEY: V110_GUIDE_KEY,
   validateTempEvent: validateTempEvent,
@@ -1160,6 +1211,9 @@ module.exports = {
   loadGxkTargets: loadGxkTargets,
   saveGxkTargets: saveGxkTargets,
   clearGxkTargets: clearGxkTargets,
+  loadProfileOverride: loadProfileOverride,
+  saveProfileOverride: saveProfileOverride,
+  clearProfileOverride: clearProfileOverride,
   getPartnerSchedule: getPartnerSchedule,
   savePartnerSchedule: savePartnerSchedule,
   clearPartnerSchedule: clearPartnerSchedule,

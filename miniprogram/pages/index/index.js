@@ -10,6 +10,7 @@ var share = require('../../utils/share.js')
 var localStore = require('../../utils/local_store.js')
 var metrics = require('../../utils/course_metrics.js')
 var scheduleUtil = require('../../utils/schedule_util.js')
+var reserveEvents = require('../../utils/reserve_events.js')
 
 const WEEKDAY_HEAD = ['一', '二', '三', '四', '五', '六', '日']
 var MAX_SECTION = 10
@@ -262,17 +263,32 @@ Page({
       this.setData(statePatch)
     }
 
+    var reserveVer = reserveEvents.version()
+    var reserveChanged = this._reserveVersion !== undefined && this._reserveVersion !== reserveVer
+    this._reserveVersion = reserveVer
     if (this._dataVersion === undefined) {
       this._dataVersion = sync.getDataVersion()
       if (themeChanged || compareChanged || (changedDate && this._terms)) this.buildGrid()
+      this.refreshLibraryReservations()
       return
     }
     if (termChanged || this._dataVersion !== sync.getDataVersion()) {
       this._dataVersion = sync.getDataVersion()
       this.loadSchedule()
-    } else if (themeChanged || compareChanged || changedDate || this._editVersion !== localStore.editVersion()) {
+    } else if (themeChanged || compareChanged || changedDate || this._editVersion !== localStore.editVersion() || reserveChanged) {
       this.buildGrid()
     }
+    this.refreshLibraryReservations()
+  },
+
+  /** 后台校准图书馆预约；本地预约缓存变化后重绘周课表。 */
+  refreshLibraryReservations: function () {
+    var that = this
+    reserveEvents.refreshFromCloud().then(function (res) {
+      if (!res || !res.ok || !res.changed) return
+      that._reserveVersion = reserveEvents.version()
+      that.buildGrid()
+    }, function () {})
   },
 
   scheduleDateCheck: function () {
@@ -445,6 +461,11 @@ Page({
 
   buildGrid: function (startDateArg, coursesArg, animDir, weekOverride) {
     var data = this.raw || {}
+    if (this._reserveVersion === undefined) this._reserveVersion = reserveEvents.version()
+    if (!this._reserveEventsData || this._reserveEventsVersion !== this._reserveVersion) {
+      this._reserveEventsData = reserveEvents.loadEvents()
+      this._reserveEventsVersion = this._reserveVersion
+    }
     var week = weekOverride || this.data.activeWeek || 1
     // 历史学期无 startDate 时传空串，仍正常渲染周一~周日表头与课程卡（不提前 return）
     var start = (startDateArg !== undefined)
@@ -559,6 +580,13 @@ Page({
 
     var cols = [[], [], [], [], [], [], []]
     var freeColumns = [[], [], [], [], [], [], []]
+    var reserveCols = reserveEvents.buildWeekCards(
+      this._reserveEventsData,
+      days,
+      (data && data.sectionTimes) || build.SECTION_TIMES,
+      ROW_H,
+      MAX_SECTION
+    )
 
     if (isCompare) {
       var pTotalWeeks = partnerSem.totalWeeks || 19
@@ -630,7 +658,7 @@ Page({
             }
           }
         }
-        cols[d] = mList.concat(pList)
+        cols[d] = mList.concat(pList, reserveCols[d] || [])
         cols[d].sort(function (a, b) {
           if (a.top !== b.top) return a.top - b.top
           return a.owner === b.owner ? 0 : (a.owner === 'me' ? -1 : 1)
@@ -657,7 +685,7 @@ Page({
       }
     } else {
       for (d = 0; d < 7; d++) {
-        cols[d] = meCols[d]
+        cols[d] = meCols[d].concat(reserveCols[d] || [])
         // 灰卡(非本周)在下层，本周卡在上层；同层按节次排
         cols[d].sort(function (a, b) {
           return a.active === b.active ? (a.top - b.top) : (a.active ? 1 : -1)
@@ -771,6 +799,13 @@ Page({
     var column = (this.data.dayColumns || [])[dataset.day] || []
     var card = column[dataset.index] || dataset.card
     if (!card) return
+    if (card.kind === 'reserve') {
+      wx.navigateTo({
+        url: '/pages/reserve/reserve?tab=history',
+        fail: function () { wx.showToast({ title: '打开我的预约失败', icon: 'none' }) },
+      })
+      return
+    }
     var list = (this.data.dayColumns[card.dayIdx] || []).filter(function (item) {
       return item.owner === card.owner && item.active && item.sectionStart <= card.visEnd && card.sectionStart <= item.visEnd
     })
@@ -1138,6 +1173,13 @@ Page({
   onGoClassroom: function () {
     wx.navigateTo({
       url: '/pages/classroom/classroom',
+      fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
+    })
+  },
+
+  onGoReserve: function () {
+    wx.navigateTo({
+      url: '/pages/reserve/reserve',
       fail: function () { wx.showToast({ title: '请返回首页重试', icon: 'none' }) },
     })
   },

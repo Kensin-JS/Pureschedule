@@ -31,7 +31,7 @@
   </view>
 
   <!-- 空数据 -->
-  <view wx:elif="{{rows.length === 0}}" class="state-box">
+  <view wx:elif="{{totalCount === 0}}" class="state-box">
     <view class="state-text">暂无考试安排</view>
     <button class="retry-btn" bindtap="onRetry">点击重试</button>
     <view class="retry" hover-class="hover-dim" bindtap="onGoLogin">去登录</view>
@@ -46,9 +46,19 @@
           <text class="filter-title">{{termLabel}}</text>
           <text class="filter-arrow">▼</text>
         </view>
-        <view class="filter-sub">共 {{rows.length}} 场 · 待考 {{upcomingCount}} 场</view>
+        <view class="filter-sub">共 {{totalCount}} 场 · 待考 {{upcomingCount}} 场</view>
       </view>
     </picker>
+
+    <!-- 已结束考试默认隐藏，可手动展开查看 -->
+    <view class="exam-past-toggle" wx:if="{{pastCount > 0}}" hover-class="hover-dim" bindtap="onTogglePastExams">
+      <text class="exam-past-toggle-text">{{showPastExams ? '隐藏已结束考试' : ('已结束考试 ' + pastCount + ' 场已隐藏，点击查看')}}</text>
+      <text class="exam-past-toggle-arrow">{{showPastExams ? '▲' : '▼'}}</text>
+    </view>
+
+    <view class="exam-empty-hint" wx:if="{{rows.length === 0}}">
+      <text class="exam-empty-hint-text">暂无待考安排</text>
+    </view>
 
     <!-- 考试卡片列表 -->
     <view

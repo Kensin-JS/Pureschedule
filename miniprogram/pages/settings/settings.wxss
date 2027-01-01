@@ -104,6 +104,21 @@
   font-weight: 500;
 }
 
+.row-status-end {
+  margin-right: 0;
+}
+
+.status-warn {
+  color: #B45309;
+  background: #FEF3C7;
+  font-weight: 500;
+}
+
+.theme-root.theme-dark .status-warn {
+  color: #FBBF24;
+  background: rgba(245, 158, 11, 0.18);
+}
+
 .row-value {
   font-size: 25rpx;
   color: var(--theme-text-sub, #5B6678);
@@ -321,4 +336,519 @@
   border: none;
   background: transparent;
   box-shadow: none;
+}
+
+/* ── 学业进度卡（学籍 / 毕业学分 / 公选进度） ── */
+.academic-section-title {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.academic-title-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.academic-refreshing {
+  margin-left: 12rpx;
+  font-size: 21rpx;
+  font-weight: 400;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.academic-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56rpx;
+  height: 44rpx;
+  padding: 0 12rpx;
+  border-radius: 999rpx;
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.academic-more-dots {
+  font-size: 28rpx;
+  font-weight: 700;
+  letter-spacing: 2rpx;
+  line-height: 1;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.academic-card {
+  padding: 26rpx 28rpx;
+}
+
+.academic-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.academic-empty-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--theme-text, #1A1F29);
+  line-height: 1.4;
+}
+
+.academic-empty-sub {
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.55;
+}
+
+.academic-empty-btn {
+  margin-top: 18rpx;
+  padding: 10rpx 28rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+}
+
+.academic-profile {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-right: -10rpx;
+  margin-bottom: 4rpx;
+}
+
+.academic-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  max-width: 100%;
+  margin: 0 10rpx 10rpx 0;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: var(--theme-tint, #EFF3F9);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-sizing: border-box;
+}
+
+.academic-chip-label {
+  flex-shrink: 0;
+  margin-right: 8rpx;
+  font-size: 21rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.academic-chip-value {
+  min-width: 0;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: var(--theme-text, #1A1F29);
+  line-height: 1.4;
+}
+
+.academic-profile-empty {
+  font-size: 24rpx;
+  color: var(--theme-text-muted, #8A94A6);
+  line-height: 1.5;
+}
+
+.academic-block {
+  margin-top: 22rpx;
+}
+
+.academic-block-first {
+  margin-top: 0;
+}
+
+.academic-block-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.academic-block-title-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.academic-block-title {
+  margin-right: 10rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--theme-text, #1A1F29);
+  line-height: 1.4;
+}
+
+.academic-block-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.academic-tag {
+  flex-shrink: 0;
+  margin-right: 8rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.academic-tag-est {
+  color: #92400E;
+  background: #FEF3C7;
+}
+
+.academic-tag-done {
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+}
+
+.theme-root.theme-dark .academic-tag-est {
+  color: #FBBF24;
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.academic-pct {
+  flex-shrink: 0;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--theme-primary, #1A64B8);
+  line-height: 1.2;
+}
+
+.academic-pct.is-missing {
+  color: var(--theme-text-muted, #8A94A6);
+  font-weight: 500;
+}
+
+.academic-link {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-left: 22rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: var(--theme-primary, #1A64B8);
+  line-height: 1.4;
+}
+
+.academic-link-arrow {
+  margin-left: 2rpx;
+  font-size: 30rpx;
+  line-height: 1;
+}
+
+.academic-stats {
+  display: flex;
+  flex-direction: row;
+  margin-top: 16rpx;
+}
+
+.academic-stat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14rpx 8rpx;
+  border-radius: 16rpx;
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.academic-stat + .academic-stat {
+  margin-left: 12rpx;
+}
+
+.academic-stat-num {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: var(--theme-text, #1A1F29);
+  line-height: 1.25;
+}
+
+.academic-stat-num.is-missing {
+  font-weight: 500;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.academic-stat-label {
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.4;
+}
+
+.academic-bar {
+  height: 12rpx;
+  margin-top: 18rpx;
+  border-radius: 999rpx;
+  background: var(--theme-tint, #EFF3F9);
+  overflow: hidden;
+}
+
+.academic-bar-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, var(--theme-primary, #1A64B8), var(--theme-accent, #3B7DDD));
+}
+
+.academic-bar-fill.is-done {
+  background: var(--theme-primary, #1A64B8);
+}
+
+.academic-divider {
+  height: 1rpx;
+  margin-top: 26rpx;
+  background: var(--theme-border, #EDF1F7);
+}
+
+.academic-source {
+  margin-top: 14rpx;
+  font-size: 22rpx;
+  color: var(--theme-text-muted, #8A94A6);
+  line-height: 1.5;
+}
+
+.academic-note {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: var(--theme-text-sub, #5B6678);
+  line-height: 1.55;
+}
+
+.academic-source + .academic-note {
+  margin-top: 4rpx;
+}
+
+.academic-notice {
+  margin-top: 20rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: #92400E;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.theme-root.theme-dark .academic-notice {
+  color: #FBBF24;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.academic-disclaimer {
+  margin-top: 16rpx;
+  font-size: 21rpx;
+  color: var(--theme-text-muted, #8A94A6);
+  line-height: 1.5;
+}
+
+/* ── 学籍识别信息与纠正弹窗 ── */
+.profile-modal-panel {
+  max-height: 82vh;
+}
+
+.profile-info-list {
+  margin-top: 18rpx;
+}
+
+.profile-info-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid var(--theme-border, #EDF1F7);
+}
+
+.profile-info-row:last-child {
+  border-bottom: none;
+}
+
+.profile-info-key {
+  flex-shrink: 0;
+  margin-right: 20rpx;
+  font-size: 25rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.profile-info-val {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: var(--theme-text, #1A1F29);
+  text-align: right;
+  word-break: break-all;
+}
+
+.profile-info-val.is-missing {
+  font-weight: 400;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.profile-modal-hint {
+  margin-top: 14rpx;
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.profile-edit-scroll {
+  max-height: 54vh;
+  margin-top: 16rpx;
+}
+
+.profile-field {
+  margin-bottom: 18rpx;
+}
+
+.profile-field:last-child {
+  margin-bottom: 0;
+}
+
+.profile-field-label {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--theme-text-sub, #5B6678);
+}
+
+.profile-chip-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-right: -12rpx;
+}
+
+.profile-opt-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0 12rpx 12rpx 0;
+  padding: 10rpx 20rpx;
+  border-radius: 16rpx;
+  font-size: 24rpx;
+  color: var(--theme-text, #1A1F29);
+  background: var(--theme-tint, #EFF3F9);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-sizing: border-box;
+}
+
+.profile-opt-chip-wide {
+  flex: 1;
+  min-width: 220rpx;
+  padding: 12rpx 16rpx;
+}
+
+.profile-opt-chip.is-active {
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+  border-color: var(--theme-primary, #1A64B8);
+  font-weight: 600;
+}
+
+.profile-opt-main {
+  font-size: 25rpx;
+  line-height: 1.3;
+}
+
+.profile-opt-sub {
+  margin-top: 2rpx;
+  font-size: 20rpx;
+  font-weight: 400;
+  opacity: 0.78;
+}
+
+.profile-picker-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 76rpx;
+  padding: 0 20rpx;
+  border-radius: 16rpx;
+  font-size: 26rpx;
+  color: var(--theme-text, #1A1F29);
+  background: var(--theme-tint, #EFF3F9);
+  border: 1rpx solid var(--theme-border, #E8EDF5);
+  box-sizing: border-box;
+}
+
+.profile-picker-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile-picker-arrow {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  font-size: 32rpx;
+  color: var(--theme-text-muted, #8A94A6);
+}
+
+.profile-dir-single {
+  padding: 12rpx 18rpx;
+  border-radius: 14rpx;
+  font-size: 23rpx;
+  color: var(--theme-text-muted, #8A94A6);
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.profile-preview-box {
+  margin-top: 6rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+}
+
+.profile-reset-link {
+  margin-top: 16rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: var(--theme-primary, #1A64B8);
+}
+
+.profile-modal-actions {
+  display: flex;
+  flex-direction: row;
+  margin-top: 24rpx;
+}
+
+.profile-btn {
+  flex: 1;
+  height: 78rpx;
+  line-height: 78rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  font-size: 27rpx;
+  font-weight: 500;
+}
+
+.profile-btn + .profile-btn {
+  margin-left: 16rpx;
+}
+
+.profile-btn-secondary {
+  color: var(--theme-text-sub, #5B6678);
+  background: var(--theme-tint, #EFF3F9);
+}
+
+.profile-btn-primary {
+  color: #FFFFFF;
+  background: var(--theme-primary, #1A64B8);
 }

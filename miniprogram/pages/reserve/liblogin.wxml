@@ -1,0 +1,71 @@
+<!-- pages/reserve/liblogin.wxml —— 学习通账号登录，或转手动 Cookie 导入 -->
+<view class="lg-page theme-root {{weekAnim === 'off' ? 'motion-off' : 'motion-on'}} {{hasCustomBg ? 'has-custom-bg' : ''}} {{isDark ? 'theme-dark' : ''}}" style="{{themeStyle}}">
+  <view class="page-bg-layer" wx:if="{{hasCustomBg}}">
+    <image wx:if="{{bgImage}}" class="page-bg-img" src="{{bgImage}}" mode="aspectFill" style="{{bgImgStyle}}" />
+    <view wx:elif="{{bgGradient}}" class="page-bg-grad" style="{{bgGradStyle}}"></view>
+    <view class="page-bg-scrim" style="opacity: {{bgScrimOpacity}};"></view>
+  </view>
+  <view class="page-fg">
+    <view class="lg-card">
+      <view class="lg-title">连接学习通</view>
+      <view class="lg-sub">用学习通账号（手机号 / 超星号）和密码登录，登录成功后即可查看 2–4 楼研习室与 5–7 楼研讨室。账号密码默认仅保存在本机，用于下次自动登录；若学习通要求手机验证，会提示输入短信验证码。</view>
+
+      <view class="lg-form">
+        <view class="lg-field">
+          <text class="lg-label">学习通账号</text>
+          <input class="lg-input" type="text" placeholder="手机号 / 超星号" value="{{username}}"
+                 maxlength="80" bindinput="onUsernameInput" />
+        </view>
+        <view class="lg-field">
+          <text class="lg-label">学习通密码</text>
+          <input class="lg-input" password="true" placeholder="学习通密码" value="{{password}}"
+                 maxlength="80" bindinput="onPasswordInput" show-confirm-bar="false" />
+        </view>
+        <view class="lg-remember">
+          <view class="lg-remember-main">
+            <text class="lg-remember-title">记住账号密码</text>
+            <text class="lg-remember-sub">仅保存在本机，票据过期时自动重新登录</text>
+          </view>
+          <switch checked="{{remember}}" color="#1A64B8" bindchange="onRememberChange" />
+        </view>
+      </view>
+
+      <button class="lg-btn {{loading ? 'lg-btn-loading' : ''}}" bindtap="onLoginTap" disabled="{{loading}}">
+        {{loading ? '正在登录…' : '登录并连接研习室'}}
+      </button>
+
+      <view class="lg-status" wx:if="{{statusText}}">{{statusText}}</view>
+
+      <view class="lg-saved" wx:if="{{hasSession || hasAccount}}">
+        <text class="lg-saved-text">本机已保存：{{savedSummary}}{{savedAtText ? '（' + savedAtText + '）' : ''}}</text>
+        <view class="lg-saved-actions">
+          <text class="lg-saved-clear" wx:if="{{hasSession}}" bindtap="onClearTicketTap">清除会话</text>
+          <text class="lg-saved-clear" wx:if="{{hasAccount}}" bindtap="onClearAccountTap">清除账号</text>
+        </view>
+      </view>
+
+      <view class="lg-alt" bindtap="onGoCookieImport">账号登录不便？手动导入浏览器 Cookie</view>
+    </view>
+
+    <view class="lg-note">登录用于读取研习室/研讨室官方时段、占用与个人预约记录，并在研习室页面填写表单、提交预约、查看预约码及取消待使用的预约；不会代签到，签到请按学习通/图书馆规则办理。若学习通要求手机验证，按提示输入收到的短信验证码即可；如遇滑块/图形安全验证或登录失败，可在手机/电脑登录学习通后手动导入 Cookie。会话票据加密保存在本机；账号密码只有开启「记住账号密码」时才会保存在本机，均可随时清除。</view>
+  </view>
+
+  <!-- 短信验证码浮层：学习通要求手机二次验证时弹出 -->
+  <view class="mfa-mask" wx:if="{{mfaVisible}}">
+    <view class="mfa-panel">
+      <view class="mfa-title">学习通手机验证</view>
+      <view class="mfa-hint">{{mfaHint}}</view>
+      <view class="lg-field mfa-field">
+        <text class="lg-label">验证码</text>
+        <input class="lg-input" type="number" maxlength="8" placeholder="请输入短信验证码"
+               value="{{mfaCode}}" bindinput="onMfaInput" show-confirm-bar="false" />
+      </view>
+      <view class="mfa-error" wx:if="{{mfaError}}">{{mfaError}}</view>
+      <view class="mfa-actions">
+        <view class="mfa-btn mfa-btn-ghost {{mfaRetryAfter > 0 || mfaSubmitting ? 'mfa-btn-disabled' : ''}}" bindtap="onMfaResend">{{mfaSubmitting ? '处理中…' : (mfaRetryAfter > 0 ? '重发(' + mfaRetryAfter + ')' : '重发')}}</view>
+        <view class="mfa-btn mfa-btn-ghost" bindtap="onMfaCancel">取消</view>
+        <view class="mfa-btn mfa-btn-primary" bindtap="onMfaConfirm">{{mfaSubmitting ? '验证中…' : '确定'}}</view>
+      </view>
+    </view>
+  </view>
+</view>

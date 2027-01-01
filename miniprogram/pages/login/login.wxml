@@ -100,6 +100,6 @@
 
   <view class="status-line" wx:if="{{statusText}}">{{statusText}}</view>
 
-  <view class="privacy-note">密码仅用于本次云端登录，不保存、不写日志，也不会用于其他用途</view>
+  <view class="privacy-note">密码仅用于本次云端登录，不保存，也不会写入日志或用于其他用途</view>
   </view>
 </view>

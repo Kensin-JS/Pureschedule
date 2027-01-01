@@ -41,6 +41,16 @@ const FILES = [
   'test_data_v140.js',
   'test_motion_v140.js',
   'test_pages_v140.js',
+  'test_v140_fixes.js',
+  'test_academic.js',
+  'test_profile.js',
+  'test_plan_rules.js',
+  'test_academic_pages.js',
+  'test_v150_pages.js',
+  'test_reserve.js',
+  'test_booking.js',
+  'test_reserve_schedule.js',
+  'test_chaoxing.js',
 ]
 const env = Object.assign({}, process.env)
 env.NODE_PATH = paths.NODE_MODULES

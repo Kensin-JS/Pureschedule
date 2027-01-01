@@ -640,6 +640,116 @@ async function run() {
       && Array.isArray(d22b.recoveryTrace) && d22b.recoveryTrace.length >= 1,
     'diagKeys=' + JSON.stringify(Object.keys(d22b)))
 
+  // 首页本身返回 200，但浏览器还要进入教务的固定 SSO 入口。
+  const home = 'https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/'
+  const sso = home + 'sso/jziotlogin'
+  async function scriptCase(target, accepted) {
+    reset()
+    state.mode = 'reauth4'
+    const pre = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+    let visits = 0
+    let probes = 0
+    let validRequest = false
+    const request = axiosStub.request
+    state.probeOverride = function (cfg) {
+      probes++
+      if (accepted && visits === 1) return origRequest(cfg)
+      return mkRes(901, '', { 'content-type': 'text/html; charset=utf-8' })
+    }
+    axiosStub.request = function (cfg) {
+      if (cfg.url === home) return Promise.resolve(mkRes(200,
+        '<script>window.location.href = "' + target + '";</script>', { 'content-type': 'text/html' }))
+      if (cfg.url === sso || cfg.url === target) {
+        visits++
+        validRequest = cfg.url === sso && cfg.method === 'GET' && cfg.headers.Referer === home && !cfg.data
+        return Promise.resolve(mkRes(200, '<script>window.location.href="' + sso + '"</script>'))
+      }
+      return request(cfg)
+    }
+    try {
+      const result = await cf.main({ action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+        mfaCode: '123456', mfaTicket: pre.data.mfaTicket, trustDevice: false })
+      return { code: result.code, visits, probes, validRequest }
+    } finally { axiosStub.request = request }
+  }
+  const success = await scriptCase(sso, true)
+  kit.ok('M23.1 首页声明的固定入口仅访问一次，随后验证教务会话',
+    success.code === 0 && success.visits === 1 && success.validRequest && success.probes === 1, JSON.stringify(success))
+  const rejected = await scriptCase(sso, false)
+  kit.ok('M23.2 SSO 返回 200 但教务仍拒绝时不得视为已登录', rejected.code !== 0 && rejected.visits === 1 && rejected.probes > 0)
+  const unknown = await scriptCase(sso + '?other=1', false)
+  kit.ok('M23.3 不跟随页面指定的其他目标或参数', unknown.visits === 0 && unknown.code !== 0)
+
+  // 场景 24：JW_HOME 仅跳 dl_loginForward.html，901 恢复链路应补走固定 SSO 入口 jziotlogin 并在恢复失败时记录 hint
+  reset()
+  state.mode = 'reauth4'
+  const r24p = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  let ssoVisited24 = false
+  const prevReq24 = axiosStub.request
+  state.probeOverride = function (cfg) {
+    if (ssoVisited24) return origRequest(cfg)
+    return mkRes(901, '', { 'content-type': 'text/html; charset=utf-8' })
+  }
+  axiosStub.request = function (cfg) {
+    if (cfg.url === home) {
+      return Promise.resolve(mkRes(200, '<script>window.location = "/xtgl/dl_loginForward.html?language=&_t=" + new Date().getTime()</script>', { 'content-type': 'text/html' }))
+    }
+    if (String(cfg.url || '').indexOf('/xtgl/dl_loginForward.html') >= 0) {
+      return Promise.resolve(mkRes(200, '<script>window.location.href="' + sso + '"</script>', { 'content-type': 'text/html' }))
+    }
+    if (cfg.url === sso) {
+      ssoVisited24 = true
+      return Promise.resolve(mkRes(200, '<html><title>教学管理信息服务平台</title></html>', {
+        'content-type': 'text/html;charset=UTF-8',
+        'set-cookie': ['JSESSIONID=JW_SSO_OK; Path=/', 'route=JW_ROUTE_OK; Path=/'],
+      }))
+    }
+    return prevReq24(cfg)
+  }
+  let r24
+  try {
+    r24 = await cf.main({
+      action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+      mfaCode: '123456', mfaTicket: r24p.data && r24p.data.mfaTicket, trustDevice: false,
+    })
+  } finally {
+    axiosStub.request = prevReq24
+  }
+  kit.ok('M24.1 JW_HOME 跳 dl_loginForward 后 901 恢复经 jw_sso_entry 建会话成功 -> code===0',
+    r24.code === 0 && ssoVisited24, 'code=' + r24.code + ' ssoVisited=' + ssoVisited24)
+
+  reset()
+  state.mode = 'reauth4'
+  const r24bp = await cf.main({ action: 'prelogin', username: FAKE_USER, password: FAKE_PWD })
+  const prevReq24b = axiosStub.request
+  state.probeOverride = mkRes(901, '', { 'content-type': 'text/html; charset=utf-8' })
+  axiosStub.request = function (cfg) {
+    if (cfg.url === home) {
+      return Promise.resolve(mkRes(200, '<script>window.location = "/xtgl/dl_loginForward.html?language=&_t=" + new Date().getTime()</script>', { 'content-type': 'text/html' }))
+    }
+    if (String(cfg.url || '').indexOf('/xtgl/dl_loginForward.html') >= 0) {
+      return Promise.resolve(mkRes(200, '<script>window.location.href="' + sso + '"</script>', { 'content-type': 'text/html' }))
+    }
+    if (cfg.url === sso) {
+      return Promise.resolve(mkRes(200, '<script>window.location.href="/xtgl/login_slogin.html"</script>', { 'content-type': 'text/html' }))
+    }
+    return prevReq24b(cfg)
+  }
+  let r24b
+  try {
+    r24b = await cf.main({
+      action: 'mfaLogin', username: FAKE_USER, password: FAKE_PWD,
+      mfaCode: '123456', mfaTicket: r24bp.data && r24bp.data.mfaTicket, trustDevice: false,
+    })
+  } finally {
+    axiosStub.request = prevReq24b
+  }
+  const trace24b = (r24b.data && r24b.data.diag && r24b.data.diag.recoveryTrace) || []
+  const ssoStep24b = trace24b.find(function (t) { return t.step === 'jw_sso_entry' })
+  const dlStep24b = trace24b.find(function (t) { return t.step === 'dl_loginForward' })
+  kit.ok('M24.2 恢复仍 901 时 recoveryTrace 记录 jw_sso_entry 与脱敏脚本 hint',
+    r24b.code === -1 && !!ssoStep24b && /login_slogin/.test(ssoStep24b.hint || '') && !!dlStep24b && /jziotlogin/.test(dlStep24b.hint || ''),
+    JSON.stringify(trace24b))
   reset()
   kit.finish('测试 MFA 二次认证登录')
 }

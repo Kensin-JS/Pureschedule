@@ -7,6 +7,9 @@ var share = require('../../utils/share.js')
 var ad = require('../../utils/ad.js')
 var localStore = require('../../utils/local_store.js')
 
+var academicApi = require('../../utils/academic.js')
+var planRules = require('../../utils/plan_rules.js')
+
 var WEEK_ANIM_OPTIONS = [
   { id: 'off', label: '关闭', desc: '立即切换，不播放过渡动画' },
   { id: 'light', label: '轻柔', desc: '切换周次与日期时轻轻滑入' },
@@ -33,11 +36,66 @@ function formatSyncedAt(iso) {
     + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
 }
 
+function buildAcademicView(model) {
+  if (!model.hasData) return { hasData: false }
+  var profile = model.profile || {}
+  var rule = model.rule || null
+  var p = model.progress
+  var major = [profile.major, profile.direction].filter(Boolean).join(' · ')
+  var gradKnown = p.hasGradProgress
+  var gxkKnown = p.hasGxkTarget && p.gxkKnown
+  var gradNote = !p.hasGradTarget ? '未获取到毕业学分要求，可在公选课详情中填写。' :
+    !gradKnown ? '暂未获取已获学分。' : ''
+  if (p.estimated) gradNote += '已获学分按本机已通过的课程估算。'
+  return {
+    hasData: true,
+    hasProfile: !!(profile.grade || major || profile.campus),
+    profileOverridden: !!model.profileOverridden,
+    planVersion: profile.planVersion || (rule ? rule.version : ''),
+    gradeText: /^\d{4}$/.test(profile.grade) ? profile.grade + '级' : profile.grade || '',
+    gradeRaw: profile.grade || '',
+    majorText: major,
+    majorOnly: profile.major || '',
+    directionText: profile.direction || '',
+    campusText: profile.campus || '',
+    planText: rule ? (rule.version + ' 版培养方案') : '',
+    grad: {
+      earned: p.gradEarned, required: p.gradRequired || '—', remaining: p.gradRemaining,
+      showBar: gradKnown, pct: p.gradPct, pctText: gradKnown ? p.gradPct + '%' : '—',
+      done: gradKnown && !p.estimated && p.gradPct === 100, estimated: p.estimated,
+      source: p.gradSource, note: gradNote,
+    },
+    gxk: {
+      earned: p.earnedGxk, target: p.gxkTarget || '—', remaining: gxkKnown ? p.gxkRemaining : '—',
+      showBar: gxkKnown, pct: p.gxkPct, pctText: gxkKnown ? p.gxkPct + '%' : '—',
+      done: p.gxkDone, source: p.gxkSource,
+      note: !p.hasGxkTarget ? '可前往公选课详情设置学分目标。' : !p.gxkKnown ? '暂未获取公选成绩。' : '',
+    },
+    notice: p.notice,
+  }
+}
+
 Page({
   data: {
     hasCache: false,
     syncStatusText: '未同步',
     syncDetailText: '暂无本地缓存',
+    sessionStatusText: '未登录',
+    sessionStatusSub: '空教室查询和免密同步需先登录教务',
+    sessionStatusOk: false,
+    sessionStatusExpired: false,
+    academic: { hasData: false },
+    academicRefreshing: false,
+    showProfileModal: false,
+    profileEditing: false,
+    profileForm: { planVersion: '2025', grade: '2025', campusId: 'main', campus: '湖光校区', major: '', direction: '' },
+    planVersionOptions: planRules.VERSION_OPTIONS,
+    gradeOptions: planRules.GRADE_OPTIONS,
+    campusOptions: planRules.CAMPUS_OPTIONS,
+    majorOptions: [],
+    majorIndex: 0,
+    directionOptions: [],
+    profilePreviewText: '',
     historySynced: false,
     historyStatusText: '当前仅本学期',
     appearanceSummary: '海大蔚蓝',
@@ -65,6 +123,7 @@ Page({
   onShow: function () {
     theme.applyPageTheme(this, 'settings')
     this.refreshStatus()
+    this.refreshAcademic()
   },
 
   refreshStatus: function () {
@@ -81,12 +140,19 @@ Page({
       ? localStore.getPartnerSchedule() : null
     var hasPartner = !!partner
     var partnerNickname = (partner && partner.nickname) ? partner.nickname : ''
+    var sessionInfo = (sync && typeof sync.getSessionTicketStatus === 'function')
+      ? sync.getSessionTicketStatus()
+      : { loggedIn: false, expired: false, text: '未登录', subText: '空教室查询和免密同步需先登录教务' }
     var local = sync.loadLocalData()
     if (!local) {
       this.setData({
         hasCache: false,
         syncStatusText: '未同步',
         syncDetailText: '暂无本地缓存',
+        sessionStatusText: sessionInfo.text || '未登录',
+        sessionStatusSub: sessionInfo.subText || '',
+        sessionStatusOk: !!sessionInfo.loggedIn,
+        sessionStatusExpired: !!sessionInfo.expired,
         historySynced: false,
         historyStatusText: '当前仅本学期',
         appearanceSummary: appearanceSummary,
@@ -119,6 +185,10 @@ Page({
       hasCache: true,
       syncStatusText: local.degraded && (local.degraded.grades || local.degraded.exams) ? '部分未更新' : '已同步',
       syncDetailText: detail,
+      sessionStatusText: sessionInfo.text || '未登录',
+      sessionStatusSub: sessionInfo.subText || '',
+      sessionStatusOk: !!sessionInfo.loggedIn,
+      sessionStatusExpired: !!sessionInfo.expired,
       historySynced: historySynced,
       historyStatusText: historyStatusText,
       appearanceSummary: appearanceSummary,
@@ -130,6 +200,21 @@ Page({
       tempEventCount: tempEventCount,
       hasPartner: hasPartner,
       partnerNickname: partnerNickname,
+    })
+  },
+
+  refreshAcademic: function () {
+    var that = this
+    var token = (this._academicToken || 0) + 1
+    this._academicToken = token
+    var view = buildAcademicView(academicApi.current())
+    this.setData({ academic: view, academicRefreshing: view.hasData })
+    if (!view.hasData) return
+    academicApi.refresh().then(function (updated) {
+      if (that._academicToken !== token) return
+      var patch = { academicRefreshing: false }
+      if (updated) patch.academic = buildAcademicView(academicApi.current())
+      that.setData(patch)
     })
   },
 
@@ -176,6 +261,21 @@ Page({
     })
   },
 
+  onGoGxk: function () {
+    wx.navigateTo({
+      url: '/pages/gxk/gxk',
+      fail: function () {
+        wx.showToast({ title: '请返回首页重试', icon: 'none' })
+      },
+    })
+  },
+
+  onTapSessionStatus: function () {
+    if (!this.data.sessionStatusOk) {
+      this.onGoLogin()
+    }
+  },
+
   onGoCookieSync: function () {
     wx.navigateTo({
       url: '/pages/cookieimport/cookieimport',
@@ -199,6 +299,7 @@ Page({
     var doSync = function () {
       sync.runSyncFlow(that, '全部历史数据', function () {
         that.refreshStatus()
+        that.refreshAcademic()
       }, { scope: 'full' }).catch(function () {})
     }
     if (sync.hasRecentHistorySync(7)) {
@@ -237,6 +338,7 @@ Page({
           if (!localStore.clearPartnerSchedule()) cleared = false
         }
         that.refreshStatus()
+        that.refreshAcademic()
         if (!cleared) return wx.showToast({ title: '部分缓存未能清除', icon: 'none' })
         wx.showToast({ title: '已清除缓存', icon: 'success' })
       },
@@ -274,6 +376,186 @@ Page({
 
   onCloseChangelog: function () {
     this.setData({ showChangelog: false })
+  },
+
+  onOpenProfileModal: function () {
+    var ac = this.data.academic || {}
+    this.setData({
+      showProfileModal: true,
+      profileEditing: false,
+    })
+  },
+
+  onCloseProfileModal: function () {
+    this.setData({ showProfileModal: false, profileEditing: false })
+  },
+
+  buildProfilePickerState: function (seed) {
+    var grade = String((seed && seed.grade) || '').replace(/级$/, '')
+    if (planRules.GRADE_OPTIONS.indexOf(grade) < 0) grade = '2024'
+    var planVersion = (seed && (seed.planVersion === '2021' || seed.planVersion === '2025'))
+      ? seed.planVersion
+      : planRules.defaultVersionForGrade(grade)
+    var campusId = (seed && (seed.campusId === 'main' || seed.campusId === 'yangjiang'))
+      ? seed.campusId
+      : planRules.campusIdOf(seed && seed.campus)
+    var campus = planRules.campusValueOf(campusId)
+    var majors = planRules.listMajors(planVersion, campusId)
+    var major = String((seed && seed.major) || '').trim()
+    var majorIndex = majors.indexOf(major)
+    if (majorIndex < 0) {
+      majorIndex = 0
+      major = majors.length ? majors[0] : ''
+    }
+    var dirs = planRules.listDirections(planVersion, campusId, major)
+    var rawDir = String((seed && seed.direction) || '').trim()
+    var direction = ''
+    var i
+    if (dirs.length > 0) {
+      var hit = false
+      for (i = 0; i < dirs.length; i++) {
+        if (dirs[i].value === rawDir) { direction = dirs[i].value; hit = true; break }
+      }
+      if (!hit && rawDir && rawDir.indexOf('非') !== 0) {
+        for (i = 0; i < dirs.length; i++) {
+          if (dirs[i].value && rawDir.indexOf(dirs[i].value) >= 0) { direction = dirs[i].value; hit = true; break }
+        }
+      }
+      if (!hit) direction = dirs[0].value
+    }
+    var form = {
+      planVersion: planVersion,
+      grade: grade,
+      campusId: campusId,
+      campus: campus,
+      major: major,
+      direction: direction,
+    }
+    var cp = sync.loadCreditProgress()
+    var official = (cp && typeof cp.publicElectiveRequired === 'number') ? cp.publicElectiveRequired : 0
+    var matched = planRules.match(form, official)
+    var previewText = matched
+      ? (matched.version + ' 版方案 · 毕业 ' + (matched.gradTotal || '—') + ' 学分 · 公选 ' + matched.total + ' 学分')
+      : '该组合存在多套学分口径或暂无对应方案，保存后将结合教务要求判定'
+    return {
+      profileForm: form,
+      majorOptions: majors,
+      majorIndex: majorIndex,
+      directionOptions: dirs,
+      profilePreviewText: previewText,
+    }
+  },
+
+  onStartEditProfile: function () {
+    var ac = this.data.academic || {}
+    var state = this.buildProfilePickerState({
+      planVersion: ac.planVersion,
+      grade: ac.gradeRaw,
+      campus: ac.campusText,
+      major: ac.majorOnly,
+      direction: ac.directionText,
+    })
+    state.profileEditing = true
+    this.setData(state)
+  },
+
+  onCancelEditProfile: function () {
+    this.setData({ profileEditing: false })
+  },
+
+  onSelectGrade: function (e) {
+    var grade = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.grade
+    if (!grade) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildProfilePickerState({
+      planVersion: planRules.defaultVersionForGrade(grade),
+      grade: grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectPlanVersion: function (e) {
+    var ver = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.version
+    if (!ver) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildProfilePickerState({
+      planVersion: ver,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectCampus: function (e) {
+    var cid = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.campus
+    if (!cid) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildProfilePickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cid,
+      major: cur.major,
+      direction: cur.direction,
+    }))
+  },
+
+  onSelectMajor: function (e) {
+    var idx = parseInt(e && e.detail && e.detail.value, 10)
+    var majors = this.data.majorOptions || []
+    if (isNaN(idx) || idx < 0 || idx >= majors.length) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildProfilePickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: majors[idx],
+      direction: '',
+    }))
+  },
+
+  onSelectDirection: function (e) {
+    var dir = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.dir
+    if (dir === undefined || dir === null) return
+    var cur = this.data.profileForm || {}
+    this.setData(this.buildProfilePickerState({
+      planVersion: cur.planVersion,
+      grade: cur.grade,
+      campusId: cur.campusId,
+      major: cur.major,
+      direction: String(dir),
+    }))
+  },
+
+  onSaveProfileOverride: function () {
+    var form = this.data.profileForm || {}
+    if (!localStore.saveProfileOverride({
+      planVersion: form.planVersion || '',
+      grade: form.grade || '',
+      major: form.major || '',
+      direction: form.direction || '',
+      campus: form.campus || '',
+    })) {
+      wx.showToast({ title: '保存失败，请检查存储空间', icon: 'none' })
+      return
+    }
+    this.setData({
+      profileEditing: false,
+      academic: buildAcademicView(academicApi.current()),
+    })
+    wx.showToast({ title: '已更新培养方案', icon: 'success' })
+  },
+
+  onResetProfileOverride: function () {
+    localStore.clearProfileOverride()
+    var view = buildAcademicView(academicApi.current())
+    this.setData({
+      profileEditing: false,
+      academic: view,
+    })
+    wx.showToast({ title: '已恢复自动识别', icon: 'success' })
   },
 
   noop: function () {},

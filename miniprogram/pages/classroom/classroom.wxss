@@ -143,6 +143,30 @@
   border-radius: 999rpx;
 }
 
+.shortcut-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 22rpx;
+}
+
+.shortcut-btn {
+  flex: 1;
+  height: 64rpx;
+  line-height: 64rpx;
+  text-align: center;
+  margin-right: 14rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--theme-on-primary-container, #0A366A);
+  background: var(--theme-primary-container, #D8E7FF);
+  border-radius: 999rpx;
+}
+
+.shortcut-btn-last {
+  margin-right: 0;
+}
+
 .field-block {
   margin-bottom: 22rpx;
 }
